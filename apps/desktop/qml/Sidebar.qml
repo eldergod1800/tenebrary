@@ -53,7 +53,7 @@ Rectangle {
         Repeater {
             model: [
                 { key: "note", label: qsTr("Notes"), icon: "view-pim-notes" },
-                { key: "memo", label: qsTr("Memos"), icon: "knotes" },
+                { key: "memo", label: qsTr("Memos"), icon: "knotes-symbolic" },
                 { key: "task", label: qsTr("To-dos"), icon: "view-task" },
                 { key: "habit", label: qsTr("Habits"), icon: "view-statistics" },
                 { key: "journal", label: qsTr("Journal"), icon: "view-pim-journal" }

@@ -17,7 +17,7 @@ Kirigami.Dialog {
     standardButtons: Kirigami.Dialog.NoButton
 
     readonly property var sectionNames: ({ note: qsTr("Note"), memo: qsTr("Memo"), task: qsTr("To-do"), habit: qsTr("Habit"), journal: qsTr("Journal") })
-    readonly property var sectionIcons: ({ note: "view-pim-notes", memo: "knotes", task: "view-task", habit: "view-calendar-day", journal: "view-pim-journal" })
+    readonly property var sectionIcons: ({ note: "view-pim-notes", memo: "knotes-symbolic", task: "view-task", habit: "view-calendar-day", journal: "view-pim-journal" })
 
     property var results: []
     function refresh() { results = JSON.parse(backend.linkCandidates(search.text, excludeId)) }

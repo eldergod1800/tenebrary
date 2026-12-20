@@ -444,7 +444,8 @@ Kirigami.Page {
         text: label
         width: ListView.view ? ListView.view.width : implicitWidth
         iconName: path === "*" ? "view-pim-notes" : path === "" ? "folder-open-recent" : (page.expanded[path] && hasChildren ? "folder-open" : "folder")
-        indent: depth * 16
+        // real folders sit one step in, leaving room for the expand arrow
+        indent: path === "*" || path === "" ? 0 : 14 + depth * 16
         selected: page.folder === path
         count: frow.n >= 0 ? String(frow.n) : ""
         onClicked: page.folder = path
@@ -452,7 +453,7 @@ Kirigami.Page {
         // expand / collapse arrow, left of the icon
         Controls.ToolButton {
             visible: frow.hasChildren
-            x: frow.indent - 12
+            x: frow.leftPadding - 19
             anchors.verticalCenter: parent.verticalCenter
             icon.name: page.expanded[frow.path] ? "arrow-down" : "arrow-right"
             icon.color: Ink.textFaint
@@ -579,9 +580,9 @@ Kirigami.Page {
         visible: active
         width: ghostRow.implicitWidth + Kirigami.Units.largeSpacing * 2
         height: ghostRow.implicitHeight + Kirigami.Units.smallSpacing * 2
-        radius: Kirigami.Units.cornerRadius
-        color: Kirigami.Theme.highlightColor
-        opacity: 0.9
+        radius: Ink.radiusSmall
+        color: Ink.accent
+        opacity: 0.95
         Drag.active: active
         Drag.keys: [kind === "note" ? "pim-note" : "pim-folder"]
         Drag.hotSpot.x: Kirigami.Units.smallSpacing
@@ -589,8 +590,8 @@ Kirigami.Page {
         RowLayout {
             id: ghostRow
             anchors.centerIn: parent
-            Kirigami.Icon { id: ghostIcon; implicitWidth: Kirigami.Units.iconSizes.small; implicitHeight: implicitWidth; color: Kirigami.Theme.highlightedTextColor }
-            Controls.Label { id: ghostLabel; color: Kirigami.Theme.highlightedTextColor; elide: Text.ElideRight; Layout.maximumWidth: Kirigami.Units.gridUnit * 14 }
+            Kirigami.Icon { id: ghostIcon; implicitWidth: Kirigami.Units.iconSizes.small; implicitHeight: implicitWidth; isMask: true; color: Ink.accentInk }
+            Controls.Label { id: ghostLabel; color: Ink.accentInk; font.weight: Font.DemiBold; elide: Text.ElideRight; Layout.maximumWidth: Kirigami.Units.gridUnit * 14 }
         }
         function begin(k, p, text, icon, h) {
             kind = k; payload = p; label = text; iconName = icon; handler = h; over = ""

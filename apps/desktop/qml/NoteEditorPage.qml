@@ -111,7 +111,7 @@ Kirigami.Page {
             onTriggered: { clip.text = "pim://note/" + page.itemId; clip.selectAll(); clip.copy() }
         },
         Kirigami.Action {
-            icon.name: "folder-move"
+            icon.name: "folder-symbolic"
             text: page.meta.folder ? qsTr("Folder: %1").arg(page.meta.folder.split("/").pop()) : qsTr("Move to folder…")
             tooltip: qsTr("Move to folder…")
             displayHint: Kirigami.DisplayHint.KeepVisible
@@ -273,7 +273,7 @@ Kirigami.Page {
                     closable: false
                     checkable: false
                     text: modelData.title || modelData.preview[0] || qsTr("Untitled")
-                    icon.name: ({ note: "view-pim-notes", memo: "knotes", task: "view-task", habit: "view-calendar-day", journal: "view-pim-journal" })[modelData.section]
+                    icon.name: ({ note: "view-pim-notes", memo: "knotes-symbolic", task: "view-task", habit: "view-calendar-day", journal: "view-pim-journal" })[modelData.section]
                     onClicked: page.window.openLink("pim://" + modelData.section + "/" + modelData.id)
                 }
             }

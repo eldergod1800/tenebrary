@@ -200,7 +200,7 @@ Kirigami.ScrollablePage {
             anchors.centerIn: parent
             width: parent.width - Kirigami.Units.gridUnit * 4
             visible: page.memos.length === 0
-            icon.name: page.showArchive ? "archive-extract" : "knotes"
+            icon.name: page.showArchive ? "archive-extract" : "knotes-symbolic"
             text: page.showArchive ? qsTr("No archived memos") : (search.text ? qsTr("No memos match") : qsTr("Memos you add appear here"))
         }
     }

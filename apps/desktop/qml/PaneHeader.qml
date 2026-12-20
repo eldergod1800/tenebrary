@@ -40,11 +40,25 @@ RowLayout {
         accent: true
         onClicked: head.primaryClicked()
     }
-    Kirigami.ActionToolBar {
+    // the page's other actions, in a ⋮ menu
+    Controls.ToolButton {
         id: bar
-        Layout.preferredWidth: implicitWidth
-        Layout.maximumWidth: implicitWidth
-        alignment: Qt.AlignRight
+        property list<QtObject> actions
+        visible: actions.length > 0
+        icon.name: "overflow-menu"
         display: Controls.AbstractButton.IconOnly
+        text: qsTr("More")
+        Controls.ToolTip.text: text
+        Controls.ToolTip.visible: hovered
+        onClicked: moreMenu.popup(bar, 0, bar.height)
+        Controls.Menu {
+            id: moreMenu
+            Instantiator {
+                model: bar.actions
+                delegate: Controls.MenuItem { required property var modelData; action: modelData }
+                onObjectAdded: (index, object) => moreMenu.insertItem(index, object)
+                onObjectRemoved: (index, object) => moreMenu.removeItem(object)
+            }
+        }
     }
 }

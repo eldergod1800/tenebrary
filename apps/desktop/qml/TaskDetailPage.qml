@@ -127,57 +127,71 @@ Kirigami.Page {
             Keys.onReturnPressed: editor.textArea.forceActiveFocus()
         }
 
-        Kirigami.FormLayout {
+        Kirigami.InlineMessage {
             Layout.fillWidth: true
-            Layout.margins: Kirigami.Units.largeSpacing
-            wideMode: true
+            Layout.leftMargin: 20
+            Layout.rightMargin: 20
+            Layout.topMargin: 6
+            visible: page.t.status === "done" || page.t.status === "wontdo"
+            type: Kirigami.MessageType.Positive
+            text: page.t.status === "wontdo" ? qsTr("Marked won't do.") : qsTr("Completed.")
+            actions: Kirigami.Action { text: qsTr("Reopen"); onTriggered: page.patch({ status: "open" }) }
+        }
 
-            Kirigami.InlineMessage {
-                Kirigami.FormData.isSection: true
-                Layout.fillWidth: true
-                visible: page.t.status === "done" || page.t.status === "wontdo"
-                type: Kirigami.MessageType.Positive
-                text: page.t.status === "wontdo" ? qsTr("Marked won't do.") : qsTr("Completed.")
-                actions: Kirigami.Action { text: qsTr("Reopen"); onTriggered: page.patch({ status: "open" }) }
-            }
+        // the task's settings as tiles (two per row when there is room)
+        GridLayout {
+            Layout.fillWidth: true
+            Layout.leftMargin: 20
+            Layout.rightMargin: 20
+            Layout.topMargin: 10
+            Layout.bottomMargin: 4
+            columns: width > 440 ? 2 : 1
+            columnSpacing: 8
+            rowSpacing: 8
 
             // Due: type it ("fri 5pm", "dec 29") or use a shortcut.
-            RowLayout {
-                Kirigami.FormData.label: qsTr("Due:")
-                Controls.TextField {
-                    id: dueField
-                    Layout.preferredWidth: Kirigami.Units.gridUnit * 11
-                    placeholderText: qsTr("e.g. fri 5pm")
-                    onEditingFinished: {
-                        if (text.trim() === (page.t.dueText || "")) return
-                        if (text.trim() === "") { page.patch({ due: null }); return }
-                        const d = JSON.parse(page.backend.parseDue(text))
-                        if (d) page.patch({ due: { date: d.date, time: d.time } })
-                        else { applicationWindow().showPassiveNotification(qsTr("Couldn't read that date. Try “tomorrow”, “fri 5pm” or “12/29”.")); text = page.t.dueText || "" }
+            Tile {
+                label: qsTr("Due")
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 0
+                    Controls.TextField {
+                        id: dueField
+                        Layout.fillWidth: true
+                        leftPadding: 0
+                        background: null
+                        color: page.t.overdue ? Ink.danger : Ink.text
+                        placeholderTextColor: Ink.textFaint
+                        font.weight: Font.Medium
+                        placeholderText: qsTr("e.g. fri 5pm")
+                        onEditingFinished: {
+                            if (text.trim() === (page.t.dueText || "")) return
+                            if (text.trim() === "") { page.patch({ due: null }); return }
+                            const d = JSON.parse(page.backend.parseDue(text))
+                            if (d) page.patch({ due: { date: d.date, time: d.time } })
+                            else { applicationWindow().showPassiveNotification(qsTr("Couldn't read that date. Try “tomorrow”, “fri 5pm” or “12/29”.")); text = page.t.dueText || "" }
+                        }
                     }
-                }
-                Controls.ToolButton {
-                    icon.name: "view-calendar-day"
-                    display: Controls.AbstractButton.IconOnly
-                    text: qsTr("Pick a date")
-                    Controls.ToolTip.text: text
-                    Controls.ToolTip.visible: hovered
-                    onClicked: dueMenu.popup()
-                    Controls.Menu {
-                        id: dueMenu
-                        Controls.MenuItem { text: qsTr("Today"); onTriggered: page.patch({ due: JSON.parse(page.backend.parseDue("today")) }) }
-                        Controls.MenuItem { text: qsTr("Tomorrow"); onTriggered: page.patch({ due: JSON.parse(page.backend.parseDue("tomorrow")) }) }
-                        Controls.MenuItem { text: qsTr("Next week"); onTriggered: page.patch({ due: JSON.parse(page.backend.parseDue("next week")) }) }
-                        Controls.MenuItem { text: qsTr("In a month"); onTriggered: page.patch({ due: JSON.parse(page.backend.parseDue("in 1 month")) }) }
-                        Controls.MenuSeparator {}
-                        Controls.MenuItem { text: qsTr("No date"); enabled: !!page.t.due; onTriggered: page.patch({ due: null }) }
+                    TileButton {
+                        icon.name: "view-calendar-day"
+                        text: qsTr("Pick a date")
+                        onClicked: dueMenu.popup()
+                        Controls.Menu {
+                            id: dueMenu
+                            Controls.MenuItem { text: qsTr("Today"); onTriggered: page.patch({ due: JSON.parse(page.backend.parseDue("today")) }) }
+                            Controls.MenuItem { text: qsTr("Tomorrow"); onTriggered: page.patch({ due: JSON.parse(page.backend.parseDue("tomorrow")) }) }
+                            Controls.MenuItem { text: qsTr("Next week"); onTriggered: page.patch({ due: JSON.parse(page.backend.parseDue("next week")) }) }
+                            Controls.MenuItem { text: qsTr("In a month"); onTriggered: page.patch({ due: JSON.parse(page.backend.parseDue("in 1 month")) }) }
+                            Controls.MenuSeparator {}
+                            Controls.MenuItem { text: qsTr("No date"); enabled: !!page.t.due; onTriggered: page.patch({ due: null }) }
+                        }
                     }
                 }
             }
 
-            RowLayout {
-                Kirigami.FormData.label: qsTr("Repeat:")
-                Controls.ComboBox {
+            Tile {
+                label: qsTr("Repeat")
+                TileCombo {
                     id: repeatPreset
                     property bool customRepeat: false
                     model: [qsTr("Doesn't repeat"), qsTr("Daily"), qsTr("Weekdays"), qsTr("Weekly"), qsTr("Monthly"), qsTr("Yearly"), qsTr("Custom…")]
@@ -200,7 +214,9 @@ Kirigami.Page {
                 Controls.TextField {
                     id: repeatField
                     visible: repeatPreset.currentIndex === 6 || repeatPreset.customRepeat
-                    Layout.preferredWidth: Kirigami.Units.gridUnit * 9
+                    Layout.fillWidth: true
+                    color: Ink.text
+                    placeholderTextColor: Ink.textFaint
                     placeholderText: qsTr("e.g. every 2 weeks")
                     onEditingFinished: {
                         if (text.trim() === (page.t.repeat || "")) return
@@ -217,13 +233,11 @@ Kirigami.Page {
                         }
                     }
                 }
-            }
-            RowLayout {
-                visible: !!page.t.repeatRule
                 Controls.CheckBox {
                     id: fromDone
-                    text: qsTr("Repeat from when I complete it")
+                    text: qsTr("From when I complete it")
                     visible: !!page.t.repeatRule
+                    font.pointSize: Ink.sizeSmall
                     checked: !!(page.t.repeatRule && page.t.repeatRule.from_completion)
                     onToggled: {
                         const r = Object.assign({}, page.t.repeatRule)
@@ -235,54 +249,89 @@ Kirigami.Page {
                 }
             }
 
-            Controls.ComboBox {
-                Kirigami.FormData.label: qsTr("Remind me:")
-                readonly property var minutes: [null, 0, 5, 15, 30, 60, 120, 1440, 2880]
-                model: [qsTr("No reminder"), qsTr("At due time"), qsTr("5 minutes before"), qsTr("15 minutes before"), qsTr("30 minutes before"),
-                        qsTr("1 hour before"), qsTr("2 hours before"), qsTr("1 day before"), qsTr("2 days before")]
-                enabled: !!page.t.due
-                currentIndex: page.t.reminders && page.t.reminders.length ? Math.max(0, minutes.indexOf(page.t.reminders[0])) : 0
-                onActivated: index => page.patch({ reminders: index === 0 ? [] : [minutes[index]] })
-                Controls.ToolTip.text: page.t.due ? qsTr("All-day tasks remind at 9:00 AM.") : qsTr("Give the task a due date first.")
-                Controls.ToolTip.visible: hovered
-            }
-
-            RowLayout {
-                Kirigami.FormData.label: qsTr("Priority:")
-                Repeater {
-                    model: [{ n: 0, label: qsTr("None"), c: Kirigami.Theme.disabledTextColor }, { n: 1, label: qsTr("Low"), c: "#3daee9" },
-                            { n: 2, label: qsTr("Medium"), c: "#f67400" }, { n: 3, label: qsTr("High"), c: "#da4453" }]
-                    delegate: Controls.ToolButton {
-                        required property var modelData
-                        text: modelData.label
-                        checkable: true
-                        checked: (page.t.priority || 0) === modelData.n
-                        icon.name: "flag"
-                        icon.color: modelData.c
-                        onClicked: page.patch({ priority: modelData.n })
+            Tile {
+                label: qsTr("Priority")
+                Flow {
+                    Layout.fillWidth: true
+                    spacing: 4
+                    Repeater {
+                        model: [{ n: 0, label: qsTr("None") }, { n: 1, label: qsTr("Low") }, { n: 2, label: qsTr("Medium") }, { n: 3, label: qsTr("High") }]
+                        delegate: Controls.AbstractButton {
+                            id: prio
+                            required property var modelData
+                            readonly property bool on: (page.t.priority || 0) === modelData.n
+                            text: modelData.label
+                            hoverEnabled: true
+                            implicitWidth: prioRow.implicitWidth + 14
+                            implicitHeight: 26
+                            onClicked: page.patch({ priority: modelData.n })
+                            Accessible.checked: on
+                            background: Rectangle {
+                                radius: 7
+                                color: prio.on ? Qt.alpha(Ink.priority[prio.modelData.n], 0.22) : prio.hovered ? Ink.field : "transparent"
+                                border.width: prio.on ? 1 : 0
+                                border.color: Qt.alpha(Ink.priority[prio.modelData.n], 0.6)
+                            }
+                            contentItem: Item {
+                                implicitWidth: prioRow.implicitWidth
+                                RowLayout {
+                                    id: prioRow
+                                    anchors.centerIn: parent
+                                    spacing: 5
+                                    Rectangle { implicitWidth: 8; implicitHeight: 8; radius: 4; color: Ink.priority[prio.modelData.n] }
+                                    Controls.Label {
+                                        text: prio.text
+                                        font.pointSize: Ink.sizeSmall
+                                        color: prio.on ? Ink.textStrong : Ink.textMuted
+                                        font.weight: prio.on ? Font.DemiBold : Font.Normal
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
 
-            Controls.ComboBox {
-                Kirigami.FormData.label: qsTr("List:")
-                property var names: [""].concat(page.tasksPage ? page.tasksPage.overview.lists.map(l => l.name) : [])
-                model: names.map(n => n || qsTr("Inbox"))
-                currentIndex: Math.max(0, names.indexOf(page.t.list || ""))
-                onActivated: index => page.patch({ list: names[index] })
-            }
-
-            Controls.TextField {
-                id: tagsField
-                Kirigami.FormData.label: qsTr("Tags:")
-                Layout.preferredWidth: Kirigami.Units.gridUnit * 16
-                placeholderText: qsTr("#home #errands")
-                onEditingFinished: {
-                    const tags = text.split(/[\s,]+/).map(x => x.replace(/^#/, "")).filter(x => x.length)
-                    if (tags.join(" ") !== (page.t.tags || []).join(" ")) page.patch({ tags: tags })
+            Tile {
+                label: qsTr("List")
+                TileCombo {
+                    property var names: [""].concat(page.tasksPage ? page.tasksPage.overview.lists.map(l => l.name) : [])
+                    model: names.map(n => n || qsTr("Inbox"))
+                    currentIndex: Math.max(0, names.indexOf(page.t.list || ""))
+                    onActivated: index => page.patch({ list: names[index] })
                 }
             }
 
+            Tile {
+                label: qsTr("Remind me")
+                TileCombo {
+                    readonly property var minutes: [null, 0, 5, 15, 30, 60, 120, 1440, 2880]
+                    model: [qsTr("No reminder"), qsTr("At due time"), qsTr("5 minutes before"), qsTr("15 minutes before"), qsTr("30 minutes before"),
+                            qsTr("1 hour before"), qsTr("2 hours before"), qsTr("1 day before"), qsTr("2 days before")]
+                    enabled: !!page.t.due
+                    currentIndex: page.t.reminders && page.t.reminders.length ? Math.max(0, minutes.indexOf(page.t.reminders[0])) : 0
+                    onActivated: index => page.patch({ reminders: index === 0 ? [] : [minutes[index]] })
+                    Controls.ToolTip.text: page.t.due ? qsTr("All-day tasks remind at 9:00 AM.") : qsTr("Give the task a due date first.")
+                    Controls.ToolTip.visible: hovered
+                }
+            }
+
+            Tile {
+                label: qsTr("Tags")
+                Controls.TextField {
+                    id: tagsField
+                    Layout.fillWidth: true
+                    leftPadding: 0
+                    background: null
+                    color: Ink.accentSoft
+                    placeholderTextColor: Ink.textFaint
+                    placeholderText: qsTr("#home #errands")
+                    onEditingFinished: {
+                        const tags = text.split(/[\s,]+/).map(x => x.replace(/^#/, "")).filter(x => x.length)
+                        if (tags.join(" ") !== (page.t.tags || []).join(" ")) page.patch({ tags: tags })
+                    }
+                }
+            }
         }
 
         // Subtasks: outside the FormLayout (a Repeater filling in inside
@@ -343,8 +392,10 @@ Kirigami.Page {
                         onClicked: page.openTask(modelData.id)
                     }
                     Controls.ToolButton {
-                        icon.name: "edit-delete-remove"
+                        icon.name: "window-close"
                         icon.color: Ink.textFaint
+                        icon.width: 14
+                        icon.height: 14
                         display: Controls.AbstractButton.IconOnly
                         text: qsTr("Remove subtask")
                         onClicked: { page.backend.deleteItem(modelData.id); page.reload() }
@@ -379,5 +430,82 @@ Kirigami.Page {
             Layout.minimumHeight: Kirigami.Units.gridUnit * 8
             onSaved: page.reload()
         }
+    }
+
+    // A setting tile: small uppercase label over its value.
+    component Tile: Rectangle {
+        id: tile
+        property string label
+        default property alias body: tileBody.data
+        Layout.fillWidth: true
+        Layout.preferredWidth: 1
+        Layout.alignment: Qt.AlignTop
+        implicitHeight: tileCol.implicitHeight + 16
+        radius: 11
+        color: Ink.raised
+        ColumnLayout {
+            id: tileCol
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.leftMargin: 12
+            anchors.rightMargin: 8
+            anchors.topMargin: 9
+            spacing: 2
+            Controls.Label {
+                text: tile.label.toUpperCase()
+                color: Ink.textFaint
+                font.pointSize: Ink.sizeLabel
+                font.weight: Font.DemiBold
+                font.letterSpacing: 0.6
+            }
+            ColumnLayout {
+                id: tileBody
+                Layout.fillWidth: true
+                spacing: 2
+            }
+        }
+    }
+    // A plain dropdown inside a tile: just the value and a small arrow.
+    component TileCombo: Controls.ComboBox {
+        id: combo
+        Layout.fillWidth: true
+        flat: true
+        hoverEnabled: true
+        leftPadding: 0
+        background: Rectangle { radius: 6; color: combo.hovered || combo.down ? Ink.field : "transparent" }
+        // (a read-only TextInput: the KDE style asks its content for text positions)
+        contentItem: TextInput {
+            text: combo.displayText
+            readOnly: true
+            enabled: false
+            color: combo.enabled ? Ink.text : Ink.textFaint
+            font.family: Ink.fontFamily
+            font.weight: Font.Medium
+            clip: true
+            verticalAlignment: TextInput.AlignVCenter
+            rightPadding: 18
+        }
+        indicator: Kirigami.Icon {
+            x: combo.width - width - 4
+            anchors.verticalCenter: parent.verticalCenter
+            source: "arrow-down"
+            isMask: true
+            color: Ink.textFaint
+            implicitWidth: 12
+            implicitHeight: 12
+        }
+    }
+    component TileButton: Controls.ToolButton {
+        display: Controls.AbstractButton.IconOnly
+        flat: true
+        icon.color: Ink.textMuted
+        icon.width: 15
+        icon.height: 15
+        implicitWidth: 26
+        implicitHeight: 26
+        padding: 0
+        Controls.ToolTip.text: text
+        Controls.ToolTip.visible: hovered
     }
 }

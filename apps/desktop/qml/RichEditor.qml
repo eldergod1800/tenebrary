@@ -122,7 +122,7 @@ ColumnLayout {
         property list<Kirigami.Action> fullActions: [
             Kirigami.Action {
                 text: qsTr("Style")
-                icon.name: "format-text-heading"
+                icon.name: "draw-text"
                 displayHint: Kirigami.DisplayHint.KeepVisible
                 Kirigami.Action { text: qsTr("Normal text"); checkable: true; checked: handler.headingLevel === 0; shortcut: "Ctrl+0"; onTriggered: { handler.setHeading(0); area.forceActiveFocus() } }
                 Kirigami.Action { text: qsTr("Heading 1"); checkable: true; checked: handler.headingLevel === 1; shortcut: "Ctrl+Alt+1"; onTriggered: { handler.setHeading(1); area.forceActiveFocus() } }
