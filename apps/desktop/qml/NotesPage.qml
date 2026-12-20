@@ -31,6 +31,8 @@ Kirigami.ScrollablePage {
             pageStack.push(Qt.resolvedUrl("NoteEditorPage.qml"), { backend: backend, window: window, itemId: id })
     }
 
+    function openExport() { exportDialog.open() }
+
     function newNote() {
         const id = backend.createItem("note", "")
         refresh()
@@ -55,8 +57,21 @@ Kirigami.ScrollablePage {
             text: qsTr("New note")
             shortcut: StandardKey.New
             onTriggered: page.newNote()
+        },
+        Kirigami.Action {
+            icon.name: "document-export"
+            text: qsTr("Export…")
+            displayHint: Kirigami.DisplayHint.AlwaysHide
+            onTriggered: exportDialog.open()
         }
     ]
+
+    ExportDialog {
+        id: exportDialog
+        backend: page.backend
+        section: "note"
+        onFinished: message => applicationWindow().showPassiveNotification(message, "long")
+    }
 
     header: Controls.Control {
         padding: Kirigami.Units.smallSpacing

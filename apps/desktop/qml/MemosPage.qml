@@ -81,8 +81,21 @@ Kirigami.ScrollablePage {
             checkable: true
             checked: page.showArchive
             onTriggered: page.showArchive = checked
+        },
+        Kirigami.Action {
+            icon.name: "document-export"
+            text: qsTr("Export…")
+            displayHint: Kirigami.DisplayHint.AlwaysHide
+            onTriggered: exportDialog.open()
         }
     ]
+
+    ExportDialog {
+        id: exportDialog
+        backend: page.backend
+        section: "memo"
+        onFinished: message => applicationWindow().showPassiveNotification(message, "long")
+    }
 
     header: Controls.Control {
         padding: Kirigami.Units.smallSpacing

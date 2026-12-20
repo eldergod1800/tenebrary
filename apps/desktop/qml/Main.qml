@@ -52,6 +52,9 @@ Kirigami.ApplicationWindow {
     Connections {
         target: backend
         function onUnlockedChanged() {
+            // Set explicitly: Kirigami assigns drawerOpen itself, which
+            // breaks a binding, so the sidebar wouldn't return after a lock.
+            root.globalDrawer.drawerOpen = backend.unlocked && root.wideScreen
             if (backend.unlocked) {
                 root.showSection("note")
             } else {
@@ -68,7 +71,7 @@ Kirigami.ApplicationWindow {
 
     globalDrawer: Kirigami.GlobalDrawer {
         enabled: backend.unlocked
-        drawerOpen: backend.unlocked && root.wideScreen
+        drawerOpen: false
         modal: !root.wideScreen || !backend.unlocked
         collapsible: true
         showHeaderWhenCollapsed: true

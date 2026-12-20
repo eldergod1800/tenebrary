@@ -6,6 +6,7 @@ use std::pin::Pin;
 
 use cxx_qt::CxxQtType;
 use cxx_qt_lib::QString;
+use pim_core::export::{self, Format};
 use pim_core::html::{self, HtmlOptions};
 use pim_core::model::{Block, Fields};
 use pim_core::{Item, Section, Vault};
@@ -72,6 +73,14 @@ pub mod qobject {
         /// Encrypts an image file into the vault; returns the URL the editor shows it with.
         #[qinvokable]
         fn add_image(self: Pin<&mut Backend>, file_url: &QString) -> QString;
+        /// Suggested export file name. section: "note" | "memo" | "" (all);
+        /// format: "markdown" | "html" | "backup".
+        #[qinvokable]
+        fn export_file_name(self: &Backend, section: &QString, format: &QString) -> QString;
+        /// Writes an export to `path`; returns a one-line summary, or "" on
+        /// failure (see lastError).
+        #[qinvokable]
+        fn export_to(self: Pin<&mut Backend>, section: &QString, format: &QString, path: &QString) -> QString;
     }
 }
 
@@ -482,6 +491,67 @@ impl qobject::Backend {
             })
             .collect();
         json_q(&Value::Array(list))
+    }
+
+    pub fn export_file_name(&self, section: &QString, format: &QString) -> QString {
+        let fmt = Format::parse(&format.to_string()).unwrap_or(Format::Backup);
+        q(&export::default_file_name(Section::parse(&section.to_string()), fmt))
+    }
+
+    pub fn export_to(self: Pin<&mut Self>, section: &QString, format: &QString, path: &QString) -> QString {
+        let Some(fmt) = Format::parse(&format.to_string()) else {
+            self.fail("Unknown export format.");
+            return QString::default();
+        };
+        let sec_s = section.to_string();
+        let sec = Section::parse(&sec_s);
+        if sec.is_none() && !sec_s.is_empty() {
+            self.fail("Unknown section.");
+            return QString::default();
+        }
+        let mut dest = PathBuf::from(path.to_string());
+        if dest.extension().is_none_or(|e| e != fmt.extension()) {
+            let mut name = dest.file_name().unwrap_or_default().to_os_string();
+            name.push(format!(".{}", fmt.extension()));
+            dest.set_file_name(name);
+        }
+        let Some(v) = self.vault.as_ref() else {
+            self.fail("Locked.");
+            return QString::default();
+        };
+        match export::export(v, sec, fmt, &dest) {
+            Ok(s) => {
+                let noun = match (sec, s.items) {
+                    (Some(Section::Note), 1) => "note".to_string(),
+                    (Some(Section::Memo), 1) => "memo".to_string(),
+                    (Some(x), _) => x.display_name().to_lowercase(),
+                    (None, 1) => "item".to_string(),
+                    (None, _) => "items".to_string(),
+                };
+                let mut msg = format!("Exported {} {noun}", s.items);
+                if s.attachments > 0 {
+                    msg.push_str(&format!(
+                        " and {} attachment{}",
+                        s.attachments,
+                        if s.attachments == 1 { "" } else { "s" }
+                    ));
+                }
+                msg.push_str(&format!(" to {}.", dest.display()));
+                if s.missing > 0 {
+                    msg.push_str(&format!(
+                        " {} attachment{} could not be read and {} left out.",
+                        s.missing,
+                        if s.missing == 1 { "" } else { "s" },
+                        if s.missing == 1 { "was" } else { "were" }
+                    ));
+                }
+                q(&msg)
+            }
+            Err(e) => {
+                self.fail(format!("Export failed: {e}"));
+                QString::default()
+            }
+        }
     }
 
     pub fn add_image(mut self: Pin<&mut Self>, file_url: &QString) -> QString {

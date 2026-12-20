@@ -15,6 +15,7 @@ fn main() {
         "qml/SettingsPage.qml",
         "qml/ComingSoonPage.qml",
         "qml/SelfTest.qml",
+        "qml/ExportDialog.qml",
     ]))
     .qt_module("Widgets")
     .qt_module("Quick")

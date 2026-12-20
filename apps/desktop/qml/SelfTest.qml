@@ -152,7 +152,27 @@ QtObject {
                 t.check(t.backend.unlock("new password 2"), "unlock with new password")
                 break
             }
-            case 16:
+            case 16: {
+                const md = t.backend.exportTo("note", "markdown", t.outDir + "/export-notes")
+                t.check(md.indexOf("Exported 1 note") === 0 && md.indexOf("export-notes.zip") > 0, "markdown export: " + md)
+                const html = t.backend.exportTo("memo", "html", t.outDir + "/export-memos.html")
+                t.check(html.indexOf("Exported 2 memos") === 0, "html export: " + html)
+                const all = t.backend.exportTo("", "backup", t.outDir + "/export-all.zip")
+                t.check(all.indexOf("Exported 3 items") === 0, "backup export: " + all)
+                t.check(t.backend.exportFileName("", "backup").match(/^pim backup \d{4}-\d\d-\d\d\.zip$/) !== null,
+                        "default backup name: " + t.backend.exportFileName("", "backup"))
+                t.check(t.backend.exportTo("note", "nope", t.outDir + "/x") === "", "unknown format rejected")
+                t.app.showSection("note")
+                break
+            }
+            case 17:
+                t.page().openExport()
+                break
+            case 18:
+                t.check(t.app.globalDrawer.drawerOpen, "sidebar back after lock/unlock")
+                t.shot("09-export-dialog")
+                break
+            case 19:
                 t.log("DONE failures=" + t.failures)
                 Qt.exit(t.failures === 0 ? 0 : 1)
             }

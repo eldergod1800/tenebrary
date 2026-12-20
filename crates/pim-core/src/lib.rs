@@ -3,9 +3,11 @@
 
 pub mod crypto;
 pub mod error;
+pub mod export;
 pub mod hex;
 pub mod html;
 pub mod links;
+pub mod markdown;
 pub mod model;
 pub mod password;
 pub mod store;

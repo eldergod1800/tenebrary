@@ -32,6 +32,17 @@ impl Section {
         }
     }
 
+    /// Plural name for menus and export titles.
+    pub fn display_name(self) -> &'static str {
+        match self {
+            Section::Note => "Notes",
+            Section::Memo => "Memos",
+            Section::Task => "To-dos",
+            Section::Habit => "Habits",
+            Section::Journal => "Journal",
+        }
+    }
+
     pub fn parse(s: &str) -> Option<Section> {
         Section::ALL.into_iter().find(|x| x.as_str() == s)
     }
