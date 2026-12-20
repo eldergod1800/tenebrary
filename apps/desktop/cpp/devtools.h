@@ -3,6 +3,7 @@
 #pragma once
 
 #include <QCoreApplication>
+#include <QFile>
 #include <QMouseEvent>
 #include <QObject>
 #include <QPointingDevice>
@@ -21,6 +22,15 @@ public:
         : QObject(parent)
     {
     }
+    /// Writes a text file (sample imports for the self-test).
+    Q_INVOKABLE bool writeText(const QString &path, const QString &text)
+    {
+        QFile f(path);
+        if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate))
+            return false;
+        return f.write(text.toUtf8()) >= 0;
+    }
+
     /// Saves a screenshot of the whole window (drawer, toolbars, dialogs).
     Q_INVOKABLE bool grabWindow(QQuickWindow *window, const QString &path)
     {

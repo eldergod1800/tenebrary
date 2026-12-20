@@ -2,7 +2,10 @@
 //!
 //! Dates are local calendar dates ("2026-12-24") with an optional local
 //! time ("17:00"), like a paper planner: a task due "Friday 5 pm" stays at
-//! 5 pm when you travel. Repeat rules are a subset of RFC 5545 RRULE.
+//! 5 pm when you travel. Repeat rules are a subset of RFC 5545 RRULE,
+//! written and read as short English phrases ("every 2nd tuesday",
+//! "every 3 days after completion until 2027-06-30"), the same grammar
+//! OpenTodo stores, so its tasks import without losing their rhythm.
 
 use jiff::civil::{Date, Time, Weekday};
 use jiff::ToSpan;
@@ -99,6 +102,20 @@ pub struct Repeat {
     /// Last date it can repeat on, if any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub until: Option<String>,
+    /// Monthly: days of the month (1–31; -1 = the last day). Empty = the due
+    /// date's day. A day the month doesn't have becomes its last day.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub month_days: Vec<i8>,
+    /// Monthly/yearly: which of the month's matching weekdays (`weekdays`,
+    /// or the due date's weekday): 1–4, or -1 = the last ("every 2nd tuesday").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nth: Option<i8>,
+    /// Yearly with `nth`: the month (1–12), "every 4th thursday of november".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub month: Option<u8>,
+    /// How many times in all ("for 10 times"), counting completed ones.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub count: Option<u32>,
 }
 
 fn one() -> u32 {
@@ -107,7 +124,109 @@ fn one() -> u32 {
 
 impl Repeat {
     pub fn every(freq: Freq, interval: u32) -> Repeat {
-        Repeat { freq, interval: interval.max(1), weekdays: Vec::new(), from_completion: false, until: None }
+        Repeat {
+            freq,
+            interval: interval.max(1),
+            weekdays: Vec::new(),
+            from_completion: false,
+            until: None,
+            month_days: Vec::new(),
+            nth: None,
+            month: None,
+            count: None,
+        }
+    }
+
+    /// Does the rule pick its own dates (weekdays, days of the month, …)
+    /// rather than counting from the due date?
+    pub fn has_pattern(&self) -> bool {
+        !self.weekdays.is_empty() || !self.month_days.is_empty() || self.nth.is_some() || self.month.is_some()
+    }
+
+    /// The days this rule picks in one month, in order.
+    fn dates_in_month(&self, y: i16, m: i8, anchor: Date) -> Vec<Date> {
+        let Ok(first) = Date::new(y, m, 1) else { return Vec::new() };
+        let len = first.days_in_month();
+        if !self.month_days.is_empty() {
+            let mut v: Vec<Date> = self
+                .month_days
+                .iter()
+                .filter_map(|&d| Date::new(y, m, if d < 0 || d > len { len } else { d.max(1) }).ok())
+                .collect();
+            v.sort();
+            v.dedup();
+            return v;
+        }
+        if let Some(nth) = self.nth {
+            let days: Vec<Weekday> = if self.weekdays.is_empty() {
+                vec![anchor.weekday()]
+            } else {
+                self.weekdays.iter().filter_map(|d| Weekday::from_monday_one_offset(*d as i8).ok()).collect()
+            };
+            let matching: Vec<Date> =
+                (1..=len).filter_map(|d| Date::new(y, m, d).ok()).filter(|d| days.contains(&d.weekday())).collect();
+            let pick = if nth < 0 { matching.last() } else { matching.get(nth as usize - 1) };
+            return pick.copied().into_iter().collect();
+        }
+        Date::new(y, m, anchor.day().min(len)).ok().into_iter().collect()
+    }
+
+    /// A short description, the same English phrase the rule is read from
+    /// ("every 2nd tuesday", "every 3 days after completion").
+    pub fn describe(&self) -> String {
+        const DAY: [&str; 7] = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
+        const MON: [&str; 12] =
+            ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
+        let ordinal = |n: i8| match n {
+            -1 => "last".to_string(),
+            1 => "1st".to_string(),
+            2 => "2nd".to_string(),
+            3 => "3rd".to_string(),
+            n => format!("{n}th"),
+        };
+        let day_names = |w: &[u8]| -> String {
+            if w == [1, 2, 3, 4, 5] {
+                return "weekday".into();
+            }
+            let names: Vec<&str> = w.iter().filter_map(|d| DAY.get((*d as usize).wrapping_sub(1))).copied().collect();
+            names.join(", ")
+        };
+        let n = self.interval.max(1);
+        let unit = |one: &str, many: &str| if n == 1 { format!("every {one}") } else { format!("every {n} {many}") };
+        let mut s = match self.freq {
+            Freq::Daily => unit("day", "days"),
+            Freq::Weekly if !self.weekdays.is_empty() => {
+                if n == 1 { format!("every {}", day_names(&self.weekdays)) } else { format!("every {n} weeks on {}", day_names(&self.weekdays)) }
+            }
+            Freq::Weekly => unit("week", "weeks"),
+            Freq::Monthly if !self.month_days.is_empty() => {
+                let days: Vec<String> =
+                    self.month_days.iter().map(|&d| if d < 0 { "last day".to_string() } else { ordinal(d) }).collect();
+                let days = days.join(", ");
+                if n == 1 { format!("every {days}") } else { format!("every {n} months on the {days}") }
+            }
+            Freq::Monthly if self.nth.is_some() => {
+                let what = format!("{} {}", ordinal(self.nth.unwrap_or(1)), if self.weekdays.is_empty() { "day".into() } else { day_names(&self.weekdays) });
+                if n == 1 { format!("every {what}") } else { format!("every {n} months on the {what}") }
+            }
+            Freq::Monthly => unit("month", "months"),
+            Freq::Yearly if self.nth.is_some() && self.month.is_some() => format!(
+                "every {} {} of {}",
+                ordinal(self.nth.unwrap_or(1)),
+                day_names(&self.weekdays),
+                MON.get((self.month.unwrap_or(1) as usize).wrapping_sub(1)).copied().unwrap_or("")
+            ),
+            Freq::Yearly => unit("year", "years"),
+        };
+        if self.from_completion {
+            s.push_str(" after completion");
+        }
+        if let Some(u) = &self.until {
+            s.push_str(&format!(" until {u}"));
+        } else if let Some(c) = self.count {
+            s.push_str(&format!(" for {c} times"));
+        }
+        s
     }
 
     /// The first occurrence strictly after `after` (keeping the
@@ -143,14 +262,19 @@ impl Repeat {
                 found?
             }
             Freq::Monthly | Freq::Yearly => {
+                // Months are counted from the due date's month (or, for
+                // "… of march", from that month in the due date's year).
                 let step = if self.freq == Freq::Monthly { n } else { n * 12 };
-                let mut k = 1i64;
+                let base_month = match (self.freq, self.month) {
+                    (Freq::Yearly, Some(m)) => i64::from(m.clamp(1, 12)),
+                    _ => anchor.month() as i64,
+                };
+                let base = (anchor.year() as i64) * 12 + base_month - 1;
+                let mut k = 0i64;
                 loop {
-                    let months = (anchor.year() as i64) * 12 + anchor.month() as i64 - 1 + k * step;
+                    let months = base + k * step;
                     let (y, m) = (months.div_euclid(12) as i16, (months.rem_euclid(12) + 1) as i8);
-                    let first = Date::new(y, m, 1).ok()?;
-                    let d = Date::new(y, m, anchor.day().min(first.days_in_month())).ok()?;
-                    if d > after {
+                    if let Some(d) = self.dates_in_month(y, m, anchor).into_iter().find(|d| *d > after) {
                         break d;
                     }
                     k += 1;
@@ -194,7 +318,9 @@ impl TaskFields {
                 // overdue daily task moves to the next day after its due
                 // date, not to today).
                 let after = if rep.from_completion { after } else { d };
-                if let Some(next) = rep.next_after(anchor, after) {
+                // "for N times": this completion was the last one
+                let used_up = rep.count.is_some_and(|c| self.history.len() as u32 + 1 >= c);
+                if let Some(next) = rep.next_after(anchor, after).filter(|_| !used_up) {
                     self.history.push(now_ms);
                     let new_due = Due { date: next.to_string(), time: due.time.clone() };
                     self.due = Some(new_due.clone());
@@ -534,71 +660,222 @@ fn parse_time(w: &str, next: Option<&str>) -> Option<(Time, usize)> {
 }
 
 /// Returns the rule, an optional first date implied by it ("every monday"
-/// → next Monday), and how many words it used.
+/// → next Monday), and how many words it used. The longest run of words
+/// that reads as a rule wins ("every 2nd tuesday until 2027-06-30").
 type RepeatParse = ((Repeat, Option<Date>), usize);
 
 fn parse_repeat(w: &[String], today: Date) -> Option<RepeatParse> {
-    let a = w.first()?.as_str();
-    let simple = |f| Some(((Repeat::every(f, 1), None), 1));
-    match a {
-        "daily" => return simple(Freq::Daily),
-        "weekly" => return simple(Freq::Weekly),
-        "monthly" => return simple(Freq::Monthly),
-        "yearly" | "annually" => return simple(Freq::Yearly),
-        "every" => {}
-        _ => return None,
+    let first = w.first()?.as_str();
+    if !matches!(first, "every" | "daily" | "weekly" | "monthly" | "yearly" | "annually") {
+        return None;
     }
-    let b = w.get(1)?.as_str();
-    let unit = |u: &str| -> Option<Freq> {
-        Some(match u.trim_end_matches('s') {
-            "day" => Freq::Daily,
-            "week" => Freq::Weekly,
-            "month" => Freq::Monthly,
-            "year" => Freq::Yearly,
-            _ => return None,
-        })
-    };
-    if let Some(f) = unit(b) {
-        return Some(((Repeat::every(f, 1), None), 2));
+    for n in (1..=w.len().min(14)).rev() {
+        if let Some(rule) = parse_rule(&w[..n].join(" ")) {
+            let start = if rule.has_pattern() {
+                today.yesterday().ok().and_then(|y| rule.next_after(today, y))
+            } else {
+                None
+            };
+            return Some(((rule, start), n));
+        }
     }
-    if b == "other" {
-        let f = unit(w.get(2)?)?;
-        return Some(((Repeat::every(f, 2), None), 3));
+    None
+}
+
+/// Reads a repeat rule written as an English phrase:
+///
+/// `every <pattern> [after completion] [until YYYY-MM-DD | for N times]`
+///
+/// Patterns: `day`, `3 days`, `week`, `2 weeks`, `2 weeks on sat`,
+/// `weekday`, `monday`, `mon, wed and fri`, `month`, `6 months`, `1st`,
+/// `1st, 15th`, `last day`, `2nd weekday`, `last weekday`, `2nd tuesday`,
+/// `last friday`, `3 months on the 2nd tuesday`, `last sunday of march`,
+/// `year`, `2 years`, `other week`. Also `daily`, `weekly`, `monthly`,
+/// `yearly`. This is OpenTodo's grammar (its stored `recurrence` field).
+pub fn parse_rule(text: &str) -> Option<Repeat> {
+    let text = text.to_lowercase().replace(',', " , ");
+    let mut w: Vec<&str> = text.split_whitespace().collect();
+    if w.is_empty() {
+        return None;
     }
-    if let Ok(n) = b.parse::<u32>() {
-        let f = unit(w.get(2)?)?;
-        return Some(((Repeat::every(f, n), None), 3));
-    }
-    if b == "weekday" || b == "weekdays" {
-        let mut r = Repeat::every(Freq::Weekly, 1);
-        r.weekdays = vec![1, 2, 3, 4, 5];
-        let first = (0..7).filter_map(|k| today.checked_add((k as i64).days()).ok()).find(|d| d.weekday().to_monday_one_offset() <= 5);
-        return Some(((r, first), 2));
-    }
-    // every monday[, wednesday][ and friday]
-    let mut days = Vec::new();
-    let mut n = 1;
-    while let Some(x) = w.get(n) {
-        if let Some(wd) = weekday_word(x) {
-            days.push(wd.to_monday_one_offset() as u8);
-            n += 1;
-        } else if x == "and" && w.get(n + 1).and_then(|y| weekday_word(y)).is_some() {
-            n += 1;
+    // modifiers at the end
+    let mut until = None;
+    let mut count = None;
+    let mut from_completion = false;
+    loop {
+        let len = w.len();
+        if len >= 2 && w[len - 2] == "until" {
+            let d: Date = w[len - 1].parse().ok()?;
+            until = Some(d.to_string());
+            w.truncate(len - 2);
+        } else if len >= 3 && w[len - 3] == "for" && matches!(w[len - 1], "times" | "time") {
+            count = Some(w[len - 2].parse::<u32>().ok().filter(|c| *c >= 1)?);
+            w.truncate(len - 3);
+        } else if len >= 2 && w[len - 2] == "after" && matches!(w[len - 1], "completion" | "done" | "completed") {
+            from_completion = true;
+            w.truncate(len - 2);
         } else {
             break;
         }
+    }
+    let mut r = match w.as_slice() {
+        ["daily"] => Repeat::every(Freq::Daily, 1),
+        ["weekly"] => Repeat::every(Freq::Weekly, 1),
+        ["monthly"] => Repeat::every(Freq::Monthly, 1),
+        ["yearly"] | ["annually"] => Repeat::every(Freq::Yearly, 1),
+        ["every", rest @ ..] => parse_pattern(rest)?,
+        _ => return None,
+    };
+    r.until = until;
+    r.count = count;
+    r.from_completion = from_completion;
+    Some(r)
+}
+
+fn unit_word(u: &str) -> Option<Freq> {
+    Some(match u.strip_suffix('s').unwrap_or(u) {
+        "day" => Freq::Daily,
+        "week" => Freq::Weekly,
+        "month" => Freq::Monthly,
+        "year" => Freq::Yearly,
+        _ => return None,
+    })
+}
+
+/// "1st", "first", "2nd", …, "last" (`days`: also allow 5th–31st).
+fn ordinal_word(w: &str, days: bool) -> Option<i8> {
+    let n = match w {
+        "first" => 1,
+        "second" => 2,
+        "third" => 3,
+        "fourth" => 4,
+        "last" => return Some(-1),
+        _ => {
+            let digits = w.strip_suffix("st").or_else(|| w.strip_suffix("nd")).or_else(|| w.strip_suffix("rd")).or_else(|| w.strip_suffix("th"))?;
+            digits.parse::<i8>().ok()?
+        }
+    };
+    let max = if days { 31 } else { 4 };
+    (1..=max).contains(&n).then_some(n)
+}
+
+/// Weekday names separated by commas or "and"; all words must be used.
+fn weekday_list(w: &[&str]) -> Option<Vec<u8>> {
+    let mut days = Vec::new();
+    for x in w {
+        if matches!(*x, "," | "and") {
+            continue;
+        }
+        days.push(weekday_word(x)?.to_monday_one_offset() as u8);
     }
     if days.is_empty() {
         return None;
     }
     days.sort_unstable();
     days.dedup();
+    Some(days)
+}
+
+/// "2nd tuesday", "last weekday", "last day", "1st" (day): (nth, weekdays, month day)
+fn ordinal_target(w: &[&str]) -> Option<(Option<i8>, Vec<u8>, Option<i8>)> {
+    match w {
+        ["last", "day"] => Some((None, Vec::new(), Some(-1))),
+        [o, "weekday"] => Some((Some(ordinal_word(o, false)?), vec![1, 2, 3, 4, 5], None)),
+        [o, "day"] => Some((None, Vec::new(), Some(ordinal_word(o, true)?))),
+        [o, d] => Some((Some(ordinal_word(o, false)?), vec![weekday_word(d)?.to_monday_one_offset() as u8], None)),
+        _ => None,
+    }
+}
+
+fn parse_pattern(w: &[&str]) -> Option<Repeat> {
+    // every day / week / month / year, every other week
+    if let [u] = w {
+        if let Some(f) = unit_word(u) {
+            return Some(Repeat::every(f, 1));
+        }
+        if matches!(*u, "weekday" | "weekdays") {
+            let mut r = Repeat::every(Freq::Weekly, 1);
+            r.weekdays = vec![1, 2, 3, 4, 5];
+            return Some(r);
+        }
+    }
+    if let ["other", u] = w {
+        return Some(Repeat::every(unit_word(u)?, 2));
+    }
+    // every N units [on …]
+    if let Some(n) = w.first().and_then(|x| x.parse::<u32>().ok()) {
+        if !(1..=999).contains(&n) {
+            return None;
+        }
+        let f = unit_word(w.get(1)?)?;
+        let mut r = Repeat::every(f, n);
+        match &w[2..] {
+            [] => {}
+            ["on", rest @ ..] => {
+                let rest = rest.strip_prefix(&["the"]).unwrap_or(rest);
+                match f {
+                    Freq::Weekly => r.weekdays = weekday_list(rest)?,
+                    Freq::Monthly => {
+                        let (nth, days, md) = ordinal_target(rest)?;
+                        r.nth = nth;
+                        r.weekdays = days;
+                        r.month_days = md.into_iter().collect();
+                    }
+                    _ => return None,
+                }
+            }
+            _ => return None,
+        }
+        return Some(r);
+    }
+    // every month on the 2nd tuesday
+    if let ["month", "on", rest @ ..] = w {
+        let rest = rest.strip_prefix(&["the"]).unwrap_or(rest);
+        let (nth, days, md) = ordinal_target(rest)?;
+        let mut r = Repeat::every(Freq::Monthly, 1);
+        r.nth = nth;
+        r.weekdays = days;
+        r.month_days = md.into_iter().collect();
+        return Some(r);
+    }
+    // every last sunday of march
+    if let [o, d, "of" | "in", m] = w {
+        let mut r = Repeat::every(Freq::Yearly, 1);
+        r.nth = Some(ordinal_word(o, false)?);
+        r.weekdays = vec![weekday_word(d)?.to_monday_one_offset() as u8];
+        r.month = Some(month_word(m)? as u8);
+        return Some(r);
+    }
+    // every 2nd tuesday, every last weekday, every last day, every 15th day
+    if w.len() == 2 {
+        if let Some((nth, days, md)) = ordinal_target(w) {
+            let mut r = Repeat::every(Freq::Monthly, 1);
+            r.nth = nth;
+            r.weekdays = days;
+            r.month_days = md.into_iter().collect();
+            return Some(r);
+        }
+    }
+    // every 1st, 15th / every 10th and 25th
+    if w.first().is_some_and(|x| x.chars().next().is_some_and(|c| c.is_ascii_digit())) {
+        let mut days = Vec::new();
+        for x in w {
+            if matches!(*x, "," | "and") {
+                continue;
+            }
+            days.push(ordinal_word(x, true).filter(|d| *d > 0)?);
+        }
+        days.sort_unstable();
+        days.dedup();
+        let mut r = Repeat::every(Freq::Monthly, 1);
+        r.month_days = days;
+        return Some(r);
+    }
+    // every monday, every mon, wed and fri
+    let days = weekday_list(w)?;
     let mut r = Repeat::every(Freq::Weekly, 1);
-    let first = (0..7)
-        .filter_map(|k| today.checked_add((k as i64).days()).ok())
-        .find(|d| days.contains(&(d.weekday().to_monday_one_offset() as u8)));
     r.weekdays = days;
-    Some(((r, first), n))
+    Some(r)
 }
 
 #[cfg(test)]
@@ -722,5 +999,89 @@ mod tests {
         assert!(View::Next7.includes(&soon, today()) && !View::Next7.includes(&later, today()));
         assert!(View::Inbox.includes(&overdue, today()) && !View::Inbox.includes(&soon, today()));
         assert!(View::Completed.includes(&done, today()) && !View::All.includes(&done, today()));
+    }
+
+    #[test]
+    fn rule_phrases() {
+        let r = |t: &str| parse_rule(t).unwrap_or_else(|| panic!("didn't read {t:?}"));
+        // reading and describing round-trip (OpenTodo's canonical forms)
+        for t in [
+            "every day",
+            "every 3 days",
+            "every week",
+            "every 2 weeks",
+            "every weekday",
+            "every monday",
+            "every monday, wednesday, friday",
+            "every 2 weeks on saturday",
+            "every month",
+            "every 6 months",
+            "every 1st",
+            "every 1st, 15th",
+            "every last day",
+            "every 2nd weekday",
+            "every last weekday",
+            "every 2nd tuesday",
+            "every last friday",
+            "every 3 months on the 2nd tuesday",
+            "every last sunday of march",
+            "every year",
+            "every 3 days after completion",
+            "every day until 2026-12-31",
+            "every weekday for 10 times",
+        ] {
+            assert_eq!(r(t).describe(), t, "round trip of {t:?}");
+        }
+        assert_eq!(r("every mon, wed and fri").weekdays, [1, 3, 5]);
+        assert_eq!(r("every tuesday and thursday").weekdays, [2, 4]);
+        assert_eq!(r("every first monday").nth, Some(1));
+        assert_eq!(r("every 4th thursday in nov").month, Some(11));
+        assert_eq!(r("every 10th and 25th").month_days, [10, 25]);
+        assert_eq!(r("every month on the last day").month_days, [-1]);
+        assert!(parse_rule("every 2nd").is_some_and(|x| x.month_days == [2]));
+        for bad in ["every", "every fortnight", "every 5th tuesday", "every 0 days", "every day until someday", "sometimes"] {
+            assert!(parse_rule(bad).is_none(), "{bad:?} should not read");
+        }
+    }
+
+    #[test]
+    fn rule_dates() {
+        let r = |t: &str| parse_rule(t).unwrap();
+        let next = |t: &str, anchor: Date, after: Date| r(t).next_after(anchor, after);
+        // 1st Saturday: Jan 2 2027, then Feb 6
+        assert_eq!(next("every 1st saturday", date(2026, 12, 5), date(2026, 12, 5)), Some(date(2027, 1, 2)));
+        assert_eq!(next("every 1st saturday", date(2027, 1, 2), date(2027, 1, 2)), Some(date(2027, 2, 6)));
+        // 1st of the month
+        assert_eq!(next("every 1st", date(2026, 12, 1), date(2026, 12, 1)), Some(date(2027, 1, 1)));
+        // several days, and the 31st in a short month
+        assert_eq!(next("every 1st, 15th", date(2026, 12, 1), date(2026, 12, 1)), Some(date(2026, 12, 15)));
+        assert_eq!(next("every 31st", date(2027, 1, 31), date(2027, 1, 31)), Some(date(2027, 2, 28)));
+        assert_eq!(next("every last day", date(2027, 1, 31), date(2027, 1, 31)), Some(date(2027, 2, 28)));
+        // last Friday of December 2026 is the 25th
+        assert_eq!(next("every last friday", today(), today()), Some(date(2026, 12, 25)));
+        // 2nd business day of March 2026 (starts on a Sunday): Tue 3 March
+        assert_eq!(next("every 2nd weekday", date(2026, 2, 3), date(2026, 2, 28)), Some(date(2026, 3, 3)));
+        // every 3 months on the 2nd tuesday, counted from the due month
+        assert_eq!(next("every 3 months on the 2nd tuesday", date(2026, 12, 8), date(2026, 12, 8)), Some(date(2027, 3, 9)));
+        // once a year: 4th Thursday of November
+        assert_eq!(next("every 4th thursday of november", today(), today()), Some(date(2027, 11, 25)));
+        assert_eq!(next("every 3 months", date(2026, 12, 13), date(2026, 12, 13)), Some(date(2027, 3, 13)));
+    }
+
+    #[test]
+    fn rule_count_and_quick_add() {
+        // "for 2 times": the second completion ends it
+        let mut t = TaskFields { due: Some(Due::on(today())), repeat: parse_rule("every day for 2 times"), ..Default::default() };
+        assert!(matches!(t.complete(1, today()), Completed::Rescheduled(_)));
+        assert_eq!(t.complete(2, today()), Completed::Finished);
+        assert_eq!(t.status, Status::Done);
+
+        let q = parse_quick_add("Homelab updates every 1st saturday !2", today());
+        assert_eq!(q.title, "Homelab updates");
+        assert_eq!(q.repeat.as_ref().map(|r| r.describe()).as_deref(), Some("every 1st saturday"));
+        assert_eq!(q.due, Some(Due::on(date(2027, 1, 2))));
+        let q = parse_quick_add("Water plants every 3 days after completion", today());
+        assert_eq!(q.title, "Water plants");
+        assert!(q.repeat.as_ref().unwrap().from_completion);
     }
 }

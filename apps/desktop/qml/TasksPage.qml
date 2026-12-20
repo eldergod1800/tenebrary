@@ -224,6 +224,8 @@ Kirigami.Page {
                     Controls.Menu {
                         id: moreMenu
                         Controls.MenuItem { text: qsTr("New list…"); icon.name: "list-add"; onTriggered: { listDialog.mode = "new"; listDialog.target = ""; listDialog.open() } }
+                        Controls.MenuSeparator {}
+                        Controls.MenuItem { text: qsTr("Import from OpenTodo…"); icon.name: "document-import"; onTriggered: { importDialog.kind = "opentodo"; importDialog.open() } }
                     }
                 }
             }
@@ -381,6 +383,12 @@ Kirigami.Page {
             enabled: srow.listName !== ""
             onTapped: listMenu.popupFor(srow.listName)
         }
+    }
+
+    ImportDialog {
+        id: importDialog
+        backend: page.backend
+        onFinished: message => applicationWindow().showPassiveNotification(message, "long")
     }
 
     Controls.Menu {

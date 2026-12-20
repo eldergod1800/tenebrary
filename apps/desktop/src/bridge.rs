@@ -234,6 +234,7 @@ fn import_message(kind: import::Kind, s: &import::Summary) -> String {
     let (one, many) = match kind {
         import::Kind::Anchor => ("memo", "memos"),
         import::Kind::Backup => ("item", "items"),
+        import::Kind::OpenTodo => ("to-do", "to-dos"),
         _ => ("note", "notes"),
     };
     let mut msg = format!("Imported {}", plural(s.imported, one, many));
@@ -417,30 +418,7 @@ fn due_text(d: &pim_core::tasks::Due, today: jiff::civil::Date) -> String {
 }
 
 fn repeat_text(r: &pim_core::tasks::Repeat) -> String {
-    use pim_core::tasks::Freq;
-    let unit = |one: &str, many: &str| if r.interval == 1 { one.to_string() } else { format!("every {} {many}", r.interval) };
-    let mut s = match r.freq {
-        Freq::Daily => unit("daily", "days"),
-        Freq::Weekly if !r.weekdays.is_empty() => {
-            const N: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-            let days = if r.weekdays == [1, 2, 3, 4, 5] {
-                "weekdays".to_string()
-            } else {
-                r.weekdays.iter().filter_map(|d| N.get((*d as usize).wrapping_sub(1))).copied().collect::<Vec<_>>().join(", ")
-            };
-            if r.interval == 1 { format!("every {days}") } else { format!("every {} weeks on {days}", r.interval) }
-        }
-        Freq::Weekly => unit("weekly", "weeks"),
-        Freq::Monthly => unit("monthly", "months"),
-        Freq::Yearly => unit("yearly", "years"),
-    };
-    if r.from_completion {
-        s.push_str(" after done");
-    }
-    if let Some(u) = &r.until {
-        s.push_str(&format!(" until {u}"));
-    }
-    s
+    r.describe()
 }
 
 fn is_pinned(item: &Item) -> bool {

@@ -11,6 +11,10 @@
 //!   TextBundles (`*.textbundle/`) are read too, including pim's own Markdown
 //!   export.
 //! - **pim backup** (pim's own `.zip` backup): lossless restore.
+//! - **OpenTodo** (Settings → Data → "Download export (JSON)", or the ZIP
+//!   with files): projects become lists, tasks become **to-dos** with their
+//!   subtasks, dates, repeats, priorities, labels (as tags), reminders and
+//!   notes. Habits, comments and attachments are left for later.
 //!
 //! Importing the same export again skips what was already imported (tracked
 //! per source in the vault), so an interrupted or repeated import is safe.
@@ -39,6 +43,7 @@ pub enum Kind {
     Notesnook,
     Markdown,
     Backup,
+    OpenTodo,
 }
 
 impl Kind {
@@ -48,6 +53,7 @@ impl Kind {
             "notesnook" => Some(Kind::Notesnook),
             "markdown" | "html" | "files" => Some(Kind::Markdown),
             "backup" | "pim" => Some(Kind::Backup),
+            "opentodo" => Some(Kind::OpenTodo),
             _ => None,
         }
     }
@@ -58,6 +64,7 @@ impl Kind {
             Kind::Notesnook => "notesnook",
             Kind::Markdown => "markdown",
             Kind::Backup => "pim-backup",
+            Kind::OpenTodo => "opentodo",
         }
     }
 }
@@ -85,11 +92,15 @@ pub fn import(vault: &mut Vault, kind: Kind, path: &Path) -> Result<Summary> {
 /// pim's encrypted export writes). Without a password an encrypted file
 /// fails with [`Error::NeedsPassword`].
 pub fn import_with_password(vault: &mut Vault, kind: Kind, path: &Path, password: Option<&str>) -> Result<Summary> {
+    if kind == Kind::OpenTodo {
+        return opentodo(vault, &read_json_export(path, password)?);
+    }
     let mut src = Source::open(path, password)?;
     match kind {
         Kind::Anchor => anchor(vault, &mut src),
         Kind::Notesnook | Kind::Markdown => files(vault, &mut src, kind),
         Kind::Backup => backup(vault, &mut src),
+        Kind::OpenTodo => unreachable!("handled above"),
     }
 }
 
@@ -336,6 +347,327 @@ fn anchor(vault: &mut Vault, src: &mut Source) -> Result<Summary> {
         sum.notes.push(format!(
             "{reminders} reminder{} not imported (reminders come with To-dos).",
             if reminders == 1 { " was" } else { "s were" }
+        ));
+    }
+    Ok(sum)
+}
+
+// ───────────────────────────── OpenTodo ─────────────────────────────
+
+/// The JSON of a one-file export: the file itself, or the `.json` inside a
+/// ZIP (OpenTodo's "export with files"); an age-encrypted file is
+/// decrypted first.
+fn read_json_export(path: &Path, password: Option<&str>) -> Result<Vec<u8>> {
+    let meta = std::fs::metadata(path)?;
+    if !meta.is_file() {
+        return Err(Error::BadFile("Choose the export file, not a folder.".to_string()));
+    }
+    if meta.len() > MAX_ENTRY {
+        return Err(Error::BadFile("That file is too large to import.".to_string()));
+    }
+    let mut data = std::fs::read(path)?;
+    if data.starts_with(crate::export::AGE_MAGIC) {
+        let Some(pw) = password else { return Err(Error::NeedsPassword) };
+        data = crate::export::age_decrypt(&data, pw)?;
+    }
+    let body = data.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&data);
+    if body.iter().find(|b| !b.is_ascii_whitespace()) == Some(&b'{') {
+        return Ok(body.to_vec());
+    }
+    let mut src = Source::Zip(
+        zip::ZipArchive::new(Box::new(std::io::Cursor::new(data)) as Box<dyn ReadSeek>)
+            .map_err(|_| Error::BadFile("This isn't an OpenTodo export (not JSON, not a ZIP).".to_string()))?,
+    );
+    let mut names: Vec<String> = src.list().into_iter().filter(|n| n.to_lowercase().ends_with(".json")).collect();
+    names.sort_by_key(|n| n.matches('/').count());
+    names
+        .first()
+        .and_then(|n| src.read(n))
+        .ok_or_else(|| Error::BadFile("No export (.json) inside this ZIP.".to_string()))
+}
+
+#[derive(Deserialize)]
+struct OtExport {
+    #[serde(default)]
+    projects: Vec<OtProject>,
+    tasks: Vec<OtTask>,
+    #[serde(default)]
+    labels: Vec<OtLabel>,
+    #[serde(default)]
+    reminders: Vec<OtReminder>,
+    #[serde(default)]
+    comments: Vec<Value>,
+    #[serde(default)]
+    attachments: Vec<Value>,
+}
+
+#[derive(Deserialize)]
+struct OtProject {
+    id: String,
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    parent_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct OtTask {
+    id: String,
+    #[serde(default)]
+    title: String,
+    #[serde(default)]
+    description: String,
+    #[serde(default)]
+    priority: Option<i64>,
+    #[serde(default)]
+    project_id: Option<String>,
+    #[serde(default)]
+    parent_id: Option<String>,
+    #[serde(default)]
+    due: Option<OtDue>,
+    #[serde(default)]
+    deadline: Option<String>,
+    #[serde(default)]
+    recurrence: Option<String>,
+    #[serde(default)]
+    labels: Vec<String>,
+    #[serde(default)]
+    completed_at: Option<f64>,
+    #[serde(default)]
+    deleted_at: Option<f64>,
+    #[serde(default)]
+    created_at: Option<f64>,
+    #[serde(default)]
+    habit: bool,
+    #[serde(default)]
+    series_id: Option<String>,
+    #[serde(default)]
+    occurrence_date: Option<String>,
+    #[serde(default)]
+    skipped: bool,
+    #[serde(default)]
+    position: Option<f64>,
+}
+
+#[derive(Deserialize)]
+struct OtDue {
+    date: String,
+    #[serde(default)]
+    time: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct OtLabel {
+    id: String,
+    #[serde(default)]
+    name: String,
+}
+
+#[derive(Deserialize)]
+struct OtReminder {
+    task_id: String,
+    #[serde(default)]
+    kind: String,
+    #[serde(default)]
+    offset_minutes: Option<i64>,
+    #[serde(default)]
+    deleted_at: Option<f64>,
+}
+
+fn plural_note(n: usize, one: &str, many: &str, rest: &str) -> String {
+    format!("{n} {} {rest}", if n == 1 { one } else { many })
+}
+
+fn opentodo(vault: &mut Vault, data: &[u8]) -> Result<Summary> {
+    use crate::tasks::{parse_rule, Due, Status, TaskFields};
+    let ex: OtExport = serde_json::from_slice(data)
+        .map_err(|e| Error::BadFile(format!("This isn't an OpenTodo export ({e}).")))?;
+    let mut sum = Summary::default();
+
+    // Projects → list names; nested projects read "Parent/Child". A
+    // top-level project called Inbox is pim's Inbox.
+    let projects: HashMap<&str, &OtProject> = ex.projects.iter().map(|p| (p.id.as_str(), p)).collect();
+    let list_name = |id: &Option<String>| -> String {
+        let mut parts = Vec::new();
+        let mut cur = id.as_deref();
+        while let Some(p) = cur.and_then(|c| projects.get(c)) {
+            parts.push(p.name.trim().replace('/', "∕"));
+            cur = p.parent_id.as_deref();
+            if parts.len() > 16 {
+                break;
+            }
+        }
+        parts.reverse();
+        let name = parts.join("/");
+        if name.eq_ignore_ascii_case("inbox") { String::new() } else { name }
+    };
+    let labels: HashMap<&str, &str> = ex.labels.iter().map(|l| (l.id.as_str(), l.name.as_str())).collect();
+    let mut reminders: HashMap<&str, Vec<i64>> = HashMap::new();
+    let mut other_reminders = 0;
+    for r in ex.reminders.iter().filter(|r| r.deleted_at.is_none()) {
+        match (r.kind.as_str(), r.offset_minutes) {
+            ("relative", Some(m)) => reminders.entry(r.task_id.as_str()).or_default().push(m.abs()),
+            _ => other_reminders += 1,
+        }
+    }
+
+    // Occurrence records (done or skipped dates of a repeating series)
+    // become the series' completion history; they're not tasks of their own.
+    let is_record = |t: &OtTask| t.series_id.as_deref().is_some_and(|s| s != t.id) && t.occurrence_date.is_some();
+    let mut history: HashMap<&str, Vec<u64>> = HashMap::new();
+    let mut records = 0;
+    for t in ex.tasks.iter().filter(|t| is_record(t) && t.deleted_at.is_none()) {
+        records += 1;
+        if let (Some(sid), Some(done), false) = (t.series_id.as_deref(), t.completed_at, t.skipped) {
+            history.entry(sid).or_default().push(done as u64);
+        }
+    }
+
+    // Parents before their subtasks.
+    let by_id: HashMap<&str, &OtTask> = ex.tasks.iter().map(|t| (t.id.as_str(), t)).collect();
+    let depth = |t: &OtTask| {
+        let (mut d, mut cur) = (0, t.parent_id.as_deref());
+        while let Some(p) = cur.and_then(|c| by_id.get(c)) {
+            d += 1;
+            cur = p.parent_id.as_deref();
+            if d > 64 {
+                break;
+            }
+        }
+        d
+    };
+    let mut order: Vec<&OtTask> = ex.tasks.iter().filter(|t| !is_record(t)).collect();
+    order.sort_by_key(|t| depth(t));
+
+    let (mut habits, mut unread_rules) = (0, 0);
+    let today = jiff::ZonedDateTime::now().date();
+    for t in order {
+        if t.deleted_at.is_some() {
+            sum.trashed += 1;
+            continue;
+        }
+        if t.habit {
+            habits += 1;
+            continue;
+        }
+        if vault.imported_item("opentodo", &t.id)?.is_some() {
+            sum.skipped += 1;
+            continue;
+        }
+        let mut f = TaskFields {
+            list: list_name(&t.project_id),
+            priority: match t.priority {
+                Some(1) => 3,
+                Some(2) => 2,
+                Some(3) => 1,
+                _ => 0,
+            },
+            order: t.position.unwrap_or(0.0),
+            ..Default::default()
+        };
+        if let Some(pid) = t.parent_id.as_deref() {
+            f.parent = vault.imported_item("opentodo", pid)?;
+            if let Some(parent) = by_id.get(pid) {
+                f.list = list_name(&parent.project_id);
+            }
+        }
+        let valid_date = |d: &str| d.parse::<jiff::civil::Date>().is_ok();
+        let valid_time = |s: &str| s.len() == 5 && s.parse::<jiff::civil::Time>().is_ok();
+        f.due = match (&t.due, t.deadline.as_deref()) {
+            (Some(d), _) if valid_date(&d.date) => {
+                Some(Due { date: d.date.clone(), time: d.time.clone().filter(|x| valid_time(x)) })
+            }
+            (_, Some(dl)) if valid_date(dl) => Some(Due { date: dl.to_string(), time: None }),
+            _ => None,
+        };
+        let mut notes_md = String::new();
+        if let (Some(d), Some(dl)) = (&t.due, t.deadline.as_deref()) {
+            if d.date != dl {
+                notes_md.push_str(&format!("**Deadline:** {dl}\n\n"));
+            }
+        }
+        if let Some(rule) = t.recurrence.as_deref().filter(|r| !r.trim().is_empty()) {
+            match parse_rule(rule) {
+                Some(r) => {
+                    if f.due.is_none() {
+                        f.due = Some(Due::on(today));
+                    }
+                    f.repeat = Some(r);
+                }
+                None => {
+                    unread_rules += 1;
+                    notes_md.push_str(&format!("**Repeated in OpenTodo:** {}\n\n", rule.trim()));
+                }
+            }
+        }
+        if let Some(h) = history.get(t.id.as_str()) {
+            f.history = h.clone();
+            f.history.sort_unstable();
+        }
+        if let Some(done) = t.completed_at {
+            f.status = Status::Done;
+            f.done_ms = Some(done as u64);
+        }
+        if f.due.is_some() {
+            if let Some(r) = reminders.get(t.id.as_str()) {
+                f.reminders = r.clone();
+                f.reminders.sort_unstable();
+                f.reminders.dedup();
+            }
+        }
+        let mut item = Item::new(Section::Task, t.title.trim());
+        notes_md.push_str(t.description.trim());
+        if !notes_md.trim().is_empty() {
+            item.body = html::from_html(&markdown_to_html(&notes_md), &HtmlOptions::default(), None);
+        }
+        item.tags = t
+            .labels
+            .iter()
+            .filter_map(|l| match labels.get(l.as_str()) {
+                Some(name) => Some(name.trim().to_string()),
+                // a label id we don't know: skip it; a plain name: keep it
+                None if l.len() == 36 && l.matches('-').count() == 4 => None,
+                None => Some(l.trim().to_string()),
+            })
+            .filter(|l| !l.is_empty())
+            .collect();
+        item.fields = Fields::Task(f);
+        let created = t.created_at.map(|c| c as u64);
+        set_times(&mut item, created, t.completed_at.map(|c| c as u64).or(created));
+        if vault.put_imported(&mut item, "opentodo", &t.id)? {
+            sum.imported += 1;
+        } else {
+            sum.skipped += 1;
+        }
+    }
+    if habits > 0 {
+        sum.notes.push(plural_note(habits, "habit was", "habits were", "left out (they come with Habits)."));
+    }
+    if unread_rules > 0 {
+        sum.notes.push(plural_note(
+            unread_rules,
+            "repeat rule pim can't read yet is",
+            "repeat rules pim can't read yet are",
+            "kept as text in the task's notes.",
+        ));
+    }
+    if other_reminders > 0 {
+        sum.notes.push(plural_note(
+            other_reminders,
+            "reminder at a fixed time or place was",
+            "reminders at a fixed time or place were",
+            "left out.",
+        ));
+    }
+    if records > 0 {
+        sum.notes.push(plural_note(records, "past occurrence was", "past occurrences were", "kept as repeat history."));
+    }
+    let (c, a) = (ex.comments.len(), ex.attachments.len());
+    if c + a > 0 {
+        sum.notes.push(format!(
+            "{} and {} not imported.",
+            plural_note(c, "comment", "comments", "").trim_end(),
+            plural_note(a, "attachment", "attachments", "").trim_end()
         ));
     }
     Ok(sum)
@@ -1372,5 +1704,106 @@ mod tests {
         assert_eq!(resolve_relative("a/b", "../c%20d.png"), Some("a/c d.png".into()));
         assert_eq!(resolve_relative("a", "../../x"), None);
         assert_eq!(resolve_relative("a", "https://x/y.png"), None);
+    }
+
+    // Field names and shapes as OpenTodo 1.22 documents them (openapi.json).
+    fn opentodo_export() -> String {
+        serde_json::json!({
+            "format": "opentodo-export",
+            "exportedAt": "2026-12-20T18:00:00Z",
+            "projects": [
+                { "id": "p-inbox", "name": "Inbox", "parent_id": null },
+                { "id": "p-tech", "name": "Tech", "parent_id": null },
+                { "id": "p-comp", "name": "Computer", "parent_id": "p-tech" }
+            ],
+            "labels": [ { "id": "11111111-1111-1111-1111-111111111111", "name": "maintenance" } ],
+            "tasks": [
+                { "id": "t1", "title": "Homelab updates", "project_id": "p-comp", "priority": 2,
+                  "due": { "date": "2027-01-02" }, "recurrence": "every 1st saturday",
+                  "labels": ["11111111-1111-1111-1111-111111111111", "22222222-2222-2222-2222-222222222222"],
+                  "description": "Run **all** hosts.\n\n- server\n- pi", "created_at": 1765000000000u64, "position": 3 },
+                { "id": "t1a", "title": "Reboot pi", "parent_id": "t1", "project_id": "p-comp" },
+                { "id": "t1b", "title": "Check logs", "parent_id": "t1a", "completed_at": 1766000000000u64 },
+                { "id": "t2", "title": "Buy milk", "project_id": "p-inbox", "priority": 4,
+                  "due": { "date": "2026-12-21", "time": "17:30" }, "deadline": "2026-12-22" },
+                { "id": "t3", "title": "Odd rule", "recurrence": "every 2 weeks on the moon", "due": { "date": "2026-12-21" } },
+                { "id": "t4", "title": "Deleted one", "deleted_at": 1766000000000u64 },
+                { "id": "t5", "title": "Drink water", "habit": true, "recurrence": "every day" },
+                { "id": "r1", "title": "Homelab updates", "series_id": "t1", "occurrence_date": "2026-12-05",
+                  "completed_at": 1764950000000u64 },
+                { "id": "t6", "title": "Only a deadline", "deadline": "2027-02-10", "priority": 1 }
+            ],
+            "reminders": [
+                { "id": "m1", "task_id": "t2", "kind": "relative", "offset_minutes": 30 },
+                { "id": "m2", "task_id": "t2", "kind": "absolute", "fire_at": 1766000000000u64 }
+            ],
+            "comments": [ {} ],
+            "attachments": []
+        })
+        .to_string()
+    }
+
+    #[test]
+    fn opentodo_import() {
+        use crate::tasks::{Status, TaskFields};
+        let (dir, mut v) = vault("opentodo");
+        let file = dir.join("opentodo-export.json");
+        std::fs::write(&file, opentodo_export()).unwrap();
+        let s = import(&mut v, Kind::OpenTodo, &file).unwrap();
+        assert_eq!((s.imported, s.trashed, s.skipped), (6, 1, 0), "{s:?}");
+        let joined = s.notes.join(" | ");
+        for want in ["1 habit was", "1 repeat rule", "1 reminder at a fixed", "1 past occurrence", "1 comment and 0 attachments"] {
+            assert!(joined.contains(want), "{want:?} in {joined:?}");
+        }
+
+        let task = |id: &str| -> (Item, TaskFields) {
+            let uid = v.imported_item("opentodo", id).unwrap().unwrap();
+            let it = v.get(uid).unwrap();
+            let Fields::Task(f) = it.fields.clone() else { panic!("not a task") };
+            (it, f)
+        };
+        let (it, f) = task("t1");
+        assert_eq!(f.list, "Tech/Computer");
+        assert_eq!(f.priority, 2);
+        assert_eq!(f.repeat.as_ref().unwrap().describe(), "every 1st saturday");
+        assert_eq!(f.history, [1764950000000]);
+        assert_eq!(it.tags, ["maintenance"]);
+        assert!(matches!(&it.body.blocks[0], Block::Paragraph { .. }));
+        let notes = crate::html::to_html(&it.body, &Default::default());
+        assert!(notes.contains("<li") && notes.contains("font-weight:700;\">all<"), "Markdown notes: {notes}");
+
+        let (_, sub) = task("t1a");
+        assert_eq!(sub.parent, v.imported_item("opentodo", "t1").unwrap());
+        let (_, subsub) = task("t1b");
+        assert_eq!(subsub.parent, v.imported_item("opentodo", "t1a").unwrap());
+        assert_eq!(subsub.status, Status::Done);
+        assert_eq!(subsub.list, "Tech/Computer", "subtasks follow their parent's list");
+
+        let (it2, milk) = task("t2");
+        assert_eq!(milk.list, "", "a project called Inbox is pim's Inbox");
+        assert_eq!(milk.priority, 0);
+        assert_eq!(milk.due.as_ref().unwrap().time.as_deref(), Some("17:30"));
+        assert_eq!(milk.reminders, [30]);
+        assert!(crate::html::to_html(&it2.body, &Default::default()).contains("2026-12-22"), "deadline kept in the notes");
+
+        let (it3, odd) = task("t3");
+        assert!(odd.repeat.is_none());
+        assert!(crate::html::to_html(&it3.body, &Default::default()).contains("every 2 weeks on the moon"));
+
+        let (_, dl) = task("t6");
+        assert_eq!(dl.due.as_ref().unwrap().date, "2027-02-10");
+        assert_eq!(dl.priority, 3);
+        assert!(v.imported_item("opentodo", "r1").unwrap().is_none(), "occurrence records aren't tasks");
+
+        // again: nothing new; and the ZIP form reads the same
+        let again = import(&mut v, Kind::OpenTodo, &file).unwrap();
+        assert_eq!((again.imported, again.skipped), (0, 6));
+        let zip = dir.join("export.zip");
+        make_zip(&zip, &[("export/opentodo-export.json", opentodo_export().as_bytes()), ("files/a.bin", b"x")]);
+        assert_eq!(import(&mut v, Kind::OpenTodo, &zip).unwrap().skipped, 6);
+        // not an export
+        std::fs::write(&file, "{\"hello\": 1}").unwrap();
+        assert!(matches!(import(&mut v, Kind::OpenTodo, &file), Err(Error::BadFile(_))));
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

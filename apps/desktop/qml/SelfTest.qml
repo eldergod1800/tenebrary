@@ -330,7 +330,7 @@ QtObject {
                 const c = t.backend.quickAddTask("Renew tags !2", "view:inbox")
                 t.check(a && b && c, "quick add")
                 const da = JSON.parse(t.backend.taskDetail(a))
-                t.check(da.list === "Bills" && da.priority === 3 && da.repeat === "monthly" && da.dueText.indexOf("Tomorrow 5:00") === 0
+                t.check(da.list === "Bills" && da.priority === 3 && da.repeat === "every month" && da.dueText.indexOf("Tomorrow 5:00") === 0
                         && da.tags[0] === "home", "quick add understood: " + da.list + "|" + da.dueText + "|" + da.repeat)
                 t.check(JSON.parse(t.backend.taskDetail(b)).dueText === "Today", "added in Today gets today's date")
                 tp.refresh()
@@ -357,7 +357,7 @@ QtObject {
                         "task edited")
                 const dc2 = JSON.parse(t.backend.taskDetail(c))
                 t.check(dc2.list === "Car" && dc2.due.time === "09:00" && dc2.reminders[0] === 30, "edits saved")
-                t.check(JSON.parse(t.backend.parseRepeat("every monday and thursday")).text === "every Mon, Thu", "repeat text")
+                t.check(JSON.parse(t.backend.parseRepeat("every monday and thursday")).text === "every monday, thursday", "repeat text")
                 // reminders: due 12/29 9:00 AM, 30 min before → 8:30 AM local
                 const at = new Date(2026, 11, 29, 8, 30).getTime()
                 const hit = JSON.parse(t.backend.dueReminders(at - 1000, at + 1000))
@@ -400,7 +400,7 @@ QtObject {
                 rich.dirty = true
                 rich.save()
                 const after = JSON.parse(t.backend.taskDetail(dp.itemId))
-                t.check(after.title === "Pay rent (online)" && after.repeat === "monthly" && after.list === "Bills",
+                t.check(after.title === "Pay rent (online)" && after.repeat === "every month" && after.list === "Bills",
                         "title and notes saved, task fields kept")
                 t.shot("13-tasks")
                 break
@@ -501,8 +501,37 @@ QtObject {
                 tp.open("")
                 break
             }
-            case 43:
+            case 43: {
                 t.check(t.app.pageStack.depth === 1, "task pane closes")
+                // OpenTodo import, end to end through the backend
+                const ex = {
+                    format: "opentodo-export",
+                    projects: [{ id: "p1", name: "Tech" }, { id: "p2", name: "Computer", parent_id: "p1" }],
+                    labels: [{ id: "11111111-1111-1111-1111-111111111111", name: "maintenance" }],
+                    tasks: [
+                        { id: "o1", title: "Homelab updates", project_id: "p2", priority: 2, due: { date: "2027-01-02" },
+                          recurrence: "every 1st saturday", labels: ["11111111-1111-1111-1111-111111111111"], description: "All **hosts**" },
+                        { id: "o2", title: "Reboot pi", parent_id: "o1", project_id: "p2" },
+                        { id: "o3", title: "Drink water", habit: true, recurrence: "every day" }
+                    ],
+                    reminders: [{ id: "m1", task_id: "o1", kind: "relative", offset_minutes: 60 }]
+                }
+                const file = t.outDir + "/opentodo-export.json"
+                t.check(t.devtools.writeText(file, JSON.stringify(ex)), "sample OpenTodo export written")
+                const msg = t.backend.importFrom("opentodo", file, "")
+                t.check(msg.indexOf("Imported 2 to-dos") === 0 && msg.indexOf("1 habit") > 0, "OpenTodo import: " + msg)
+                const tp = t.app.pageStack.get(0)
+                tp.scope = "list:Tech/Computer"
+                tp.refresh()
+                const hl = tp.tasks.find(x => x.title === "Homelab updates")
+                t.check(!!hl && hl.repeat === "every 1st saturday" && hl.tags.indexOf("maintenance") >= 0 && hl.subtasks === 1,
+                        "imported task keeps its list, repeat, label and subtask")
+                t.check(t.backend.importFrom("opentodo", file, "").indexOf("already imported") > 0, "importing it again adds nothing")
+                if (hl) tp.open(hl.id)
+                break
+            }
+            case 44:
+                t.shot("19-opentodo-import")
                 t.log("DONE failures=" + t.failures)
                 Qt.exit(t.failures === 0 ? 0 : 1)
             }

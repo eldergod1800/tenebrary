@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Import from Anchor, Notesnook, Markdown/HTML files, or a pim backup.
+// Import from Anchor, Notesnook, OpenTodo, Markdown/HTML files, or a pim backup.
 import QtQuick
 import QtQuick.Layouts
 import QtQuick.Controls as Controls
@@ -23,6 +23,8 @@ Kirigami.Dialog {
           hint: qsTr("In Anchor: Settings → Import and export → Export → “Anchor backup (.zip)”. Notes become memos with their colors, pins, archive, tags and pictures.") },
         { key: "notesnook", label: qsTr("Notesnook"), folder: false,
           hint: qsTr("In Notesnook: Settings → Backup & export → “Export all notes”, format “Markdown + Frontmatter” (or HTML). Choose the .zip. Unlock locked notes first, or they're left out.") },
+        { key: "opentodo", label: qsTr("OpenTodo"), folder: false,
+          hint: qsTr("In OpenTodo: Settings → Data → Export → “Download export (JSON)”. Projects become lists; tasks keep their subtasks, dates, repeats, priorities, labels, reminders and notes. Habits come later.") },
         { key: "markdown", label: qsTr("Markdown or HTML files"), folder: true,
           hint: qsTr("A .zip or a folder of .md, .html or .txt files (Obsidian, Joplin, Bear TextBundles, pim's own Markdown export). Folders become tags.") },
         { key: "backup", label: qsTr("pim backup"), folder: false,
@@ -148,7 +150,9 @@ Kirigami.Dialog {
         id: fileDialog
         title: qsTr("Import from %1").arg(dlg.current.label)
         currentFolder: StandardPaths.writableLocation(StandardPaths.DownloadLocation)
-        nameFilters: [qsTr("Zip archives (*.zip *.age)"), qsTr("All files (*)")]
+        nameFilters: dlg.kind === "opentodo"
+            ? [qsTr("OpenTodo export (*.json *.zip)"), qsTr("All files (*)")]
+            : [qsTr("Zip archives (*.zip *.age)"), qsTr("All files (*)")]
         onAccepted: dlg.run(selectedFile)
     }
     Dialogs.FolderDialog {

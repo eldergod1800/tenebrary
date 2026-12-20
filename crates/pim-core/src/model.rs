@@ -229,6 +229,9 @@ impl RichDoc {
 
 /// Section-specific fields. Phase 0 defines Note and Memo; the rest are
 /// filled in by their phases (see docs/DESIGN.md §3.2).
+// Task fields are the largest variant (a few hundred bytes with the repeat
+// rule); items are loaded a page at a time, so boxing buys nothing.
+#[allow(clippy::large_enum_variant)]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "section", rename_all = "lowercase")]
 pub enum Fields {

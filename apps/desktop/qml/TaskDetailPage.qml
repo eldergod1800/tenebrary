@@ -196,7 +196,7 @@ Kirigami.Page {
                     property bool customRepeat: false
                     model: [qsTr("Doesn't repeat"), qsTr("Daily"), qsTr("Weekdays"), qsTr("Weekly"), qsTr("Monthly"), qsTr("Yearly"), qsTr("Custom…")]
                     readonly property var phrases: ["", "daily", "every weekday", "weekly", "monthly", "yearly", ""]
-                    currentIndex: !page.t.repeat ? 0 : Math.max(0, ["", "daily", "every weekdays", "weekly", "monthly", "yearly"].indexOf(page.t.repeat.replace(" after done", ""))) || 6
+                    currentIndex: !page.t.repeat ? 0 : Math.max(0, ["", "every day", "every weekday", "every week", "every month", "every year"].indexOf(page.t.repeat.replace(" after completion", ""))) || 6
                     onActivated: index => {
                         if (index === 0) page.patch({ repeat: null })
                         else if (index === 6) { customRepeat = true; repeatField.forceActiveFocus() }
@@ -217,7 +217,7 @@ Kirigami.Page {
                     Layout.fillWidth: true
                     color: Ink.text
                     placeholderTextColor: Ink.textFaint
-                    placeholderText: qsTr("e.g. every 2 weeks")
+                    placeholderText: qsTr("e.g. every 2nd tuesday")
                     onEditingFinished: {
                         if (text.trim() === (page.t.repeat || "")) return
                         if (text.trim() === "") { page.patch({ repeat: null }); return }
