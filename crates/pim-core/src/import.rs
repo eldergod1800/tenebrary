@@ -518,13 +518,18 @@ fn files(vault: &mut Vault, src: &mut Source, kind: Kind) -> Result<Summary> {
             markdown_to_html(body)
         };
 
+        // Pictures on the web stay as links (nothing is downloaded).
+        let html_body = remote_images_to_links(&html_body);
         // Bring in pictures that the note references by relative path.
         let mut images: HashMap<String, String> = HashMap::new();
         for src_attr in img_sources(&html_body) {
             if images.contains_key(&src_attr) {
                 continue;
             }
-            match resolve_relative(&base_dir, &src_attr).and_then(|p| src.read(&p)) {
+            let found = resolve_relative(&base_dir, &src_attr)
+                .and_then(|p| src.read(&p))
+                .or_else(|| by_file_name(&all, &src_attr).and_then(|p| src.read(&p)));
+            match found {
                 Some(data) if sniff(&data).1.starts_with("image/") => {
                     let blob = vault.put_blob(&data)?;
                     images.insert(src_attr, blob.0);
@@ -536,7 +541,7 @@ fn files(vault: &mut Vault, src: &mut Source, kind: Kind) -> Result<Summary> {
         let opts = HtmlOptions { image_sources: Some(&images), ..Default::default() };
         let mut doc = html::from_html(&html_body, &opts, None);
         // Linked non-image files (PDFs, …) next to the note become attachments.
-        attach_linked_files(vault, src, &base_dir, &mut doc, &mut sum)?;
+        attach_linked_files(vault, src, &all, &base_dir, &mut doc, &mut sum)?;
 
         // Title: front matter, else a leading # heading, else the HTML <title>, else the file name.
         let mut title = front.get("title").cloned().unwrap_or_default();
@@ -580,14 +585,14 @@ fn files(vault: &mut Vault, src: &mut Source, kind: Kind) -> Result<Summary> {
         };
         let ms_key = |k: &str| front.get(k).and_then(|v| v.parse::<u64>().ok());
         let created = ms_key("created_ms").or_else(|| {
-            ["created_at", "created", "date", "dateCreated"].iter().find_map(|k| front.get(*k)).and_then(|s| parse_iso(s))
+            ["created_at", "created", "date", "dateCreated"].iter().find_map(|k| front.get(*k)).and_then(|s| parse_date(s))
         });
         let updated = ms_key("updated_ms")
             .or_else(|| {
                 ["updated_at", "updated", "modified", "dateEdited", "lastmod"]
                     .iter()
                     .find_map(|k| front.get(*k))
-                    .and_then(|s| parse_iso(s))
+                    .and_then(|s| parse_date(s))
             })
             .or_else(|| Some(src.modified_ms(path)).filter(|m| *m > 0));
         set_times(&mut item, created.or(updated), updated.or(created));
@@ -607,7 +612,14 @@ fn files(vault: &mut Vault, src: &mut Source, kind: Kind) -> Result<Summary> {
 
 /// Paragraphs that are only a link to a local, non-image file become File
 /// blocks with the file's bytes.
-fn attach_linked_files(vault: &mut Vault, src: &mut Source, base: &str, doc: &mut RichDoc, sum: &mut Summary) -> Result<()> {
+fn attach_linked_files(
+    vault: &mut Vault,
+    src: &mut Source,
+    all: &[String],
+    base: &str,
+    doc: &mut RichDoc,
+    sum: &mut Summary,
+) -> Result<()> {
     for b in doc.blocks.iter_mut() {
         let Block::Paragraph { content } = b else { continue };
         let solid: Vec<&Span> = content.iter().filter(|s| !s.text.trim().is_empty()).collect();
@@ -616,12 +628,22 @@ fn attach_linked_files(vault: &mut Vault, src: &mut Source, base: &str, doc: &mu
         if href.contains("://") || href.starts_with('#') || href.starts_with("mailto:") {
             continue;
         }
-        let Some(path) = resolve_relative(base, href) else { continue };
+        let Some(mut path) = resolve_relative(base, href) else { continue };
         let lower = path.to_lowercase();
         if [".md", ".markdown", ".html", ".htm", ".txt"].iter().any(|e| lower.ends_with(e)) {
             continue; // a link to another note, not an attachment
         }
-        if let Some(data) = src.read(&path) {
+        let data = match src.read(&path) {
+            Some(d) => Some(d),
+            None => match by_file_name(all, href) {
+                Some(p) => {
+                    path = p;
+                    src.read(&path)
+                }
+                None => None,
+            },
+        };
+        if let Some(data) = data {
             let name = path.rsplit('/').next().unwrap_or(&path).to_string();
             let blob = vault.put_blob(&data)?;
             sum.attachments += 1;
@@ -629,6 +651,55 @@ fn attach_linked_files(vault: &mut Vault, src: &mut Source, base: &str, doc: &mu
         }
     }
     Ok(())
+}
+
+/// Some exporters (Notesnook) write attachment paths that don't match the
+/// note's folder depth. When a relative path doesn't resolve, find the one
+/// file in the export with that name.
+fn by_file_name(all: &[String], reference: &str) -> Option<String> {
+    let r = percent_decode(reference.split(['#', '?']).next()?.trim().trim_matches(['<', '>']));
+    let name = r.rsplit('/').next()?;
+    if name.is_empty() || name == "." || name == ".." || r.contains("://") {
+        return None;
+    }
+    let mut hits = all.iter().filter(|p| p.rsplit('/').next() == Some(name));
+    let first = hits.next()?;
+    if hits.next().is_some() {
+        return None; // ambiguous: don't guess
+    }
+    Some(first.clone())
+}
+
+/// `<img src="https://…">` → a link to the picture, so web images aren't lost
+/// and nothing is fetched from the internet during import.
+fn remote_images_to_links(html: &str) -> String {
+    let mut out = String::with_capacity(html.len());
+    let mut rest = html;
+    while let Some(i) = rest.find("<img ") {
+        out.push_str(&rest[..i]);
+        let tail = &rest[i..];
+        let Some(end) = tail.find('>') else {
+            out.push_str(tail);
+            return out;
+        };
+        let tag = &tail[..=end];
+        let attr = |name: &str| -> Option<String> {
+            let k = format!("{name}=\"");
+            let a = tag.find(&k)? + k.len();
+            let b = tag[a..].find('"')? + a;
+            Some(tag[a..b].to_string())
+        };
+        match attr("src") {
+            Some(src) if src.starts_with("http://") || src.starts_with("https://") => {
+                let alt = attr("alt").filter(|a| !a.trim().is_empty()).unwrap_or_else(|| "picture".to_string());
+                out.push_str(&format!("<a href=\"{src}\">[{alt}]</a>"));
+            }
+            _ => out.push_str(tag),
+        }
+        rest = &tail[end + 1..];
+    }
+    out.push_str(rest);
+    out
 }
 
 fn markdown_to_html(md: &str) -> String {
@@ -797,7 +868,14 @@ fn unquote(s: &str) -> &str {
 fn front_list(front: &HashMap<String, String>, key: &str) -> Vec<String> {
     front
         .get(key)
-        .map(|v| v.lines().map(|l| l.trim().trim_start_matches('#').to_string()).filter(|l| !l.is_empty()).collect())
+        .map(|v| {
+            // one per line (YAML list) or "a, b" in one value (Notesnook)
+            v.lines()
+                .flat_map(|l| l.split(','))
+                .map(|t| unquote(t.trim()).trim().trim_start_matches('#').to_string())
+                .filter(|t| !t.is_empty())
+                .collect()
+        })
         .unwrap_or_default()
 }
 
@@ -868,6 +946,46 @@ fn set_times(item: &mut Item, created: Option<u64>, updated: Option<u64>) {
     if let Some(u) = updated.or(created) {
         item.updated = Hlc { millis: u.max(item.created.millis), counter: 0 };
     }
+}
+
+/// ISO-8601, or the local-time form Notesnook writes in front matter:
+/// `10-07-2021 08:00 PM` (month first; day first when the first number is
+/// over 12), interpreted in this computer's time zone.
+pub fn parse_date(s: &str) -> Option<u64> {
+    parse_iso(s).or_else(|| parse_local_mdy(s))
+}
+
+fn parse_local_mdy(s: &str) -> Option<u64> {
+    use chrono::{LocalResult, NaiveDate, NaiveTime, TimeZone};
+    let s = s.trim();
+    let (date, rest) = s.split_once(' ').unwrap_or((s, ""));
+    let nums: Vec<u32> = date.split(['-', '/', '.']).map(|x| x.parse().ok()).collect::<Option<_>>()?;
+    let [a, b, y] = nums[..] else { return None };
+    let (m, d) = if a > 12 { (b, a) } else { (a, b) };
+    let day = NaiveDate::from_ymd_opt(y as i32, m, d)?;
+    let rest = rest.trim().to_ascii_uppercase();
+    let time = if rest.is_empty() {
+        NaiveTime::MIN
+    } else {
+        let (hm, ampm) = match rest.rsplit_once(' ') {
+            Some((hm, ap @ ("AM" | "PM"))) => (hm, Some(ap)),
+            _ => (rest.as_str(), None),
+        };
+        let mut parts = hm.split(':').map(|x| x.parse::<u32>().ok());
+        let (mut h, mi) = (parts.next()??, parts.next()??);
+        let sec = parts.next().flatten().unwrap_or(0);
+        match ampm {
+            Some("AM") if h == 12 => h = 0,
+            Some("PM") if h < 12 => h += 12,
+            _ => {}
+        }
+        NaiveTime::from_hms_opt(h, mi, sec)?
+    };
+    let dt = match chrono::Local.from_local_datetime(&day.and_time(time)) {
+        LocalResult::Single(t) | LocalResult::Ambiguous(t, _) => t,
+        LocalResult::None => return None, // inside a DST gap
+    };
+    u64::try_from(dt.timestamp_millis()).ok()
 }
 
 /// ISO-8601 / RFC 3339 date or date-time → Unix milliseconds (UTC).
@@ -1171,6 +1289,51 @@ mod tests {
         assert_eq!(import(&mut b, Kind::Backup, &zip).unwrap().skipped, 2);
         assert_eq!(import(&mut a, Kind::Backup, &zip).unwrap().skipped, 2);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn notesnook_real_world_quirks() {
+        let (dir, mut v) = vault("nn");
+        let zip = dir.join("notes.zip");
+        // Shapes taken from a real Notesnook "Markdown + Frontmatter" export.
+        let note = "---\ntitle: \"Trip\"\ncreated_at: 10-07-2021 08:00 PM\nupdated_at: 12-20-2026 09:05 AM\ntags: \"travel, family\"\n---\n\nText.\n\n![](<./../attachments/26cf6946c93255df-26cf6946c93255df>)\n\n![map](<https://example.com/a.png?x=1&y=2>)\n\n![](<:/8be8b35ade3f4f49a28b936f66151243>)\n";
+        let untagged = "---\ntitle: \"Plain\"\ncreated_at: 01-02-2020 12:30 AM\nupdated_at: 01-02-2020 12:30 AM\ntags: \"\"\n---\n\nHi\n";
+        make_zip(
+            &zip,
+            &[
+                ("Journal/2026/Trip.md", note.as_bytes()),
+                ("Misc/Plain.md", untagged.as_bytes()),
+                ("attachments/26cf6946c93255df-26cf6946c93255df", PNG),
+            ],
+        );
+        let s = import(&mut v, Kind::Notesnook, &zip).unwrap();
+        assert_eq!((s.imported, s.attachments, s.missing), (2, 1, 1), "{s:?}");
+        let notes = v.list(Section::Note, false).unwrap();
+        let trip = notes.iter().find(|n| n.title == "Trip").unwrap();
+        assert_eq!(trip.tags, vec!["Journal/2026", "family", "travel"]);
+        assert_eq!(trip.created.millis, parse_local_mdy("10-07-2021 08:00 PM").unwrap());
+        assert!(trip.updated.millis > trip.created.millis);
+        assert!(trip.body.blocks.iter().any(|b| matches!(b, Block::Image { .. })), "{:?}", trip.body.blocks);
+        let web = trip.body.blocks.iter().find_map(|b| match b {
+            Block::Paragraph { content } => content.iter().find(|s| s.marks.link.as_deref().is_some_and(|l| l.starts_with("https://"))),
+            _ => None,
+        });
+        assert_eq!(web.unwrap().marks.link.as_deref(), Some("https://example.com/a.png?x=1&y=2"));
+        let plain = notes.iter().find(|n| n.title == "Plain").unwrap();
+        assert_eq!(plain.tags, vec!["Misc"]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn local_dates() {
+        use chrono::TimeZone;
+        let t = |y, m, d, h, mi| chrono::Local.with_ymd_and_hms(y, m, d, h, mi, 0).unwrap().timestamp_millis() as u64;
+        assert_eq!(parse_date("10-07-2021 08:00 PM"), Some(t(2021, 10, 7, 20, 0)));
+        assert_eq!(parse_date("12-20-2026 12:05 AM"), Some(t(2026, 12, 20, 0, 5)));
+        assert_eq!(parse_date("12-20-2026 12:05 PM"), Some(t(2026, 12, 20, 12, 5)));
+        assert_eq!(parse_date("25-12-2026 10:00"), Some(t(2026, 12, 25, 10, 0))); // day first when > 12
+        assert_eq!(parse_date("2026-12-20T00:00:00Z"), Some(1_797_724_800_000)); // ISO still wins
+        assert_eq!(parse_date("13-13-2026"), None);
     }
 
     #[test]
