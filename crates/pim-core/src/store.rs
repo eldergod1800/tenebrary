@@ -75,9 +75,11 @@ impl Vault {
             vault_id: Uuid::now_v7(),
             master: WrappedKey::wrap(&master, password.as_bytes(), kdf)?,
         };
+        restrict_dir(&dir)?;
         write_private(&header_path, serde_json::to_vec_pretty(&header)?.as_slice())?;
         let db = open_db(&dir.join(DB_FILE), &master)?;
         db.execute_batch(SCHEMA)?;
+        restrict_db_files(&dir)?;
         Ok(Vault { dir, vault_id: header.vault_id, master, db, clock: Hlc::default() })
     }
 
@@ -93,8 +95,11 @@ impl Vault {
             return Err(Error::UnsupportedVersion(header.format as u8));
         }
         let master = header.master.unwrap(password.as_bytes())?;
+        // Also tightens vaults created before these checks existed.
+        restrict_dir(&dir)?;
         let db = open_db(&dir.join(DB_FILE), &master)?;
         db.execute_batch(SCHEMA)?;
+        restrict_db_files(&dir)?;
         let clock = db
             .query_row("SELECT updated_ms, updated_c FROM items ORDER BY updated_ms DESC, updated_c DESC LIMIT 1", [], |r| {
                 Ok(Hlc { millis: r.get::<_, i64>(0)? as u64, counter: r.get::<_, i64>(1)? as u32 })
@@ -297,6 +302,33 @@ fn open_db(path: &Path, master: &Key) -> Result<Connection> {
     Ok(db)
 }
 
+/// Makes the vault directory private to its owner (0700 on Unix). Everything
+/// inside is encrypted; this keeps other local accounts from even listing it.
+fn restrict_dir(dir: &Path) -> Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
+    }
+    let _ = dir;
+    Ok(())
+}
+
+/// Sets the database and its WAL/SHM side files to 0600 (SQLite creates them
+/// with the process umask, usually 0644).
+fn restrict_db_files(dir: &Path) -> Result<()> {
+    #[cfg(unix)]
+    for name in [DB_FILE.to_string(), format!("{DB_FILE}-wal"), format!("{DB_FILE}-shm")] {
+        use std::os::unix::fs::PermissionsExt;
+        let p = dir.join(name);
+        if p.exists() {
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o600))?;
+        }
+    }
+    let _ = dir;
+    Ok(())
+}
+
 /// Writes a file readable only by the owner (0600 on Unix).
 fn write_private(path: &Path, data: &[u8]) -> Result<()> {
     let tmp = path.with_extension("tmp");
@@ -370,8 +402,16 @@ mod tests {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            let mode = std::fs::metadata(dir.join(VAULT_FILE)).unwrap().permissions().mode();
-            assert_eq!(mode & 0o777, 0o600);
+            let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode(&dir.join(VAULT_FILE)), 0o600);
+            assert_eq!(mode(&dir.join(DB_FILE)), 0o600);
+            assert_eq!(mode(&dir), 0o700);
+            // An older vault with loose permissions is tightened on open.
+            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+            std::fs::set_permissions(dir.join(DB_FILE), std::fs::Permissions::from_mode(0o644)).unwrap();
+            drop(Vault::open(&dir, "pw").unwrap());
+            assert_eq!(mode(&dir), 0o700);
+            assert_eq!(mode(&dir.join(DB_FILE)), 0o600);
         }
         std::fs::remove_dir_all(&dir).unwrap();
     }

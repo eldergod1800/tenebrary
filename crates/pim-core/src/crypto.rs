@@ -23,6 +23,16 @@ use serde::{Deserialize, Serialize};
 use sha2::Sha256;
 use sha3::{Digest, Sha3_256};
 use x25519_dalek::{PublicKey as XPublic, StaticSecret as XSecret};
+
+/// A fresh X25519 secret from the OS RNG. Filled here rather than through
+/// x25519-dalek's own RNG hook so the crate needs no rand_core of its own
+/// (ml-kem and the rest of this module share one rand_core version).
+/// Clamping happens inside the scalar multiplication.
+fn x_random() -> XSecret {
+    let mut b = zeroize::Zeroizing::new([0u8; 32]);
+    OsRng.fill_bytes(b.as_mut());
+    XSecret::from(*b)
+}
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
 use crate::error::{Error, Result};
@@ -193,7 +203,7 @@ pub struct HybridSecretKey {
 
 impl HybridSecretKey {
     pub fn generate() -> (HybridSecretKey, HybridPublicKey) {
-        let x = XSecret::random_from_rng(OsRng);
+        let x = x_random();
         let (m, ek) = MlKem768::generate(&mut OsRng);
         let public = HybridPublicKey {
             x25519: XPublic::from(&x).as_bytes().to_vec(),
@@ -241,7 +251,7 @@ pub fn encapsulate(pk: &HybridPublicKey) -> Result<(HybridCiphertext, Key)> {
         .map_err(|_| Error::InvalidKey)?;
     let ek = MlEk::from_bytes(&ek_arr);
 
-    let eph = XSecret::random_from_rng(OsRng);
+    let eph = x_random();
     let ct_x = XPublic::from(&eph);
     let ss_x = eph.diffie_hellman(&pk_x);
     if !ss_x.was_contributory() {
