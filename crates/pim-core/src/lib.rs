@@ -1,0 +1,13 @@
+//! pim-core: everything in pim that must behave the same on every platform.
+//! See `docs/DESIGN.md`.
+
+pub mod crypto;
+pub mod error;
+pub mod hex;
+pub mod links;
+pub mod model;
+pub mod store;
+
+pub use error::{Error, Result};
+pub use model::{Block, Fields, Hlc, Item, RichDoc, Section, Span};
+pub use store::Vault;

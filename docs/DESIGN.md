@@ -1,0 +1,271 @@
+# PIM — Design
+
+Working name: **pim** (placeholder; rename before first release).
+License: **GPL-3.0-or-later**.
+
+## 1. Goals
+
+A private, self-hostable personal information manager with five **separate**
+sections that can **link to each other**:
+
+| Section  | Feels like                     | Depth target                                   |
+|----------|--------------------------------|------------------------------------------------|
+| Notes    | PrivacyNotes / Notesnook       | Full rich editor: images, tables, fonts, colors, charts, code, math |
+| Memos    | Google Keep / Anchor           | Quick cards, color, pin, labels, checklists, images; plain and calm |
+| To-dos   | TickTick / Todoist             | Projects, sections, subtasks, priorities, tags, due + repeat, reminders, natural-language dates, smart lists, list/board/calendar views |
+| Habits   | Loop / TickTick habits         | Schedules (daily, X per week, specific days), numeric/boolean, streaks, history, reminders |
+| Journal  | Day One / diary                | One-or-more entries per day, full editor, mood/tags, on-this-day |
+
+Non-negotiables
+
+- **Private by default.** End-to-end encrypted. Servers and storage providers only ever see ciphertext.
+- **Post-quantum ready.** Every public-key step is hybrid classical + ML-KEM.
+- **Local-first.** Every device holds the full encrypted vault, works offline, and syncs when it can.
+- **Export without loss.** Each section exports separately, keeping images, charts and tables.
+- **Native apps.** Qt 6/Kirigami on Linux (KDE Plasma 6), Kotlin/Jetpack Compose on Android, SwiftUI on iOS (later). A web UI comes later.
+- **Self-hosted first,** with a path to a paid hosted sync service that uses the same protocol.
+- **Packaging:** Nix (flake, plus a NixOS module for the server), .deb, .rpm, Arch (PKGBUILD), Docker image for the server, Android APK (GitHub releases for Obtainium; F-Droid-compatible).
+
+## 2. Architecture
+
+```
+            ┌──────────────── one Rust core: pim-core ────────────────┐
+            │ model · rich-doc CRDT · links/backlinks · search ·      │
+            │ crypto · encrypted local store · sync engine ·          │
+            │ import/export · recurrence (RRULE)                      │
+            └───────┬───────────────────┬──────────────────┬──────────┘
+          cxx-qt    │          UniFFI   │         UniFFI   │   wasm (later)
+     ┌──────────────┴───┐  ┌────────────┴─────┐  ┌─────────┴──────┐  ┌──────────┐
+     │ Desktop: Qt6 +   │  │ Android: Kotlin + │  │ iOS: SwiftUI   │  │ Web UI   │
+     │ Kirigami (QML)   │  │ Jetpack Compose   │  │ (later)        │  │ (later)  │
+     └──────────────────┘  └───────────────────┘  └────────────────┘  └──────────┘
+                     ▲  encrypted change blobs only  ▲
+                     └──────────────┬─────────────────┘
+          ┌─────────────────────────┴───────────────────────────┐
+          │ Sync targets (pluggable, all carry the same blobs)  │
+          │  • pim-server (Docker; self-host or paid hosted)    │
+          │  • WebDAV (Nextcloud, Filen via its WebDAV, NAS)    │
+          │  • S3-compatible · local/Syncthing folder           │
+          └─────────────────────────────────────────────────────┘
+```
+
+All logic that must behave identically everywhere (data, crypto, sync, merge,
+export, import, recurrence) lives in Rust **once**. The native apps are UI only.
+
+### Repository layout
+
+```
+crates/pim-core      domain model, storage, crypto, links, export/import
+crates/pim-sync      sync engine + backends (server, WebDAV, S3, folder)
+crates/pim-ffi       UniFFI bindings (Kotlin, Swift)
+server/              pim-server (axum) + Dockerfile + compose example
+apps/desktop         Qt6/Kirigami app (cxx-qt bridge)
+apps/android         Gradle project, Compose UI
+packaging/           nix, debian, rpm, arch, flatpak (optional)
+docs/                design, protocol, crypto, format specs
+```
+
+## 3. Data model
+
+Every object is an **Item**:
+
+```
+Item {
+  id:        UUIDv7               // sortable, generated on device
+  section:   note | memo | task | habit | journal
+  created, updated: HLC timestamp // hybrid logical clock (wall time + counter + device)
+  deleted:   bool                 // tombstone, kept for sync, purged after N days from trash
+  title:     text
+  body:      RichDoc              // see 3.1
+  fields:    section-specific     // see 3.2
+  tags:      set<TagId>
+  attachments: list<BlobRef>
+}
+```
+
+Sections are separate: separate lists, navigation, export and settings. Only
+**links** cross them.
+
+### 3.1 Rich documents (canonical format)
+
+Markdown cannot hold font families, sizes, colors or column widths, so the
+**canonical** body is a structured rich document stored as an
+[Automerge](https://automerge.org) rich-text CRDT (text + marks + block
+markers). Markdown, HTML and TextBundle are **export** formats.
+
+- Blocks: paragraph, heading 1–6, bullet/numbered/check list item, quote,
+  callout, code (language), divider, table (rows/cells holding inline content,
+  column widths, header row), image (BlobRef, alt, width), file (BlobRef),
+  chart (data + spec, rendered to SVG by the core so every platform looks the same),
+  diagram (Mermaid-style source, rendered later), math (LaTeX), embed-link
+  (link to another item, shown as a card).
+- Inline marks: bold, italic, underline, strikethrough, code, link,
+  text color, highlight, font family, font size, superscript, subscript.
+
+Why a CRDT: edits from two devices merge per character instead of one device's
+note overwriting the other's. Each native editor is **block-based** (a list of
+block widgets), which maps cleanly onto the model on Qt and Compose alike.
+
+### 3.2 Section fields
+
+- **Memo:** color, pinned, archived, checklist mode, reminder.
+- **Task:** project, section, parent (subtasks), priority (none/low/med/high),
+  status (open/done/won't do), start, due (date or date-time + tz), duration,
+  repeat (RFC 5545 RRULE; "repeat from completion" flag), reminders
+  (multiple, absolute or relative), assignee (future sharing), sort order,
+  completion history.
+- **Habit:** goal type (boolean / count / duration), target, unit, schedule
+  (daily, N per week/month, weekdays, every N days), reminders, start/end,
+  check-in log `{date, value, note}`, archived. Streaks and stats are computed.
+- **Journal:** entry date (one or more entries per day), mood (1–5), location
+  (optional, off by default), weather (optional).
+- **Note:** notebook (folder tree), pinned, favorite, locked (extra passphrase).
+
+### 3.3 Links and backlinks
+
+- Link URI: `pim://<section>/<uuid>`, for example `pim://task/0193…`.
+- Editors offer `[[` autocomplete across **all** sections; the link stores the
+  UUID, so renames never break it.
+- The core keeps a backlink index; every item shows "Linked from".
+- Export rewrites links to relative file paths (Markdown/HTML) or keeps the UUIDs (JSON).
+
+### 3.4 Attachments
+
+Content-addressed blobs: `BlobRef = BLAKE3(plaintext)`. Each blob is encrypted
+on its own and synced separately (large images don't bloat the change log). The
+same image used twice is stored once.
+
+## 4. Security and cryptography
+
+### 4.1 Keys
+
+```
+password ──Argon2id──► KEK ──unwraps──► Vault Master Key (MK, 256-bit random)
+recovery key (printed, 24 words) ─────► also wraps MK
+MK ──HKDF-SHA-256(info)──► item key, blob key, index key, local-db key, auth key
+```
+
+- Argon2id parameters stored with the vault (default m = 64 MiB, t = 3,
+  p = 1; tunable upward on desktop).
+- AEAD: **XChaCha20-Poly1305** (192-bit nonces, random per message).
+  AAD binds `vault id ‖ item id ‖ section ‖ blob kind ‖ format version`, so a
+  ciphertext can't be swapped onto another item.
+- All secrets are zeroized in memory (`zeroize`); keys never touch disk unwrapped.
+
+### 4.2 Post-quantum
+
+- Symmetric parts (XChaCha20, 256-bit keys, SHA-256/BLAKE3) are already
+  quantum-resistant at this strength.
+- Every public-key operation is **hybrid X25519 + ML-KEM-768** (FIPS 203),
+  combined like X-Wing: both shared secrets go through SHA3-256 together with
+  the ciphertexts and public keys. Breaking it requires breaking **both**.
+  This is used for:
+  - adding a new device (an existing device wraps MK to the new device's hybrid key),
+  - sharing items with other users (future).
+- Signatures (future multi-user sharing): hybrid Ed25519 + ML-DSA-65 (FIPS 204).
+- Transport: TLS 1.3 with the X25519MLKEM768 hybrid group (rustls default),
+  on top of, not instead of, the E2EE.
+
+### 4.3 At rest on device
+
+- Local store: SQLite encrypted with **SQLCipher** (key = HKDF(MK, "local-db")).
+  This keeps full-text search (FTS5) fast and local while the whole file is encrypted.
+- Optional app lock: PIN/biometric unlocks a device key held in the OS keystore
+  (KWallet/Secret Service on Linux, Android Keystore, iOS Keychain).
+
+### 4.4 Server authentication
+
+The server never learns the password or MK. The client derives
+`auth_key = HKDF(Argon2id(password), "auth")`; the server stores
+`Argon2id(auth_key)`. Sessions use short-lived tokens. (OPAQUE can replace this
+later without changing the data format.)
+
+### 4.5 Threat model (summary)
+
+| Adversary                         | Sees                                    |
+|-----------------------------------|-----------------------------------------|
+| Sync server / storage provider    | Account id, blob sizes, timing, count. No content, titles, tags or links. |
+| Network attacker                  | Nothing (TLS + E2EE).                   |
+| "Harvest now, decrypt later"      | Protected: hybrid ML-KEM on every public-key step. |
+| Stolen locked device              | SQLCipher file + wrapped keys. Strength = password/Argon2id. |
+| Malware on an unlocked device     | Out of scope (no app can defend this).  |
+
+Metadata hardening (later): pad blob sizes to buckets; batch uploads.
+
+## 5. Sync
+
+- Each item is an Automerge document. Local edits produce **changes**;
+  changes are batched, encrypted (item key), and uploaded as immutable
+  **change blobs** named by `<item id>/<hash>`.
+- Each device keeps a cursor per backend. Pull = list new blobs since the
+  cursor → decrypt → `automerge.apply_changes` → the merged state is
+  deterministic on every device.
+- Compaction: a device periodically writes an encrypted **snapshot** of an item
+  and marks the older change blobs as superseded.
+- Backends implement one small trait (`put`, `get`, `list_since`, `delete`), so
+  pim-server, WebDAV, S3 and a plain folder all carry the same blobs.
+- pim-server adds things dumb storage can't: push notifications to devices, accounts and quotas
+  (for a paid tier), atomic cursors, and device management.
+
+## 6. Export and import
+
+Every section exports **separately** (and "export everything" bundles them all):
+
+| Format | Contents | Keeps images/charts | Use |
+|--------|----------|---------------------|-----|
+| **TextBundle / .textpack** (zip per item, or one zip per section) | Markdown + `assets/` folder + `info.json` | yes (files) | Open in Markdown apps (Obsidian, iA Writer, Zettlr) |
+| **HTML** (single self-contained file per section) | Styled HTML, images/charts embedded as data URIs | yes | Read or print anywhere, archive |
+| **JSON** (zip) | Full-fidelity model + attachments | yes, lossless | Backup / move to another pim |
+| CSV | To-dos and habit logs | n/a | Spreadsheets |
+| ICS | To-do due dates / repeats | n/a | Calendars |
+
+Note on ".mdz": there is no settled standard under that name. TextBundle is the
+established "Markdown + images in one file" format, so it is what we use.
+
+Imports (planned): **Notesnook** (export zip), **Anchor** (export), **OpenTodo**
+(API), plus generic Markdown folders, TextBundle, Google Keep Takeout and ICS.
+
+## 7. Apps
+
+### Desktop (Linux, KDE Plasma 6)
+Qt 6 + Kirigami (KF6) QML UI; Rust core via **cxx-qt**. Follows the Breeze
+theme and Plasma colors automatically; global shortcut for a quick memo; tray
+icon; KNotifications for reminders. Packages: Nix, .deb, .rpm, Arch, optional Flatpak.
+
+### Android
+Kotlin + Jetpack Compose (Material 3, dynamic color), core via **UniFFI**.
+Block-based editor; home-screen widgets (memos, today's tasks, habits);
+WorkManager for sync and reminders; share-to-pim. No Google Play Services required.
+
+### Web (later)
+Served by pim-server; core compiled to WASM so decryption stays in the browser.
+
+### iOS (later)
+SwiftUI + UniFFI. Note: GPL-3.0 conflicts with App Store terms for
+third-party code, so App Store distribution is only possible while all
+copyright holders agree (contributors would need to sign a CLA).
+
+## 8. Server (Docker)
+
+`pim-server`: Rust (axum) + SQLite (single user / family) or PostgreSQL
+(hosted). It stores only ciphertext. Ships as an OCI image + compose example +
+NixOS module. Admin: create users, quotas, backups (just copy the encrypted data).
+
+## 9. Roadmap
+
+| Phase | Deliverable |
+|-------|-------------|
+| 0 | Repo, Nix dev shell, this design, **pim-core**: model, crypto, encrypted store, links. Tests. |
+| 1 | **Desktop app: Notes + Memos** (local, encrypted), block editor, search, `[[links]]`, export (TextBundle/HTML/JSON), Notesnook + Anchor import. |
+| 2 | **Sync:** pim-server (Docker) + desktop sync; WebDAV/folder backends. |
+| 3 | **Android app:** Notes + Memos + sync. |
+| 4 | **To-dos** (TickTick/Todoist depth) on desktop + Android; OpenTodo import; ICS/CSV export. |
+| 5 | **Habits.** |
+| 6 | **Journal.** |
+| 7 | Packaging for every distro, web UI, hosted sync tier, iOS. |
+
+## 10. Open questions
+
+- Final name (check trademark and package-name collisions on GitHub, Flathub, AUR, F-Droid).
+- Hosted tier: business entity, pricing, storage provider.
+- Whether to add Matrix-style sharing with other users (affects signatures and key directory).
