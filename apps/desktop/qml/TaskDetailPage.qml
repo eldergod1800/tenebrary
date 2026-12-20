@@ -7,6 +7,9 @@ import QtQuick.Controls as Controls
 import org.kde.kirigami as Kirigami
 
 Kirigami.Page {
+    // Ink: own header row and background
+    header: InkHeader { page: page; showTitle: false }
+    background: Rectangle { color: Ink.surface }
     id: page
     required property var backend
     required property var window
@@ -108,12 +111,15 @@ Kirigami.Page {
         Controls.TextField {
             id: titleField
             Layout.fillWidth: true
-            Layout.leftMargin: Kirigami.Units.largeSpacing
-            Layout.rightMargin: Kirigami.Units.largeSpacing
-            Layout.topMargin: Kirigami.Units.smallSpacing
+            Layout.leftMargin: 20 - leftPadding
+            Layout.rightMargin: 20
+            Layout.topMargin: 4
             placeholderText: qsTr("What needs doing?")
-            font.pointSize: Kirigami.Theme.defaultFont.pointSize * 1.4
-            font.bold: true
+            color: page.t.done ? Ink.textFaint : Ink.textStrong
+            placeholderTextColor: Ink.textFaint
+            font.pointSize: 16
+            font.weight: Font.Bold
+            font.letterSpacing: -0.3
             font.strikeout: !!page.t.done
             background: null
             text: editor.title
@@ -281,16 +287,32 @@ Kirigami.Page {
 
         // Subtasks: outside the FormLayout (a Repeater filling in inside
         // Kirigami's FormLayout crashed Qt's layout code)
-        Kirigami.Heading {
-            level: 4
+        readonly property var subs: page.t.subtaskItems || []
+        SectionLabel {
+            Layout.leftMargin: 20
             text: qsTr("Subtasks")
-            Layout.leftMargin: Kirigami.Units.largeSpacing
-            opacity: 0.8
+            count: parent.subs.length ? "· " + qsTr("%1 of %2").arg(parent.subs.filter(x => x.done).length).arg(parent.subs.length) : ""
+        }
+        Rectangle {   // progress
+            visible: parent.subs.length > 0
+            Layout.fillWidth: true
+            Layout.leftMargin: 20
+            Layout.rightMargin: 20
+            Layout.bottomMargin: 4
+            implicitHeight: 4
+            radius: 2
+            color: Ink.line
+            Rectangle {
+                height: parent.height
+                radius: 2
+                color: Ink.accent
+                width: parent.width * (parent.parent.subs.length ? parent.parent.subs.filter(x => x.done).length / parent.parent.subs.length : 0)
+            }
         }
         ColumnLayout {
             Layout.fillWidth: true
-            Layout.leftMargin: Kirigami.Units.largeSpacing
-            Layout.rightMargin: Kirigami.Units.largeSpacing
+            Layout.leftMargin: 20
+            Layout.rightMargin: 14
             Layout.bottomMargin: Kirigami.Units.smallSpacing
             spacing: 0
             Repeater {
@@ -306,7 +328,7 @@ Kirigami.Page {
                         text: modelData.title + (modelData.subtasks > 0 ? "   " + modelData.subtasksDone + "/" + modelData.subtasks : "")
                         font.strikeout: modelData.done
                         font.underline: subHover.hovered
-                        opacity: modelData.done ? 0.6 : 1
+                        color: modelData.done ? Ink.textFaint : Ink.text
                         elide: Text.ElideRight
                         HoverHandler { id: subHover; cursorShape: Qt.PointingHandCursor }
                         TapHandler { onTapped: page.openTask(modelData.id) }
@@ -322,6 +344,7 @@ Kirigami.Page {
                     }
                     Controls.ToolButton {
                         icon.name: "edit-delete-remove"
+                        icon.color: Ink.textFaint
                         display: Controls.AbstractButton.IconOnly
                         text: qsTr("Remove subtask")
                         onClicked: { page.backend.deleteItem(modelData.id); page.reload() }
@@ -338,13 +361,11 @@ Kirigami.Page {
             }
         }
 
-        Kirigami.Separator { Layout.fillWidth: true }
-        Kirigami.Heading {
-            level: 4
+        Rectangle { Layout.fillWidth: true; Layout.topMargin: 6; implicitHeight: 1; color: Ink.line }
+        SectionLabel {
+            Layout.leftMargin: 20
+            Layout.topMargin: 10
             text: qsTr("Notes")
-            Layout.leftMargin: Kirigami.Units.largeSpacing
-            Layout.topMargin: Kirigami.Units.smallSpacing
-            opacity: 0.8
         }
 
         // Title + notes

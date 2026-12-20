@@ -23,6 +23,8 @@ ColumnLayout {
     property bool loading: false
     property bool dirty: false
     property color paperColor: "transparent"
+    // widest line of text, in pixels (wider panes get even margins)
+    property int columnWidth: 720
 
     signal saved()
 
@@ -254,7 +256,7 @@ ColumnLayout {
         ]
     }
 
-    Kirigami.Separator { Layout.fillWidth: true; visible: !editor.compact }
+    Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Ink.line; visible: !editor.compact }
 
     // ───────────── text ─────────────
     Controls.ScrollView {
@@ -274,9 +276,12 @@ ColumnLayout {
             wrapMode: TextEdit.Wrap
             selectByMouse: true
             persistentSelection: true
-            leftPadding: editor.compact ? Kirigami.Units.largeSpacing : Kirigami.Units.gridUnit * 2
+            leftPadding: editor.compact ? Kirigami.Units.largeSpacing : Math.max(Kirigami.Units.gridUnit * 2, (scroll.availableWidth - editor.columnWidth) / 2)
             rightPadding: leftPadding
             topPadding: Kirigami.Units.largeSpacing
+            color: Ink.textBody
+            selectionColor: Qt.alpha(Ink.accent, 0.35)
+            selectedTextColor: Ink.textStrong
             bottomPadding: Kirigami.Units.gridUnit * 4
             placeholderText: editor.compact ? qsTr("Take a note…") : qsTr("Start writing. Type [[ to link to anything, - for a list, [] for a checklist, # for a heading.")
             background: Rectangle { color: editor.paperColor }

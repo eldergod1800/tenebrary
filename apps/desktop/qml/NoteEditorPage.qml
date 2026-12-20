@@ -5,6 +5,31 @@ import QtQuick.Controls as Controls
 import org.kde.kirigami as Kirigami
 
 Kirigami.Page {
+    // Ink: own header row and background
+    // open notes as tabs, with this note's buttons on the right
+    header: Rectangle {
+        color: Ink.tabStrip
+        implicitHeight: 44
+        RowLayout {
+            anchors.fill: parent
+            anchors.rightMargin: 8
+            spacing: 4
+            Loader {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                active: !!page.notesPage && page.notesPage.tabs.length > 0
+                sourceComponent: tabBarComponent
+            }
+            Kirigami.ActionToolBar {
+                Layout.preferredWidth: implicitWidth
+                Layout.maximumWidth: implicitWidth
+                alignment: Qt.AlignRight
+                display: Controls.AbstractButton.IconOnly
+                actions: page.actions
+            }
+        }
+    }
+    background: Rectangle { color: Ink.surface }
     id: page
     required property var backend
     required property var window
@@ -115,66 +140,103 @@ Kirigami.Page {
         // open notes, as tabs
         // (created only once there is a tab: Plasma's TabBar style reads
         // the first tab's height and warns when there is none)
-        Loader {
-            Layout.fillWidth: true
-            active: !!page.notesPage && page.notesPage.tabs.length > 0
-            visible: active
-            sourceComponent: tabBarComponent
-        }
         Component {
             id: tabBarComponent
-        Controls.TabBar {
-            id: tabBar
-            currentIndex: page.notesPage ? page.notesPage.tabs.indexOf(page.itemId) : -1
-            Repeater {
-                model: page.notesPage ? page.notesPage.tabs : []
-                delegate: Controls.TabButton {
-                    id: tab
-                    required property string modelData
-                    readonly property string label: (modelData === page.itemId ? page.editor_title : page.tabTitles[modelData]) || qsTr("Untitled")
-                    width: Math.max(Kirigami.Units.gridUnit * 6, Math.min(Kirigami.Units.gridUnit * 12, tabRow.implicitWidth + leftPadding + rightPadding))
-                    onClicked: page.notesPage.open(modelData)
-                    contentItem: RowLayout {
-                        id: tabRow
-                        spacing: Kirigami.Units.smallSpacing
-                        Controls.Label {
-                            Layout.fillWidth: true
-                            text: tab.label
-                            elide: Text.ElideRight
-                            font.bold: tab.checked
-                        }
-                        Controls.ToolButton {
-                            icon.name: "window-close"
-                            icon.width: Kirigami.Units.iconSizes.small
-                            icon.height: Kirigami.Units.iconSizes.small
-                            implicitWidth: Kirigami.Units.iconSizes.small + 8
-                            implicitHeight: implicitWidth
-                            display: Controls.AbstractButton.IconOnly
-                            text: qsTr("Close tab")
-                            onClicked: { page.editor_save(); Qt.callLater(page.notesPage.closeTab, tab.modelData) }
+            Item {
+                Flickable {
+                    anchors.fill: parent
+                    anchors.leftMargin: 8
+                    anchors.rightMargin: 8
+                    contentWidth: tabRowAll.implicitWidth
+                    clip: true
+                    boundsBehavior: Flickable.StopAtBounds
+                    Row {
+                        id: tabRowAll
+                        anchors.bottom: parent.bottom
+                        spacing: 2
+                        Repeater {
+                            model: page.notesPage ? page.notesPage.tabs : []
+                            delegate: Controls.AbstractButton {
+                                id: tab
+                                required property string modelData
+                                readonly property bool current: modelData === page.itemId
+                                readonly property string label: (current ? page.editor_title : page.tabTitles[modelData]) || qsTr("Untitled")
+                                hoverEnabled: true
+                                height: 36
+                                width: Math.max(110, Math.min(220, tabRow.implicitWidth + leftPadding + rightPadding))
+                                leftPadding: 14
+                                rightPadding: 6
+                                text: label
+                                onClicked: page.notesPage.open(modelData)
+                                background: Rectangle {
+                                    color: tab.current ? Ink.surface : tab.hovered ? Qt.alpha(Ink.field, 0.7) : "transparent"
+                                    topLeftRadius: Ink.radiusSmall + 1
+                                    topRightRadius: Ink.radiusSmall + 1
+                                    Rectangle {
+                                        visible: tab.current
+                                        anchors.left: parent.left
+                                        anchors.right: parent.right
+                                        anchors.top: parent.top
+                                        anchors.leftMargin: 10
+                                        anchors.rightMargin: 10
+                                        height: 2
+                                        radius: 1
+                                        color: Ink.accent
+                                    }
+                                }
+                                contentItem: RowLayout {
+                                    id: tabRow
+                                    spacing: 6
+                                    Controls.Label {
+                                        id: tabLabel
+                                        Layout.fillWidth: true
+                                        text: tab.label
+                                        elide: Text.ElideRight
+                                        color: tab.current ? Ink.textStrong : Ink.textMuted
+                                        font.weight: tab.current ? Font.DemiBold : Font.Normal
+                                    }
+                                    Controls.ToolButton {
+                                        icon.name: "window-close"
+                                        icon.width: 12
+                                        icon.height: 12
+                                        icon.color: Ink.textFaint
+                                        implicitWidth: 22
+                                        implicitHeight: 22
+                                        padding: 0
+                                        flat: true
+                                        opacity: tab.current || tab.hovered || hovered ? 1 : 0
+                                        display: Controls.AbstractButton.IconOnly
+                                        text: qsTr("Close tab")
+                                        onClicked: { page.editor_save(); Qt.callLater(page.notesPage.closeTab, tab.modelData) }
+                                    }
+                                }
+                                TapHandler {
+                                    acceptedButtons: Qt.MiddleButton
+                                    onTapped: { page.editor_save(); Qt.callLater(page.notesPage.closeTab, tab.modelData) }
+                                }
+                                Controls.ToolTip.text: tab.label
+                                Controls.ToolTip.visible: hovered && tabLabel.truncated
+                                Controls.ToolTip.delay: 600
+                            }
                         }
                     }
-                    TapHandler {
-                        acceptedButtons: Qt.MiddleButton
-                        onTapped: { page.editor_save(); Qt.callLater(page.notesPage.closeTab, tab.modelData) }
-                    }
-                    Controls.ToolTip.text: tab.label
-                    Controls.ToolTip.visible: hovered && tabRow.children[0].truncated
-                    Controls.ToolTip.delay: 600
                 }
             }
-        }
         }
 
         Controls.TextField {
             id: titleField
             Layout.fillWidth: true
-            Layout.leftMargin: Kirigami.Units.gridUnit * 2 - Kirigami.Units.smallSpacing
-            Layout.rightMargin: Kirigami.Units.gridUnit
-            Layout.topMargin: Kirigami.Units.largeSpacing
+            Layout.leftMargin: Math.max(Kirigami.Units.gridUnit * 2, (page.width - editor.columnWidth) / 2) - leftPadding
+            Layout.rightMargin: Layout.leftMargin
+            Layout.topMargin: 20
+            Layout.bottomMargin: 6
             placeholderText: qsTr("Title")
-            font.pointSize: Kirigami.Theme.defaultFont.pointSize * 1.6
-            font.bold: true
+            color: Ink.textStrong
+            placeholderTextColor: Ink.textFaint
+            font.pointSize: Ink.sizeDisplay
+            font.weight: Font.Bold
+            font.letterSpacing: -0.4
             background: null
             text: editor.title
             onTextEdited: editor.title = text

@@ -230,7 +230,7 @@ QtObject {
                 t.page().openExport()
                 break
             case 19:
-                t.check(t.app.globalDrawer.drawerOpen, "sidebar back after lock/unlock")
+                t.check(t.app.globalDrawer.drawerOpen && t.app.section === "note", "sidebar back after lock/unlock")
                 t.shot("09-export-dialog")
                 break
             case 20: {
@@ -385,6 +385,7 @@ QtObject {
                 t.shot("14-calendar")
                 t.app.pageStack.get(0).scope = "view:all"
                 const tp = t.app.pageStack.get(0)
+                t.check(tp.tasks.length === 4, "back from the calendar, the list shows its tasks: " + tp.tasks.length)
                 const pr = tp.tasks.find(x => x.title === "Pay rent")
                 if (pr) tp.open(pr.id)
                 break

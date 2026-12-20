@@ -47,15 +47,17 @@ ColumnLayout {
         Layout.fillWidth: true
         Layout.margins: Kirigami.Units.smallSpacing
         Controls.ToolButton { icon.name: "go-previous"; display: Controls.AbstractButton.IconOnly; text: qsTr("Previous month"); onClicked: cal.shift(-1) }
-        Kirigami.Heading {
-            level: 3
+        Controls.Label {
             text: cal.month.toLocaleDateString(Qt.locale(), "MMMM yyyy")
+            color: Ink.textStrong
+            font.pointSize: 11.5
+            font.weight: Font.DemiBold
             Layout.preferredWidth: Kirigami.Units.gridUnit * 9
             horizontalAlignment: Text.AlignHCenter
         }
         Controls.ToolButton { icon.name: "go-next"; display: Controls.AbstractButton.IconOnly; text: qsTr("Next month"); onClicked: cal.shift(1) }
         Item { Layout.fillWidth: true }
-        Controls.Button {
+        InkButton {
             text: qsTr("Today")
             onClicked: { const n = new Date(); cal.month = new Date(n.getFullYear(), n.getMonth(), 1); cal.selected = cal.todayIso }
         }
@@ -72,9 +74,11 @@ ColumnLayout {
                 Layout.fillWidth: true
                 Layout.preferredWidth: 1
                 horizontalAlignment: Text.AlignHCenter
-                text: Qt.locale().dayName((cal.firstDay + index) % 7, Locale.ShortFormat)
-                font: Kirigami.Theme.smallFont
-                opacity: 0.7
+                text: Qt.locale().dayName((cal.firstDay + index) % 7, Locale.ShortFormat).toUpperCase()
+                font.pointSize: Ink.sizeLabel
+                font.weight: Font.DemiBold
+                font.letterSpacing: 0.8
+                color: Ink.textFaint
                 bottomPadding: Kirigami.Units.smallSpacing
             }
         }
@@ -99,10 +103,9 @@ ColumnLayout {
                 Layout.fillHeight: true
                 Layout.preferredWidth: 1
                 Layout.preferredHeight: 1
-                color: cal.selected === key ? Qt.alpha(Kirigami.Theme.highlightColor, 0.18)
-                     : inMonth ? "transparent" : Qt.alpha(Kirigami.Theme.textColor, 0.03)
+                color: cal.selected === key ? Ink.selected : inMonth ? "transparent" : Qt.alpha(Ink.app, 0.5)
                 border.width: 0.5
-                border.color: Qt.alpha(Kirigami.Theme.textColor, 0.12)
+                border.color: cal.selected === key ? Ink.selectedRing : Ink.line
                 clip: true
 
                 TapHandler { onTapped: cal.selected = cell.key }
@@ -117,42 +120,46 @@ ColumnLayout {
                         implicitWidth: Math.max(dayNum.implicitWidth + 8, dayNum.implicitHeight + 2)
                         implicitHeight: dayNum.implicitHeight + 2
                         radius: height / 2
-                        color: cell.key === cal.todayIso ? Kirigami.Theme.highlightColor : "transparent"
+                        color: cell.key === cal.todayIso ? Ink.accent : "transparent"
                         Controls.Label {
                             id: dayNum
                             anchors.centerIn: parent
                             text: cell.day.getDate()
-                            font: Kirigami.Theme.smallFont
-                            color: cell.key === cal.todayIso ? Kirigami.Theme.highlightedTextColor : Kirigami.Theme.textColor
-                            opacity: cell.inMonth ? 1 : 0.4
+                            font.pointSize: Ink.sizeSmall
+                            font.weight: cell.key === cal.todayIso ? Font.Bold : Font.Normal
+                            color: cell.key === cal.todayIso ? Ink.accentInk : cell.inMonth ? Ink.textSecondary : Ink.textFaint
+                            opacity: cell.inMonth ? 1 : 0.6
                         }
                     }
                     // up to as many tasks as fit, then "+N more"
-                    readonly property int fits: Math.max(0, Math.floor((cell.height - dayNum.implicitHeight - 10) / (Kirigami.Units.gridUnit + 2)))
+                    readonly property int fits: Math.max(0, Math.floor((cell.height - dayNum.implicitHeight - 10) / (20 + 2)))
                     Repeater {
                         model: cell.items.slice(0, cell.items.length > parent.fits ? Math.max(0, parent.fits - 1) : parent.fits)
                         delegate: Rectangle {
                             id: chip
                             required property var modelData
                             Layout.fillWidth: true
-                            implicitHeight: Kirigami.Units.gridUnit
-                            radius: 3
-                            color: modelData.id === cal.currentId ? Kirigami.Theme.highlightColor
-                                 : Qt.alpha([Kirigami.Theme.textColor, "#3daee9", "#f67400", "#da4453"][modelData.priority || 0], modelData.repeat ? 0.10 : 0.20)
+                            implicitHeight: 20
+                            radius: 6
+                            color: modelData.id === cal.currentId ? Ink.selectedNav
+                                 : Qt.alpha(Ink.priority[modelData.priority || 0], modelData.repeat ? 0.12 : 0.22)
+                            border.width: modelData.id === cal.currentId ? 1 : 0
+                            border.color: Ink.selectedRing
                             opacity: modelData.done ? 0.5 : 1
                             Rectangle {   // priority bar
-                                width: 3; height: parent.height; radius: 1.5
-                                color: [Kirigami.Theme.disabledTextColor, "#3daee9", "#f67400", "#da4453"][chip.modelData.priority || 0]
+                                x: 4; y: 5; width: 3; height: parent.height - 10; radius: 1.5
+                                color: Ink.priority[chip.modelData.priority || 0]
                             }
                             Controls.Label {
                                 anchors.fill: parent
-                                anchors.leftMargin: 6
+                                anchors.leftMargin: 11
+                                anchors.rightMargin: 4
                                 verticalAlignment: Text.AlignVCenter
                                 text: (chip.modelData.repeat ? "↻ " : "") + chip.modelData.title
-                                font.pointSize: Kirigami.Theme.smallFont.pointSize
+                                font.pointSize: Ink.sizeSmall
                                 font.strikeout: chip.modelData.done
                                 elide: Text.ElideRight
-                                color: chip.modelData.id === cal.currentId ? Kirigami.Theme.highlightedTextColor : Kirigami.Theme.textColor
+                                color: chip.modelData.id === cal.currentId ? Ink.selectedText : Ink.text
                             }
                             HoverHandler { id: chipHover; cursorShape: Qt.PointingHandCursor }
                             TapHandler { onTapped: { cal.selected = cell.key; cal.openTask(chip.modelData.id) } }
@@ -166,8 +173,8 @@ ColumnLayout {
                         readonly property int hidden: cell.items.length - Math.max(0, cell.items.length > parent.fits ? parent.fits - 1 : parent.fits)
                         visible: hidden > 0
                         text: qsTr("+%1 more").arg(hidden)
-                        font: Kirigami.Theme.smallFont
-                        opacity: 0.7
+                        font.pointSize: Ink.sizeSmall
+                        color: Ink.textFaint
                         TapHandler { onTapped: cal.selected = cell.key }
                     }
                     Item { Layout.fillHeight: true }

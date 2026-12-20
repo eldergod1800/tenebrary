@@ -10,6 +10,12 @@ Kirigami.ApplicationWindow {
     width: 1200
     height: 800
     minimumWidth: Kirigami.Units.gridUnit * 24
+    color: Ink.app
+
+    // Ink: no title bar per page (each pane draws its own header), and no
+    // lines between the columns.
+    pageStack.globalToolBar.style: Kirigami.ApplicationHeaderStyle.None
+    pageStack.columnView.separatorVisible: false
 
     property string section: "note"
 
@@ -30,25 +36,26 @@ Kirigami.ApplicationWindow {
 
     function showSection(name, openId) {
         section = name
+        sectionPage = null
         pageStack.clear()
         switch (name) {
         case "note":
-            pageStack.push(Qt.resolvedUrl("NotesPage.qml"), { backend: backend, window: root, openId: openId || "" })
+            sectionPage = pageStack.push(Qt.resolvedUrl("NotesPage.qml"), { backend: backend, window: root, openId: openId || "" })
             break
         case "memo":
-            pageStack.push(Qt.resolvedUrl("MemosPage.qml"), { backend: backend, window: root, openId: openId || "" })
+            sectionPage = pageStack.push(Qt.resolvedUrl("MemosPage.qml"), { backend: backend, window: root, openId: openId || "" })
             break
         case "task":
-            pageStack.push(Qt.resolvedUrl("TasksPage.qml"), { backend: backend, window: root, openId: openId || "" })
+            sectionPage = pageStack.push(Qt.resolvedUrl("TasksPage.qml"), { backend: backend, window: root, openId: openId || "" })
             break
         case "trash":
-            pageStack.push(Qt.resolvedUrl("TrashPage.qml"), { backend: backend })
+            sectionPage = pageStack.push(Qt.resolvedUrl("TrashPage.qml"), { backend: backend })
             break
         case "settings":
-            pageStack.push(Qt.resolvedUrl("SettingsPage.qml"), { backend: backend })
+            sectionPage = pageStack.push(Qt.resolvedUrl("SettingsPage.qml"), { backend: backend })
             break
         default:
-            pageStack.push(Qt.resolvedUrl("ComingSoonPage.qml"), { sectionName: name })
+            sectionPage = pageStack.push(Qt.resolvedUrl("ComingSoonPage.qml"), { sectionName: name })
         }
     }
 
@@ -56,8 +63,8 @@ Kirigami.ApplicationWindow {
         target: backend
         function onUnlockedChanged() {
             // Set explicitly: Kirigami assigns drawerOpen itself, which
-            // breaks a binding, so the sidebar wouldn't return after a lock.
-            root.globalDrawer.drawerOpen = backend.unlocked && root.wideScreen
+            // breaks a binding, so the sidebar could stay after a lock.
+            root.globalDrawer.drawerOpen = backend.unlocked
             if (backend.unlocked) {
                 root.showSection("note")
             } else {
@@ -96,59 +103,31 @@ Kirigami.ApplicationWindow {
         UnlockPage { backend: root.appBackend }
     }
 
-    globalDrawer: Kirigami.GlobalDrawer {
-        enabled: backend.unlocked
-        drawerOpen: false
-        modal: !root.wideScreen || !backend.unlocked
-        collapsible: true
-        showHeaderWhenCollapsed: true
-        isMenu: false
-        actions: [
-            Kirigami.Action {
-                text: qsTr("Notes"); icon.name: "view-pim-notes"
-                checkable: true; checked: root.section === "note"
-                shortcut: "Ctrl+1"
-                onTriggered: root.showSection("note")
-            },
-            Kirigami.Action {
-                text: qsTr("Memos"); icon.name: "knotes"
-                checkable: true; checked: root.section === "memo"
-                shortcut: "Ctrl+2"
-                onTriggered: root.showSection("memo")
-            },
-            Kirigami.Action {
-                text: qsTr("To-dos"); icon.name: "view-task"
-                checkable: true; checked: root.section === "task"
-                onTriggered: root.showSection("task")
-            },
-            Kirigami.Action {
-                text: qsTr("Habits"); icon.name: "view-calendar-day"
-                checkable: true; checked: root.section === "habit"
-                onTriggered: root.showSection("habit")
-            },
-            Kirigami.Action {
-                text: qsTr("Journal"); icon.name: "view-pim-journal"
-                checkable: true; checked: root.section === "journal"
-                onTriggered: root.showSection("journal")
-            },
-            Kirigami.Action { separator: true },
-            Kirigami.Action {
-                text: qsTr("Trash"); icon.name: "user-trash"
-                checkable: true; checked: root.section === "trash"
-                onTriggered: root.showSection("trash")
-            },
-            Kirigami.Action {
-                text: qsTr("Settings"); icon.name: "configure"
-                checkable: true; checked: root.section === "settings"
-                onTriggered: root.showSection("settings")
-            },
-            Kirigami.Action {
-                text: qsTr("Lock"); icon.name: "object-locked"
-                shortcut: "Ctrl+L"
-                onTriggered: backend.lock()
-            }
-        ]
+    // The sidebar, always open next to the pages while unlocked. The
+    // current section fills in its middle part (`sidebarContent`).
+    property var sectionPage: null
+    globalDrawer: Kirigami.OverlayDrawer {
+        edge: Qt.LeftEdge
+        modal: false
+        handleVisible: false
+        drawerOpen: backend.unlocked
+        interactive: false
+        width: 232
+        leftPadding: 0
+        rightPadding: 0
+        topPadding: 0
+        bottomPadding: 0
+        background: Rectangle { color: Ink.sidebar }
+        contentItem: Sidebar {
+            extra: root.sectionPage && root.sectionPage.sidebarContent ? root.sectionPage.sidebarContent : null
+        }
     }
+
+    // Section shortcuts
+    Shortcut { sequence: "Ctrl+1"; enabled: backend.unlocked; onActivated: root.showSection("note") }
+    Shortcut { sequence: "Ctrl+2"; enabled: backend.unlocked; onActivated: root.showSection("memo") }
+    Shortcut { sequence: "Ctrl+3"; enabled: backend.unlocked; onActivated: root.showSection("task") }
+    Shortcut { sequence: "Ctrl+L"; enabled: backend.unlocked; onActivated: backend.lock() }
 
     // `pim --selftest <dir>` (development / CI only)
     Loader {
@@ -163,6 +142,5 @@ Kirigami.ApplicationWindow {
     }
 
     pageStack.initialPage: unlockPage
-    pageStack.globalToolBar.style: Kirigami.ApplicationHeaderStyle.ToolBar
     pageStack.columnView.columnResizeMode: Kirigami.ColumnView.DynamicColumns
 }

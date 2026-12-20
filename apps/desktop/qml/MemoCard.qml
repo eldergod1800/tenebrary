@@ -11,16 +11,15 @@ Controls.AbstractButton {
     signal openRequested()
     signal pinToggled()
 
+    padding: 14
     hoverEnabled: true
-    padding: Kirigami.Units.largeSpacing
     onClicked: openRequested()
 
     background: Rectangle {
-        radius: Kirigami.Units.cornerRadius * 2
-        color: card.cardColor.a > 0 ? card.cardColor : Kirigami.Theme.backgroundColor
+        radius: Ink.radiusLarge
+        color: card.cardColor.a > 0 ? Qt.tint(Ink.surface, Qt.alpha(card.cardColor, 0.32)) : Ink.surface
         border.width: 1
-        border.color: card.hovered ? Kirigami.Theme.focusColor
-                                   : Kirigami.ColorUtils.linearInterpolation(Kirigami.Theme.backgroundColor, Kirigami.Theme.textColor, 0.15)
+        border.color: card.hovered ? Ink.selectedRing : Ink.line
     }
 
     contentItem: ColumnLayout {

@@ -5,6 +5,9 @@ import QtQuick.Controls as Controls
 import org.kde.kirigami as Kirigami
 
 Kirigami.Page {
+    // Ink: own header row and background
+    header: null
+    background: Rectangle { color: Ink.app }
     id: page
     required property var backend
     title: backend.vaultExists ? qsTr("Unlock") : qsTr("Create your vault")
@@ -48,26 +51,51 @@ Kirigami.Page {
         confirm.text = ""
     }
 
-    ColumnLayout {
-        anchors.centerIn: parent
-        width: Math.min(parent.width - Kirigami.Units.gridUnit * 2, Kirigami.Units.gridUnit * 22)
-        spacing: Kirigami.Units.largeSpacing
+    Rectangle {
+      anchors.centerIn: parent
+      width: Math.min(parent.width - 32, 400)
+      height: col.implicitHeight + 64
+      radius: 16
+      color: Ink.surface
+      border.width: 1
+      border.color: Ink.line
+      ColumnLayout {
+        id: col
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: parent.top
+        anchors.margins: 32
+        spacing: 12
 
-        Kirigami.Icon {
-            source: "object-locked"
+        Rectangle {
             Layout.alignment: Qt.AlignHCenter
-            implicitWidth: Kirigami.Units.iconSizes.enormous
-            implicitHeight: implicitWidth
+            implicitWidth: 48
+            implicitHeight: 48
+            radius: 14
+            color: Ink.accent
+            Kirigami.Icon {
+                anchors.centerIn: parent
+                source: "object-locked"
+                isMask: true
+                color: Ink.accentInk
+                implicitWidth: 24
+                implicitHeight: 24
+            }
         }
-        Kirigami.Heading {
+        Controls.Label {
             Layout.alignment: Qt.AlignHCenter
+            Layout.topMargin: 4
             text: page.title
+            color: Ink.textStrong
+            font.pointSize: Ink.sizeHeading
+            font.weight: Font.Bold
         }
         Controls.Label {
             Layout.fillWidth: true
             visible: !backend.vaultExists
             wrapMode: Text.Wrap
             horizontalAlignment: Text.AlignHCenter
+            color: Ink.textMuted
             text: qsTr("Everything you write is encrypted with this password. There is no way to recover it if you forget it, so store it in your password manager.")
         }
         // --- security key ---
@@ -76,6 +104,7 @@ Kirigami.Page {
             visible: page.useKey
             wrapMode: Text.Wrap
             horizontalAlignment: Text.AlignHCenter
+            color: Ink.textMuted
             text: page.backend.keyBusy
                   ? qsTr("Touch your security key when it blinks.")
                   : qsTr("Plug in your security key and enter its PIN.")
@@ -116,16 +145,20 @@ Kirigami.Page {
             text: backend.lastError
             visible: text.length > 0
         }
-        Controls.Button {
-            Layout.alignment: Qt.AlignHCenter
+        InkButton {
+            Layout.fillWidth: true
+            Layout.topMargin: 4
+            accent: true
             visible: page.useKey
             text: qsTr("Unlock with security key")
             icon.name: "auth-sim-symbolic"
             enabled: pin.text.length > 0 && !page.backend.keyBusy
             onClicked: page.submitKey()
         }
-        Controls.Button {
-            Layout.alignment: Qt.AlignHCenter
+        InkButton {
+            Layout.fillWidth: true
+            Layout.topMargin: 4
+            accent: true
             visible: !page.useKey
             text: backend.vaultExists ? qsTr("Unlock") : qsTr("Create vault")
             icon.name: backend.vaultExists ? "unlock" : "document-new"
@@ -140,10 +173,13 @@ Kirigami.Page {
         }
         Controls.Label {
             Layout.alignment: Qt.AlignHCenter
+            Layout.maximumWidth: col.width
             text: backend.vaultPath
-            font: Kirigami.Theme.smallFont
-            opacity: 0.6
+            elide: Text.ElideMiddle
+            font.pointSize: Ink.sizeSmall
+            color: Ink.textFaint
         }
+      }
     }
     Component.onCompleted: { refreshKeys(); focusField() }
 }

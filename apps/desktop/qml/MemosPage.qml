@@ -6,6 +6,8 @@ import QtQuick.Controls as Controls
 import org.kde.kirigami as Kirigami
 
 Kirigami.ScrollablePage {
+    // Ink: own header row and background
+    background: Rectangle { color: Ink.list }
     id: page
     required property var backend
     required property var window
@@ -109,10 +111,12 @@ Kirigami.ScrollablePage {
         onFinished: message => applicationWindow().showPassiveNotification(message, "long")
     }
 
-    header: Controls.Control {
-        padding: Kirigami.Units.smallSpacing
-        contentItem: Kirigami.SearchField {
+    header: InkHeader {
+        page: page
+        subtitle: page.memos.length === 1 ? qsTr("1 memo") : qsTr("%1 memos").arg(page.memos.length)
+        Kirigami.SearchField {
             id: search
+            Layout.fillWidth: true
             placeholderText: qsTr("Search memos…")
             onTextChanged: page.refresh()
         }

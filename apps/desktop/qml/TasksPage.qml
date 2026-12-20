@@ -30,16 +30,18 @@ Kirigami.Page {
     padding: 0
     readonly property bool calendarMode: scope === "view:calendar"
     // the month needs room: wider while the calendar is showing
-    Kirigami.ColumnView.minimumWidth: Kirigami.Units.gridUnit * (calendarMode ? 40 : 26)
-    Kirigami.ColumnView.maximumWidth: Kirigami.Units.gridUnit * (calendarMode ? 64 : 36)
-    Kirigami.ColumnView.preferredWidth: Kirigami.Units.gridUnit * (calendarMode ? 52 : 32)
+    Kirigami.ColumnView.minimumWidth: calendarMode ? 640 : 380
+    Kirigami.ColumnView.maximumWidth: calendarMode ? 1100 : 600
+    Kirigami.ColumnView.preferredWidth: calendarMode ? 820 : 460
 
     function refresh() {
         const y = list.contentY
         overview = JSON.parse(backend.taskOverview())
         if (scope.startsWith("list:") && !overview.lists.some(l => "list:" + l.name === scope))
             scope = "view:today"
-        if (calendarMode) {
+        // (test the scope itself: calendarMode may not have caught up yet
+        // while the scope is changing, which left the list empty)
+        if (scope === "view:calendar") {
             calendarLoader.item && calendarLoader.item.refresh()
             tasks = []
         } else {
@@ -47,7 +49,7 @@ Kirigami.Page {
         }
         list.contentY = y
     }
-    onScopeChanged: refresh()
+    onScopeChanged: { if (scope !== "view:calendar") lastListScope = scope; refresh() }
 
     function open(id) {
         currentId = id
@@ -109,71 +111,151 @@ Kirigami.Page {
         }
     ]
 
-    RowLayout {
-        anchors.fill: parent
-        spacing: 0
-
-        // ── views and lists ──
-        Controls.ScrollView {
-            Layout.preferredWidth: Kirigami.Units.gridUnit * 11
-            Layout.fillHeight: true
-            ListView {
-                id: listList
-                clip: true
-                model: page.overview.lists
-                header: ColumnLayout {
-                    width: ListView.view.width
-                    spacing: 0
-                    Repeater {
-                        model: page.views
-                        delegate: ScopeRow {
-                            required property var modelData
-                            scopeKey: "view:" + modelData.key
-                            label: modelData.label
-                            iconName: modelData.icon
-                            count: modelData.key === "completed" || modelData.key === "calendar" ? -1 : (page.overview.views[modelData.key] || 0)
-                        }
-                    }
-                    RowLayout {
-                        Layout.fillWidth: true
-                        Layout.topMargin: Kirigami.Units.largeSpacing
-                        Layout.leftMargin: Kirigami.Units.smallSpacing
-                        Kirigami.Heading { Layout.fillWidth: true; level: 5; text: qsTr("Lists"); opacity: 0.7 }
-                        Controls.ToolButton {
-                            icon.name: "list-add"
-                            display: Controls.AbstractButton.IconOnly
-                            text: qsTr("New list")
-                            Controls.ToolTip.text: text
-                            Controls.ToolTip.visible: hovered
-                            onClicked: { listDialog.mode = "new"; listDialog.target = ""; listDialog.open() }
-                        }
-                    }
-                }
+    // shown in the window's sidebar under the sections
+    readonly property var listColors: [Ink.success, Ink.plum, Ink.info, Ink.warning, Ink.danger, Ink.accent]
+    property Component sidebarContent: Component {
+        ColumnLayout {
+            spacing: 2
+            SectionLabel { text: qsTr("Views") }
+            Repeater {
+                model: page.views
                 delegate: ScopeRow {
                     required property var modelData
+                    scopeKey: "view:" + modelData.key
+                    label: modelData.label
+                    iconName: modelData.icon
+                    n: modelData.key === "completed" || modelData.key === "calendar" ? 0 : (page.overview.views[modelData.key] || 0)
+                }
+            }
+            SectionLabel {
+                text: qsTr("Lists")
+                addLabel: qsTr("New list")
+                onAddClicked: { listDialog.mode = "new"; listDialog.target = ""; listDialog.open() }
+            }
+            ListView {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                clip: true
+                spacing: 2
+                interactive: contentHeight > height
+                boundsBehavior: Flickable.StopAtBounds
+                model: page.overview.lists
+                delegate: ScopeRow {
+                    required property var modelData
+                    required property int index
                     scopeKey: "list:" + modelData.name
                     label: modelData.name
-                    iconName: "view-list-details"
-                    count: modelData.count
+                    swatch: page.listColors[index % page.listColors.length]
+                    n: modelData.count
                     listName: modelData.name
                 }
             }
         }
-        Kirigami.Separator { Layout.fillHeight: true }
+    }
+
+    RowLayout {
+        anchors.fill: parent
+        spacing: 0
 
         // ── tasks ──
-        ColumnLayout {
-            Layout.fillWidth: true
-            Layout.fillHeight: true
-            spacing: 0
+        Rectangle {
+          Layout.fillWidth: true
+          Layout.fillHeight: true
+          color: Ink.list
+          ColumnLayout {
+            anchors.fill: parent
+            anchors.leftMargin: 18
+            anchors.rightMargin: 18
+            anchors.topMargin: 16
+            spacing: 10
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.leftMargin: 4
+                spacing: 12
+                Controls.Label {
+                    text: page.title
+                    color: Ink.textStrong
+                    font.pointSize: Ink.sizeHeading
+                    font.weight: Font.Bold
+                }
+                Controls.Label {
+                    Layout.fillWidth: true
+                    text: page.scope === "view:today" || page.calendarMode ? new Date().toLocaleDateString(Qt.locale(), "dddd, MMMM d")
+                        : page.tasks.length === 1 ? qsTr("1 task") : qsTr("%1 tasks").arg(page.tasks.length)
+                    color: Ink.textFaint
+                    elide: Text.ElideRight
+                }
+                // List | Calendar
+                Rectangle {
+                    implicitWidth: seg.implicitWidth + 6
+                    implicitHeight: seg.implicitHeight + 6
+                    radius: Ink.radiusSmall + 1
+                    color: Ink.field
+                    RowLayout {
+                        id: seg
+                        anchors.centerIn: parent
+                        spacing: 0
+                        Repeater {
+                            model: [{ label: qsTr("List"), cal: false }, { label: qsTr("Calendar"), cal: true }]
+                            delegate: Controls.AbstractButton {
+                                required property var modelData
+                                readonly property bool on: page.calendarMode === modelData.cal
+                                text: modelData.label
+                                hoverEnabled: true
+                                implicitWidth: segLabel.implicitWidth + 20
+                                implicitHeight: segLabel.implicitHeight + 8
+                                background: Rectangle { radius: 7; color: parent.on ? Ink.selectedNav : "transparent" }
+                                contentItem: Controls.Label {
+                                    id: segLabel
+                                    text: parent.text
+                                    horizontalAlignment: Text.AlignHCenter
+                                    color: parent.on ? Ink.selectedText : parent.hovered ? Ink.text : Ink.textMuted
+                                }
+                                onClicked: if (!on) page.scope = modelData.cal ? "view:calendar" : (page.lastListScope || "view:today")
+                            }
+                        }
+                    }
+                }
+                Controls.ToolButton {
+                    icon.name: "overflow-menu"
+                    display: Controls.AbstractButton.IconOnly
+                    text: qsTr("More")
+                    onClicked: moreMenu.popup()
+                    Controls.Menu {
+                        id: moreMenu
+                        Controls.MenuItem { text: qsTr("New list…"); icon.name: "list-add"; onTriggered: { listDialog.mode = "new"; listDialog.target = ""; listDialog.open() } }
+                    }
+                }
+            }
+            // quick add
             Controls.TextField {
                 id: quick
                 Layout.fillWidth: true
-                Layout.margins: Kirigami.Units.smallSpacing
                 visible: page.scope !== "view:completed"
+                leftPadding: 40
+                rightPadding: 14
+                topPadding: 11
+                bottomPadding: 11
+                color: Ink.text
+                placeholderTextColor: Ink.textFaint
+                background: Rectangle {
+                    radius: Ink.radiusLarge
+                    color: Ink.field
+                    border.width: 1
+                    border.color: quick.activeFocus ? Ink.selectedRing : Ink.line
+                    Kirigami.Icon {
+                        x: 14
+                        anchors.verticalCenter: parent.verticalCenter
+                        source: "list-add"
+                        isMask: true
+                        color: Ink.accent
+                        implicitWidth: 16
+                        implicitHeight: 16
+                    }
+                }
                 placeholderText: page.calendarMode && calendarLoader.item
                     ? qsTr("Add a task on %1…").arg(new Date(calendarLoader.item.selected + "T12:00:00").toLocaleDateString(Qt.locale(), "ddd, MMM d"))
-                    : qsTr("Add a task: “Pay rent tomorrow 5pm !high #home every month”")
+                    : qsTr("Add a task — try “Pay rent tomorrow 5pm !high #home every month”")
                 onAccepted: page.quickAdd()
                 Controls.ToolTip.text: qsTr("Dates: today, tomorrow, fri, next week, in 3 days, dec 29, 1/15 · Times: 5pm, 17:30, noon\nPriority: !1 !2 !3 (or !low !med !high) · Tags: #home · List: ~Bills or ~\"Long name\"\nRepeat: daily, every monday and thursday, every weekday, every 3 days, monthly")
                 Controls.ToolTip.visible: activeFocus && text.length === 0
@@ -183,8 +265,6 @@ Kirigami.Page {
                 id: search
                 visible: !page.calendarMode
                 Layout.fillWidth: true
-                Layout.leftMargin: Kirigami.Units.smallSpacing
-                Layout.rightMargin: Kirigami.Units.smallSpacing
                 placeholderText: qsTr("Search tasks…")
                 onTextChanged: page.refresh()
             }
@@ -200,65 +280,102 @@ Kirigami.Page {
                     onOpenTask: id => page.open(id)
                 }
             }
-            Controls.ScrollView {
+            ListView {
+                id: list
                 visible: !page.calendarMode
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                ListView {
-                    id: list
-                    clip: true
-                    model: page.tasks
-                    delegate: TaskRow {
-                        required property var modelData
-                        width: ListView.view.width
-                        // a thin line between tasks
-                        Kirigami.Separator {
-                            anchors.left: parent.left
-                            anchors.right: parent.right
-                            anchors.bottom: parent.bottom
-                            anchors.leftMargin: Kirigami.Units.largeSpacing
-                            anchors.rightMargin: Kirigami.Units.largeSpacing
-                            opacity: 0.6
+                clip: true
+                spacing: 2
+                boundsBehavior: Flickable.StopAtBounds
+                model: page.tasks
+                Controls.ScrollBar.vertical: Controls.ScrollBar { }
+                delegate: ColumnLayout {
+                    id: taskBox
+                    required property var modelData
+                    required property int index
+                    width: ListView.view.width
+                    spacing: 0
+                    readonly property string group: page.groupOf(modelData)
+                    readonly property bool firstOfGroup: index === 0 || page.groupOf(page.tasks[index - 1]) !== group
+                    // Overdue / Today / Upcoming / No date (tasks come sorted by due date)
+                    RowLayout {
+                        visible: taskBox.firstOfGroup && page.showGroups
+                        Layout.fillWidth: true
+                        Layout.leftMargin: 4
+                        Layout.topMargin: taskBox.index === 0 ? 4 : 14
+                        Layout.bottomMargin: 4
+                        spacing: 8
+                        Controls.Label {
+                            text: page.groupLabel(taskBox.group).toUpperCase()
+                            color: taskBox.group === "overdue" ? Ink.danger : Ink.textMuted
+                            font.pointSize: Ink.sizeSmall
+                            font.weight: Font.DemiBold
+                            font.letterSpacing: 0.6
                         }
-                        task: modelData
-                        selected: modelData.id === page.currentId
-                        showList: !page.scope.startsWith("list:")
-                        onOpenRequested: page.open(modelData.id)
-                        onToggleRequested: page.toggleDone(modelData)
+                        Controls.Label {
+                            text: page.tasks.filter(t => page.groupOf(t) === taskBox.group).length
+                            color: Ink.textFaint
+                            font.pointSize: Ink.sizeSmall
+                        }
                     }
-                    Kirigami.PlaceholderMessage {
-                        anchors.centerIn: parent
-                        width: parent.width - Kirigami.Units.gridUnit * 2
-                        visible: list.count === 0
-                        icon.name: page.scope === "view:completed" ? "checkmark" : "view-task"
-                        text: search.text ? qsTr("No tasks match")
-                            : page.scope === "view:today" ? qsTr("Nothing due today")
-                            : page.scope === "view:completed" ? qsTr("Nothing completed yet")
-                            : qsTr("No tasks here")
-                        explanation: search.text || page.scope === "view:completed" ? "" : qsTr("Type a task in the box above and press Enter.")
+                    TaskRow {
+                        Layout.fillWidth: true
+                        task: taskBox.modelData
+                        selected: taskBox.modelData.id === page.currentId
+                        showList: !page.scope.startsWith("list:")
+                        listColor: page.colorOfList(taskBox.modelData.list)
+                        onOpenRequested: page.open(taskBox.modelData.id)
+                        onToggleRequested: page.toggleDone(taskBox.modelData)
                     }
                 }
+                Kirigami.PlaceholderMessage {
+                    anchors.centerIn: parent
+                    width: parent.width - Kirigami.Units.gridUnit * 2
+                    visible: list.count === 0
+                    icon.name: page.scope === "view:completed" ? "checkmark" : "view-task"
+                    text: search.text ? qsTr("No tasks match")
+                        : page.scope === "view:today" ? qsTr("Nothing due today")
+                        : page.scope === "view:completed" ? qsTr("Nothing completed yet")
+                        : qsTr("No tasks here")
+                    explanation: search.text || page.scope === "view:completed" ? "" : qsTr("Type a task in the box above and press Enter.")
+                }
             }
+          }
         }
     }
 
-    component ScopeRow: Controls.ItemDelegate {
+    // group headings in the task list
+    readonly property bool showGroups: scope !== "view:completed"
+    function groupOf(t) {
+        if (!t) return ""
+        if (t.done) return "done"
+        if (t.overdue) return "overdue"
+        if (t.dueToday) return "today"
+        if (t.dueText) return "later"
+        return "none"
+    }
+    function groupLabel(g) {
+        return { overdue: qsTr("Overdue"), today: qsTr("Today"), later: qsTr("Upcoming"), none: qsTr("No date"), done: qsTr("Completed") }[g] || ""
+    }
+    function colorOfList(name) {
+        const i = (overview.lists || []).findIndex(l => l.name === name)
+        return i < 0 ? Ink.textFaint : listColors[i % listColors.length]
+    }
+    // the last list view, so List | Calendar can switch back
+    property string lastListScope: "view:today"
+
+    component ScopeRow: NavItem {
         id: srow
         property string scopeKey
         property string label
-        property string iconName
-        property int count: 0
+        property int n: 0
         property string listName: ""
-        Layout.fillWidth: true
+        text: label
         width: ListView.view ? ListView.view.width : implicitWidth
-        highlighted: page.scope === scopeKey
+        selected: page.scope === scopeKey
+        count: n > 0 ? String(n) : ""
         onClicked: page.scope = scopeKey
-        contentItem: RowLayout {
-            spacing: Kirigami.Units.smallSpacing
-            Kirigami.Icon { source: srow.iconName; implicitWidth: Kirigami.Units.iconSizes.small; implicitHeight: implicitWidth }
-            Controls.Label { Layout.fillWidth: true; text: srow.label; elide: Text.ElideRight }
-            Controls.Label { visible: srow.count > 0; text: srow.count; font: Kirigami.Theme.smallFont; opacity: 0.6 }
-        }
         TapHandler {
             acceptedButtons: Qt.RightButton
             enabled: srow.listName !== ""

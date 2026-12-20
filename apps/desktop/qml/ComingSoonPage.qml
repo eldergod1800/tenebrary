@@ -3,6 +3,10 @@ import QtQuick
 import org.kde.kirigami as Kirigami
 
 Kirigami.Page {
+    id: page
+    // Ink: own header row and background
+    header: InkHeader { page: page }
+    background: Rectangle { color: Ink.list }
     property string sectionName: ""
     readonly property var names: ({ task: qsTr("To-dos"), habit: qsTr("Habits"), journal: qsTr("Journal") })
     title: names[sectionName] || sectionName

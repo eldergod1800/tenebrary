@@ -18,6 +18,12 @@ use zeroize::Zeroizing;
 #[cxx_qt::bridge]
 pub mod qobject {
     unsafe extern "C++" {
+        include!("cpp/theme.h");
+        /// Applies the Ink colors and font to the whole app (see theme.h).
+        fn pim_apply_ink(scheme_path: &QString);
+    }
+
+    unsafe extern "C++" {
         include!("cxx-qt-lib/qstring.h");
         type QString = cxx_qt_lib::QString;
     }
@@ -353,6 +359,7 @@ fn summary(item: &Item) -> Value {
         "color": color.unwrap_or_default(),
         "deleted": item.deleted,
         "folder": folder,
+        "tags": item.tags,
     })
 }
 

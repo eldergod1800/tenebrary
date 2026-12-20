@@ -14,22 +14,34 @@ Controls.ItemDelegate {
     signal openRequested()
     signal toggleRequested()
 
+    property color listColor: Ink.textFaint
     highlighted: selected
+    hoverEnabled: true
     onClicked: openRequested()
+    leftPadding: 12
+    rightPadding: 12
+    topPadding: 10
+    bottomPadding: 10
 
-    readonly property color priorityColor: [Kirigami.Theme.disabledTextColor, "#3daee9", "#f67400", "#da4453"][task.priority || 0]
-    readonly property color metaColor: highlighted ? Kirigami.Theme.highlightedTextColor : Kirigami.Theme.disabledTextColor
-    readonly property color dueColor: highlighted ? Kirigami.Theme.highlightedTextColor : task.overdue ? Kirigami.Theme.negativeTextColor
-        : task.dueToday ? Kirigami.Theme.positiveTextColor : Kirigami.Theme.disabledTextColor
+    readonly property color priorityColor: Ink.priority[task.priority || 0]
+    readonly property color metaColor: Ink.textFaint
+    readonly property color dueColor: task.done ? Ink.textFaint : task.overdue ? Ink.danger : task.dueToday ? Ink.accent : Ink.textFaint
+
+    background: Rectangle {
+        radius: Ink.radiusLarge
+        color: row.selected ? Ink.selected : row.hovered ? Qt.alpha(Ink.hover, 0.8) : "transparent"
+        border.width: row.selected ? 1 : 0
+        border.color: Ink.selectedRing
+    }
 
     contentItem: RowLayout {
-        spacing: Kirigami.Units.largeSpacing
+        spacing: 12
         // the checkbox
         Rectangle {
             id: box
             Layout.alignment: Qt.AlignTop
             Layout.topMargin: 2
-            implicitWidth: Kirigami.Units.iconSizes.small + 2
+            implicitWidth: 19
             implicitHeight: implicitWidth
             radius: width / 2
             color: row.task.done ? row.priorityColor : (hover.hovered ? Qt.alpha(row.priorityColor, 0.15) : "transparent")
@@ -39,9 +51,10 @@ Controls.ItemDelegate {
                 anchors.centerIn: parent
                 visible: row.task.done || hover.hovered
                 source: row.task.status === "wontdo" ? "dialog-cancel" : "checkmark"
-                implicitWidth: parent.width - 6
+                implicitWidth: parent.width - 7
                 implicitHeight: implicitWidth
-                color: row.task.done ? Kirigami.Theme.backgroundColor : row.priorityColor
+                isMask: true
+                color: row.task.done ? Ink.app : row.priorityColor
             }
             HoverHandler { id: hover; cursorShape: Qt.PointingHandCursor }
             TapHandler { onTapped: row.toggleRequested() }
@@ -56,23 +69,32 @@ Controls.ItemDelegate {
                 Layout.fillWidth: true
                 text: row.task.title || qsTr("Untitled")
                 elide: Text.ElideRight
+                color: row.task.done ? Ink.textFaint : "#eeeef1"
+                font.weight: Font.Medium
                 font.strikeout: row.task.done
-                opacity: row.task.done ? 0.6 : 1
             }
             Flow {
                 Layout.fillWidth: true
-                spacing: Kirigami.Units.largeSpacing
-                visible: children.length > 0
+                spacing: 12
+                visible: !!row.task.dueText || !!row.task.repeat || row.task.subtasks > 0 || (row.task.tags || []).length > 0
                 Meta { visible: !!row.task.dueText; icon: "view-calendar-day"; text: row.task.dueText; tint: row.dueColor }
                 Meta { visible: !!row.task.repeat; icon: "media-playlist-repeat"; text: row.task.repeat }
                 Meta { visible: row.task.subtasks > 0; icon: "view-task-child"; text: row.task.subtasksDone + "/" + row.task.subtasks }
                 Meta { visible: row.task.reminders && row.task.reminders.length > 0; icon: "notifications"; text: "" }
-                Meta { visible: row.showList && !!row.task.list; icon: "view-list-details"; text: row.task.list }
                 Repeater {
                     model: row.task.tags || []
                     delegate: Meta { required property string modelData; icon: ""; text: "#" + modelData }
                 }
             }
+        }
+        // the list, on the right
+        RowLayout {
+            visible: row.showList && !!row.task.list
+            Layout.alignment: Qt.AlignTop
+            Layout.topMargin: 2
+            spacing: 6
+            Rectangle { implicitWidth: 8; implicitHeight: 8; radius: 3; color: row.listColor }
+            Controls.Label { text: row.task.list || ""; color: Ink.textMuted; font.pointSize: Ink.sizeSmall }
         }
     }
 
@@ -84,10 +106,11 @@ Controls.ItemDelegate {
         Kirigami.Icon {
             visible: parent.icon !== ""
             source: parent.icon
-            implicitWidth: Kirigami.Units.iconSizes.small - 2
+            implicitWidth: 13
             implicitHeight: implicitWidth
+            isMask: true
             color: parent.tint
         }
-        Controls.Label { id: lbl; visible: text !== ""; font: Kirigami.Theme.smallFont; color: parent.tint }
+        Controls.Label { id: lbl; visible: text !== ""; font.pointSize: Ink.sizeSmall; color: parent.tint }
     }
 }

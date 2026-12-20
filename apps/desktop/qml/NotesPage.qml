@@ -21,10 +21,9 @@ Kirigami.Page {
 
     title: folder === "*" ? qsTr("All notes") : folder === "" ? qsTr("Not in a folder") : folder.split("/").pop()
     padding: 0
-    readonly property real folderPaneWidth: Kirigami.Units.gridUnit * 12
-    Kirigami.ColumnView.minimumWidth: Kirigami.Units.gridUnit * 26
-    Kirigami.ColumnView.maximumWidth: Kirigami.Units.gridUnit * 34
-    Kirigami.ColumnView.preferredWidth: Kirigami.Units.gridUnit * 30
+    Kirigami.ColumnView.minimumWidth: 300
+    Kirigami.ColumnView.maximumWidth: 440
+    Kirigami.ColumnView.preferredWidth: 340
 
     function refresh() {
         const y = list.contentY
@@ -146,6 +145,7 @@ Kirigami.Page {
         Kirigami.Action {
             icon.name: "document-new"
             text: qsTr("New note")
+            displayHint: Kirigami.DisplayHint.AlwaysHide
             shortcut: StandardKey.New
             onTriggered: page.newNote()
         },
@@ -182,104 +182,122 @@ Kirigami.Page {
         onFinished: message => applicationWindow().showPassiveNotification(message, "long")
     }
 
-    RowLayout {
-        anchors.fill: parent
-        spacing: 0
+    // "Today", "Yesterday", "Dec 18", "Dec 18, 2025"
+    function when(ms) {
+        const d = new Date(ms), now = new Date()
+        const day = x => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime()
+        const diff = Math.round((day(now) - day(d)) / 86400000)
+        if (diff === 0) return d.toLocaleTimeString(Qt.locale(), "h:mm AP")
+        if (diff === 1) return qsTr("Yesterday")
+        return d.toLocaleDateString(Qt.locale(), d.getFullYear() === now.getFullYear() ? "MMM d" : "MMM d, yyyy")
+    }
 
-        // ── folders ──
-        Controls.ScrollView {
-            Layout.preferredWidth: page.folderPaneWidth
-            Layout.fillHeight: true
+    // shown in the window's sidebar under the sections
+    property var folderList: null
+    property Component sidebarContent: Component {
+        ColumnLayout {
+            spacing: 2
+            SectionLabel {
+                text: qsTr("Folders")
+                addLabel: qsTr("New folder")
+                onAddClicked: page.newFolder(page.folder === "*" ? "" : page.folder)
+            }
             ListView {
-                id: folderList
+                Component.onCompleted: page.folderList = this
+                Layout.fillWidth: true
+                Layout.fillHeight: true
                 clip: true
-                interactive: Kirigami.Settings.isMobile
+                spacing: 2
+                interactive: Kirigami.Settings.isMobile || contentHeight > height
+                boundsBehavior: Flickable.StopAtBounds
                 model: page.visibleFolders()
                 header: ColumnLayout {
                     width: ListView.view.width
-                    spacing: 0
-                    RowLayout {
-                        Layout.fillWidth: true
-                        Layout.margins: Kirigami.Units.smallSpacing
-                        Kirigami.Heading {
-                            Layout.fillWidth: true
-                            level: 5
-                            text: qsTr("Folders")
-                            opacity: 0.7
-                        }
-                        Controls.ToolButton {
-                            icon.name: "folder-new"
-                            display: Controls.AbstractButton.IconOnly
-                            text: qsTr("New folder")
-                            Controls.ToolTip.text: text
-                            Controls.ToolTip.visible: hovered
-                            onClicked: page.newFolder(page.folder === "*" ? "" : page.folder)
-                        }
-                    }
-                    FolderRow { path: "*"; label: qsTr("All notes"); iconName: "view-pim-notes"; count: page.totalCount() }
-                    FolderRow { path: ""; label: qsTr("Not in a folder"); iconName: "folder-open-recent"; count: page.unfiledCount() }
-                    Kirigami.Separator { Layout.fillWidth: true }
+                    spacing: 2
+                    FolderRow { path: "*"; label: qsTr("All notes"); iconName: "view-pim-notes"; n: page.totalCount() }
+                    FolderRow { path: ""; label: qsTr("Not in a folder"); iconName: "folder-open-recent"; n: page.unfiledCount() }
+                    Item { implicitHeight: 4 }
                 }
                 delegate: FolderRow {
                     required property var modelData
                     path: modelData.path
                     label: modelData.name
                     depth: modelData.depth
-                    count: modelData.count
+                    n: modelData.count
                     hasChildren: modelData.hasChildren
                 }
             }
         }
-        Kirigami.Separator { Layout.fillHeight: true }
+    }
+
+    RowLayout {
+        anchors.fill: parent
+        spacing: 0
 
         // ── notes in the folder ──
-        ColumnLayout {
+        Rectangle {
             Layout.fillWidth: true
             Layout.fillHeight: true
-            spacing: 0
-            Kirigami.SearchField {
-                id: search
-                Layout.fillWidth: true
-                Layout.margins: Kirigami.Units.smallSpacing
-                placeholderText: page.folder === "*" ? qsTr("Search notes…") : qsTr("Search in %1…").arg(page.title)
-                onTextChanged: page.refresh()
-            }
-            Controls.ScrollView {
-                Layout.fillWidth: true
-                Layout.fillHeight: true
+            color: Ink.list
+            ColumnLayout {
+                anchors.fill: parent
+                anchors.leftMargin: 12
+                anchors.rightMargin: 12
+                anchors.topMargin: 14
+                spacing: 8
+                PaneHeader {
+                    Layout.leftMargin: 6
+                    title: page.title
+                    subtitle: page.notes.length === 1 ? qsTr("1 note") : qsTr("%1 notes").arg(page.notes.length)
+                    primaryText: qsTr("New")
+                    primaryIcon: "list-add"
+                    onPrimaryClicked: page.newNote()
+                    actions: page.actions.slice(1)
+                }
+                Kirigami.SearchField {
+                    id: search
+                    Layout.fillWidth: true
+                    placeholderText: page.folder === "*" ? qsTr("Search notes…") : qsTr("Search in %1…").arg(page.title)
+                    onTextChanged: page.refresh()
+                }
                 ListView {
                     id: list
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
                     clip: true
                     interactive: Kirigami.Settings.isMobile
+                    boundsBehavior: Flickable.StopAtBounds
                     model: page.notes
                     reuseItems: true
+                    Controls.ScrollBar.vertical: Controls.ScrollBar { }
                     delegate: ColumnLayout {
                       id: rowBox
                       required property var modelData
                       required property int index
                       width: ListView.view.width
                       spacing: 0
-                      // "Pinned" above the first pinned note, "Others" above the
+                      // "Pinned" above the first pinned note, "Recent" above the
                       // first unpinned one (only when something is pinned).
                       readonly property string heading: !page.hasPinned ? ""
                           : index === 0 ? qsTr("Pinned")
-                          : (!modelData.pinned && page.notes[index - 1].pinned) ? qsTr("Others") : ""
-                      Controls.Label {
+                          : (!modelData.pinned && page.notes[index - 1].pinned) ? qsTr("Recent") : ""
+                      readonly property bool selected: modelData.id === page.currentId
+                      readonly property bool nextSelected: index + 1 < page.notes.length && page.notes[index + 1].id === page.currentId
+                      SectionLabel {
                         visible: rowBox.heading !== ""
-                        Layout.fillWidth: true
-                        leftPadding: Kirigami.Units.largeSpacing
-                        topPadding: Kirigami.Units.smallSpacing
-                        bottomPadding: Kirigami.Units.smallSpacing
-                        text: rowBox.heading.toUpperCase()
-                        font.pointSize: Math.max(7, Kirigami.Theme.defaultFont.pointSize * 0.8)
-                        font.bold: true
-                        opacity: 0.7
+                        text: rowBox.heading
+                        Layout.topMargin: index === 0 ? 4 : 12
                       }
                       Controls.ItemDelegate {
                         id: row
                         readonly property var modelData: rowBox.modelData
                         Layout.fillWidth: true
-                        highlighted: modelData.id === page.currentId
+                        highlighted: rowBox.selected
+                        hoverEnabled: true
+                        leftPadding: 12
+                        rightPadding: 12
+                        topPadding: 10
+                        bottomPadding: 10
                         opacity: ghost.active && ghost.kind === "note" && ghost.payload === modelData.id ? 0.4 : 1
                         onClicked: page.open(modelData.id)
                         // Ctrl+click / middle-click: open in a new tab
@@ -307,54 +325,76 @@ Kirigami.Page {
                                 : ghost.end()
                             onCentroidChanged: if (active) ghost.follow()
                         }
+                        background: Rectangle {
+                            radius: Ink.radiusLarge
+                            color: rowBox.selected ? Ink.selected : row.hovered ? Qt.alpha(Ink.hover, 0.8) : "transparent"
+                            border.width: rowBox.selected ? 1 : 0
+                            border.color: Ink.selectedRing
+                        }
                         contentItem: ColumnLayout {
-                            spacing: 0
+                            spacing: 3
                             RowLayout {
                                 Layout.fillWidth: true
+                                spacing: 6
                                 Kirigami.Icon {
                                     visible: row.modelData.pinned
                                     source: "pin"
-                                    implicitWidth: Kirigami.Units.iconSizes.small
-                                    implicitHeight: implicitWidth
+                                    isMask: true
+                                    color: Ink.accent
+                                    implicitWidth: 14
+                                    implicitHeight: 14
                                 }
                                 Controls.Label {
                                     Layout.fillWidth: true
                                     text: row.modelData.title || row.modelData.preview[0] || qsTr("Untitled")
-                                    font.bold: true
+                                    color: Ink.textStrong
+                                    font.weight: Font.DemiBold
                                     elide: Text.ElideRight
                                 }
                                 Kirigami.Icon {
                                     visible: row.modelData.favorite
                                     source: "starred-symbolic"
-                                    implicitWidth: Kirigami.Units.iconSizes.small
-                                    implicitHeight: implicitWidth
+                                    isMask: true
+                                    color: Ink.warning
+                                    implicitWidth: 14
+                                    implicitHeight: 14
+                                }
+                                Controls.Label {
+                                    text: page.when(row.modelData.updated)
+                                    color: Ink.textFaint
+                                    font.pointSize: Ink.sizeSmall
                                 }
                             }
                             Controls.Label {
                                 Layout.fillWidth: true
                                 text: (row.modelData.title ? row.modelData.preview.slice(0, 3) : row.modelData.preview.slice(1, 4)).join(" ")
                                 visible: text.length > 0
+                                color: Ink.textMuted
                                 wrapMode: Text.Wrap
                                 maximumLineCount: 2
                                 elide: Text.ElideRight
-                                opacity: 0.7
                             }
-                            Controls.Label {
-                                text: new Date(row.modelData.updated).toLocaleString(Qt.locale(), Locale.ShortFormat)
-                                      + (page.folder === "*" && row.modelData.folder ? "  ·  " + row.modelData.folder : "")
-                                font: Kirigami.Theme.smallFont
-                                elide: Text.ElideRight
+                            Flow {
                                 Layout.fillWidth: true
-                                opacity: 0.5
+                                Layout.topMargin: 4
+                                spacing: 6
+                                visible: (page.folder === "*" && !!row.modelData.folder) || (row.modelData.tags || []).length > 0
+                                Chip { visible: page.folder === "*" && !!row.modelData.folder; text: (row.modelData.folder || "").split("/").pop(); iconName: "folder" }
+                                Repeater {
+                                    model: row.modelData.tags || []
+                                    delegate: Chip { required property string modelData; text: modelData }
+                                }
                             }
                         }
                     }
-                      // a thin line between notes
-                      Kirigami.Separator {
+                      // a faint line between notes (not next to the selected one)
+                      Rectangle {
                         Layout.fillWidth: true
-                        Layout.leftMargin: Kirigami.Units.largeSpacing
-                        Layout.rightMargin: Kirigami.Units.largeSpacing
-                        opacity: 0.6
+                        Layout.leftMargin: 12
+                        Layout.rightMargin: 12
+                        implicitHeight: 1
+                        color: Ink.line
+                        opacity: rowBox.selected || rowBox.nextSelected || index === page.notes.length - 1 ? 0 : 0.7
                       }
                     }
 
@@ -371,49 +411,60 @@ Kirigami.Page {
         }
     }
 
-    component FolderRow: Controls.ItemDelegate {
+    component Chip: Rectangle {
+        property alias text: chipLabel.text
+        property string iconName: ""
+        implicitWidth: chipRow.implicitWidth + 14
+        implicitHeight: chipRow.implicitHeight + 4
+        radius: 6
+        color: Ink.selectedNav
+        RowLayout {
+            id: chipRow
+            anchors.centerIn: parent
+            spacing: 4
+            Kirigami.Icon {
+                visible: parent.parent.iconName !== ""
+                source: parent.parent.iconName
+                isMask: true
+                color: Ink.accentSoft
+                implicitWidth: 11
+                implicitHeight: 11
+            }
+            Controls.Label { id: chipLabel; color: Ink.accentSoft; font.pointSize: Ink.sizeSmall }
+        }
+    }
+
+    component FolderRow: NavItem {
         id: frow
         property string path
         property string label
-        property string iconName: page.expanded[path] && hasChildren ? "folder-open" : "folder"
         property int depth: 0
-        property int count: 0
+        property int n: 0          // notes in it
         property bool hasChildren: false
-        Layout.fillWidth: true
+        text: label
         width: ListView.view ? ListView.view.width : implicitWidth
-        highlighted: page.folder === path
-        leftPadding: Kirigami.Units.smallSpacing + depth * Kirigami.Units.gridUnit
+        iconName: path === "*" ? "view-pim-notes" : path === "" ? "folder-open-recent" : (page.expanded[path] && hasChildren ? "folder-open" : "folder")
+        indent: depth * 16
+        selected: page.folder === path
+        count: frow.n >= 0 ? String(frow.n) : ""
         onClicked: page.folder = path
         onDoubleClicked: if (hasChildren) page.toggle(path)
-        contentItem: RowLayout {
-            spacing: Kirigami.Units.smallSpacing
-            Controls.ToolButton {
-                // expand / collapse; keeps the column aligned when there is nothing to expand
-                visible: frow.path !== "*" && frow.path !== ""
-                opacity: frow.hasChildren ? 1 : 0
-                enabled: frow.hasChildren
-                icon.name: page.expanded[frow.path] ? "arrow-down" : "arrow-right"
-                implicitWidth: Kirigami.Units.iconSizes.small + Kirigami.Units.smallSpacing * 2
-                implicitHeight: implicitWidth
-                padding: 0
-                onClicked: page.toggle(frow.path)
-            }
-            Kirigami.Icon {
-                source: frow.iconName
-                implicitWidth: Kirigami.Units.iconSizes.small
-                implicitHeight: implicitWidth
-            }
-            Controls.Label {
-                Layout.fillWidth: true
-                text: frow.label
-                elide: Text.ElideRight
-            }
-            Controls.Label {
-                visible: frow.count >= 0
-                text: frow.count
-                font: Kirigami.Theme.smallFont
-                opacity: 0.6
-            }
+        // expand / collapse arrow, left of the icon
+        Controls.ToolButton {
+            visible: frow.hasChildren
+            x: frow.indent - 12
+            anchors.verticalCenter: parent.verticalCenter
+            icon.name: page.expanded[frow.path] ? "arrow-down" : "arrow-right"
+            icon.color: Ink.textFaint
+            icon.width: 12
+            icon.height: 12
+            implicitWidth: 18
+            implicitHeight: 18
+            padding: 0
+            flat: true
+            display: Controls.AbstractButton.IconOnly
+            text: page.expanded[frow.path] ? qsTr("Collapse") : qsTr("Expand")
+            onClicked: page.toggle(frow.path)
         }
         TapHandler {
             acceptedButtons: Qt.RightButton
@@ -437,12 +488,13 @@ Kirigami.Page {
             onEntered: drag => { if (!frow.dropOk) drag.accepted = false }
             onDropped: drop => page.dropOn(frow.path)
         }
-        background: Rectangle {
-            color: frow.highlighted ? Kirigami.Theme.highlightColor
-                 : (ghost.active && ghost.over === frow.path && frow.dropOk) ? Qt.alpha(Kirigami.Theme.highlightColor, 0.35)
-                 : frow.hovered ? Qt.alpha(Kirigami.Theme.highlightColor, 0.15) : "transparent"
-            border.color: ghost.active && ghost.over === frow.path && frow.dropOk ? Kirigami.Theme.highlightColor : "transparent"
-            radius: Kirigami.Units.cornerRadius
+        // drop target highlight
+        Rectangle {
+            anchors.fill: parent
+            radius: Ink.radiusSmall + 1
+            visible: ghost.active && ghost.over === frow.path && frow.dropOk
+            color: Qt.alpha(Ink.accent, 0.18)
+            border.color: Ink.accent
         }
     }
 
@@ -459,8 +511,9 @@ Kirigami.Page {
         return null
     }
     function folderPoint(path) {
-        folderList.forceLayout()
-        const rows = [folderList.headerItem].concat(Array.from({ length: folderList.count }, (_, i) => folderList.itemAtIndex(i)))
+        const fl = page.folderList
+        fl.forceLayout()
+        const rows = [fl.headerItem].concat(Array.from({ length: fl.count }, (_, i) => fl.itemAtIndex(i)))
         const stack = rows.slice()
         while (stack.length) {
             const it = stack.pop()
