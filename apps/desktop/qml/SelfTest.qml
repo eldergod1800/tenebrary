@@ -191,11 +191,76 @@ QtObject {
             case 20:
                 t.shot("10-import-dialog")
                 break
+            // --- security key (simulated: PIM_FAKE_FIDO=1, PIN 123456) ---
             case 21:
+                t.page().closeImport()
+                // Never talk to real hardware from a test: a wrong PIN costs
+                // one of the key's retries.
+                if (!t.backend.simulatedKey()) {
+                    t.log("security-key steps skipped (set PIM_FAKE_FIDO=1 for the simulated key)")
+                    t.step = 28
+                    break
+                }
+                t.check(JSON.parse(t.backend.keySlots()).length === 0, "no security keys at first")
+                t.check(t.backend.keysConnected() === 1, "simulated key connected")
+                t.app.showSection("settings")
+                t.backend.addKey("Test key", "000000")
+                break
+            case 22:
+                t.check(t.lastKey.ok === false && t.lastKey.message === "Wrong security-key PIN.",
+                        "wrong key PIN on enrol rejected: " + t.lastKey.message)
+                t.backend.addKey("Test key", "123456")
+                break
+            case 23: {
+                t.check(t.lastKey.ok === true, "key enrolled: " + t.lastKey.message)
+                const slots = JSON.parse(t.backend.keySlots())
+                t.check(slots.length === 1 && slots[0].label === "Test key", "key listed")
+                t.page().refreshKeys()
+                break
+            }
+            case 24:
+                t.shot("11-settings-keys")
+                t.backend.lock()
+                break
+            case 25:
+                t.check(t.page().useKey === true, "unlock screen offers the key first")
+                t.shot("12-unlock-key")
+                t.backend.unlockWithKey("999999")
+                break
+            case 26:
+                t.check(!t.backend.unlocked && t.backend.lastError === "Wrong security-key PIN.",
+                        "wrong PIN at unlock: " + t.backend.lastError)
+                t.backend.unlockWithKey("123456")
+                break
+            case 27: {
+                t.check(t.backend.unlocked, "unlocked with security key")
+                const notes = JSON.parse(t.backend.listItems("note", "", false))
+                t.check(notes.length === 2, "data readable after key unlock (" + notes.length + ")")
+                t.backend.lock()
+                t.check(t.backend.unlock("new password 2"), "password still works with a key enrolled")
+                const id = JSON.parse(t.backend.keySlots())[0].id
+                t.check(t.backend.removeKey(id), "key removed")
+                t.check(JSON.parse(t.backend.keySlots()).length === 0, "no keys after removal")
+                t.backend.lock()
+                break
+            }
+            case 28:
+                if (!t.backend.unlocked) {
+                    t.check(t.page().useKey === false, "unlock screen back to password after removal")
+                    t.check(t.backend.unlock("new password 2"), "final unlock")
+                }
+                break
+            case 29:
+                t.check(t.backend.unlocked, "unlocked at the end")
                 t.log("DONE failures=" + t.failures)
                 Qt.exit(t.failures === 0 ? 0 : 1)
             }
         }
+    }
+    property var lastKey: ({ ok: null, message: "" })
+    property Connections keyWatch: Connections {
+        target: t.backend
+        function onKeyFinished(ok, message) { t.lastKey = { ok: ok, message: message } }
     }
     property string memoA: ""
     property string memoB: ""

@@ -956,16 +956,15 @@ pub fn parse_date(s: &str) -> Option<u64> {
 }
 
 fn parse_local_mdy(s: &str) -> Option<u64> {
-    use chrono::{LocalResult, NaiveDate, NaiveTime, TimeZone};
     let s = s.trim();
     let (date, rest) = s.split_once(' ').unwrap_or((s, ""));
     let nums: Vec<u32> = date.split(['-', '/', '.']).map(|x| x.parse().ok()).collect::<Option<_>>()?;
     let [a, b, y] = nums[..] else { return None };
     let (m, d) = if a > 12 { (b, a) } else { (a, b) };
-    let day = NaiveDate::from_ymd_opt(y as i32, m, d)?;
+    let day = jiff::civil::Date::new(i16::try_from(y).ok()?, i8::try_from(m).ok()?, i8::try_from(d).ok()?).ok()?;
     let rest = rest.trim().to_ascii_uppercase();
     let time = if rest.is_empty() {
-        NaiveTime::MIN
+        jiff::civil::Time::midnight()
     } else {
         let (hm, ampm) = match rest.rsplit_once(' ') {
             Some((hm, ap @ ("AM" | "PM"))) => (hm, Some(ap)),
@@ -979,13 +978,11 @@ fn parse_local_mdy(s: &str) -> Option<u64> {
             Some("PM") if h < 12 => h += 12,
             _ => {}
         }
-        NaiveTime::from_hms_opt(h, mi, sec)?
+        jiff::civil::Time::new(i8::try_from(h).ok()?, i8::try_from(mi).ok()?, i8::try_from(sec).ok()?, 0).ok()?
     };
-    let dt = match chrono::Local.from_local_datetime(&day.and_time(time)) {
-        LocalResult::Single(t) | LocalResult::Ambiguous(t, _) => t,
-        LocalResult::None => return None, // inside a DST gap
-    };
-    u64::try_from(dt.timestamp_millis()).ok()
+    // DST gaps/overlaps resolve the usual way (earlier offset, gap shifted).
+    let zoned = day.to_datetime(time).to_zoned_datetime(jiff::tz::TimeZone::system()).ok()?;
+    u64::try_from(zoned.timestamp().as_millisecond()).ok()
 }
 
 /// ISO-8601 / RFC 3339 date or date-time → Unix milliseconds (UTC).
@@ -1326,8 +1323,9 @@ mod tests {
 
     #[test]
     fn local_dates() {
-        use chrono::TimeZone;
-        let t = |y, m, d, h, mi| chrono::Local.with_ymd_and_hms(y, m, d, h, mi, 0).unwrap().timestamp_millis() as u64;
+        let t = |y: i16, m: i8, d: i8, h: i8, mi: i8| {
+            jiff::civil::date(y, m, d).at(h, mi, 0, 0).to_zoned_datetime(jiff::tz::TimeZone::system()).unwrap().timestamp().as_millisecond() as u64
+        };
         assert_eq!(parse_date("10-07-2021 08:00 PM"), Some(t(2021, 10, 7, 20, 0)));
         assert_eq!(parse_date("12-20-2026 12:05 AM"), Some(t(2026, 12, 20, 0, 5)));
         assert_eq!(parse_date("12-20-2026 12:05 PM"), Some(t(2026, 12, 20, 12, 5)));

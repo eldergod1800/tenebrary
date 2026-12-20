@@ -169,6 +169,16 @@ through a direct CTAP2 client (Android's passkey API can't be relied on for
 hmac-secret). The credential id + salt live in the synced header, so the same
 YubiKeys work on every device.
 
+*Status (desktop, 2026-12-20):* "instead of password" mode is built
+(`pim_core::store::KeySlot`, `apps/desktop/src/fido.rs` via fido2-rs →
+system libfido2). Non-discoverable ES256 credential, so nothing is stored on
+the key. At unlock a silent probe (up=false, no PIN) finds which plugged-in
+key holds a slot's credential before asking for PIN + touch. The 2-factor
+mode and a recovery key are not built yet. Debug builds can simulate a key
+(`PIM_FAKE_FIDO=1`, PIN 123456) for the UI self-test; the self-test never
+touches real hardware, because every wrong PIN costs one of the key's
+8 retries.
+
 **Password rules** (`pim_core::password`, identical on every platform):
 8–1024 characters (counted as characters, not bytes); Unicode NFC
 normalization before Argon2id so the same password typed on any keyboard or

@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
+use zeroize::{Zeroize, Zeroizing};
 
 use crate::password;
 use crate::crypto::{self, KdfParams, Key, WrappedKey};
@@ -28,7 +29,55 @@ const FORMAT: u32 = 1;
 struct VaultHeader {
     format: u32,
     vault_id: Uuid,
+    /// The master key under the password (always present: the fallback).
     master: WrappedKey,
+    /// More ways to unlock (security keys). Older builds ignore this field.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    slots: Vec<KeySlot>,
+}
+
+/// An extra way to unlock the vault: a FIDO2 security key (YubiKey) using
+/// the `hmac-secret` extension, with PIN + touch. The key returns a 32-byte
+/// secret for (credential, salt); that secret, through HKDF, unwraps the
+/// master key. Credential id and salt are not secret and are stored here so
+/// every device can ask the key for the same secret.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct KeySlot {
+    pub id: Uuid,
+    /// The user's name for the key, e.g. "YubiKey (keychain)".
+    pub label: String,
+    /// FIDO2 relying-party id used at enrolment.
+    pub rp_id: String,
+    #[serde(with = "crate::hex::serde_bytes")]
+    pub credential_id: Vec<u8>,
+    #[serde(with = "crate::hex::serde_bytes")]
+    pub salt: Vec<u8>,
+    pub created_ms: u64,
+    /// Master key sealed under the slot key.
+    #[serde(with = "crate::hex::serde_bytes")]
+    sealed: Vec<u8>,
+}
+
+fn slot_key(vault_id: Uuid, slot_id: Uuid, secret: &[u8]) -> Result<Key> {
+    let secret: [u8; 32] = secret.try_into().map_err(|_| Error::InvalidKey)?;
+    let ikm = Zeroizing::new(secret);
+    Ok(Key::from_bytes(*ikm).subkey(&format!("pim/v1/fido2-slot/{vault_id}/{slot_id}")))
+}
+
+fn slot_aad(vault_id: Uuid, slot_id: Uuid) -> Vec<u8> {
+    format!("pim/v1/key-slot/{vault_id}/{slot_id}").into_bytes()
+}
+
+fn read_header(dir: &Path) -> Result<VaultHeader> {
+    let header_path = dir.join(VAULT_FILE);
+    if !header_path.exists() {
+        return Err(Error::NoVault(dir.display().to_string()));
+    }
+    let header: VaultHeader = serde_json::from_slice(&std::fs::read(&header_path)?)?;
+    if header.format != FORMAT {
+        return Err(Error::UnsupportedVersion(header.format as u8));
+    }
+    Ok(header)
 }
 
 pub struct Vault {
@@ -84,6 +133,7 @@ impl Vault {
             format: FORMAT,
             vault_id: Uuid::now_v7(),
             master: WrappedKey::wrap(&master, password::normalize(password).as_bytes(), kdf)?,
+            slots: Vec::new(),
         };
         restrict_dir(&dir)?;
         write_private(&header_path, serde_json::to_vec_pretty(&header)?.as_slice())?;
@@ -96,14 +146,7 @@ impl Vault {
     /// Opens an existing vault. A wrong password gives [`Error::Decrypt`].
     pub fn open(dir: impl AsRef<Path>, password: &str) -> Result<Vault> {
         let dir = dir.as_ref().to_path_buf();
-        let header_path = dir.join(VAULT_FILE);
-        if !header_path.exists() {
-            return Err(Error::NoVault(dir.display().to_string()));
-        }
-        let header: VaultHeader = serde_json::from_slice(&std::fs::read(&header_path)?)?;
-        if header.format != FORMAT {
-            return Err(Error::UnsupportedVersion(header.format as u8));
-        }
+        let header = read_header(&dir)?;
         let nfc = password::normalize(password);
         let (master, legacy) = match header.master.unwrap(nfc.as_bytes()) {
             Ok(k) => (k, false),
@@ -111,6 +154,34 @@ impl Vault {
             Err(Error::Decrypt) if nfc.as_str() != password => (header.master.unwrap(password.as_bytes())?, true),
             Err(e) => return Err(e),
         };
+        let vault = Self::open_with_master(dir, header.vault_id, master)?;
+        if legacy {
+            // Same password, now stored in normalized form so other devices accept it.
+            vault.rewrap(&nfc)?;
+        }
+        Ok(vault)
+    }
+
+    /// Security-key slots of the vault in `dir`, readable without a password
+    /// (the unlock screen needs their credential ids and salts).
+    pub fn key_slots_at(dir: impl AsRef<Path>) -> Result<Vec<KeySlot>> {
+        Ok(read_header(dir.as_ref())?.slots)
+    }
+
+    /// Opens the vault with the `hmac-secret` a security key returned for
+    /// `slot_id`. A wrong secret gives [`Error::Decrypt`].
+    pub fn open_with_key_slot(dir: impl AsRef<Path>, slot_id: Uuid, secret: &[u8]) -> Result<Vault> {
+        let dir = dir.as_ref().to_path_buf();
+        let header = read_header(&dir)?;
+        let slot = header.slots.iter().find(|s| s.id == slot_id).ok_or(Error::NotFound)?;
+        let kek = slot_key(header.vault_id, slot.id, secret)?;
+        let mut bytes = crypto::open(&kek, &slot_aad(header.vault_id, slot.id), &slot.sealed)?;
+        let arr: [u8; 32] = bytes.as_slice().try_into().map_err(|_| Error::Decrypt)?;
+        bytes.zeroize();
+        Self::open_with_master(dir, header.vault_id, Key::from_bytes(arr))
+    }
+
+    fn open_with_master(dir: PathBuf, vault_id: Uuid, master: Key) -> Result<Vault> {
         // Also tightens vaults created before these checks existed.
         restrict_dir(&dir)?;
         let db = open_db(&dir.join(DB_FILE), &master)?;
@@ -122,12 +193,48 @@ impl Vault {
             })
             .optional()?
             .unwrap_or_default();
-        let vault = Vault { dir, vault_id: header.vault_id, master, db, clock };
-        if legacy {
-            // Same password, now stored in normalized form so other devices accept it.
-            vault.rewrap(&nfc)?;
+        Ok(Vault { dir, vault_id, master, db, clock })
+    }
+
+    /// Adds a security key as another way to unlock. `secret` is what the key
+    /// returned for (`credential_id`, `salt`) with user verification.
+    pub fn add_key_slot(
+        &mut self,
+        label: &str,
+        rp_id: &str,
+        credential_id: &[u8],
+        salt: &[u8],
+        secret: &[u8],
+    ) -> Result<KeySlot> {
+        let mut header = read_header(&self.dir)?;
+        let id = Uuid::now_v7();
+        let kek = slot_key(self.vault_id, id, secret)?;
+        let slot = KeySlot {
+            id,
+            label: label.trim().to_string(),
+            rp_id: rp_id.to_string(),
+            credential_id: credential_id.to_vec(),
+            salt: salt.to_vec(),
+            created_ms: Hlc::now_millis(),
+            sealed: crypto::seal(&kek, &slot_aad(self.vault_id, id), self.master.as_bytes()),
+        };
+        header.slots.push(slot.clone());
+        write_private(&self.dir.join(VAULT_FILE), serde_json::to_vec_pretty(&header)?.as_slice())?;
+        Ok(slot)
+    }
+
+    pub fn key_slots(&self) -> Result<Vec<KeySlot>> {
+        Self::key_slots_at(&self.dir)
+    }
+
+    pub fn remove_key_slot(&mut self, id: Uuid) -> Result<()> {
+        let mut header = read_header(&self.dir)?;
+        let before = header.slots.len();
+        header.slots.retain(|s| s.id != id);
+        if header.slots.len() == before {
+            return Err(Error::NotFound);
         }
-        Ok(vault)
+        write_private(&self.dir.join(VAULT_FILE), serde_json::to_vec_pretty(&header)?.as_slice())
     }
 
     /// Re-wraps the master key under a new password. Data is not re-encrypted
@@ -140,10 +247,13 @@ impl Vault {
     /// Writes the header with the master key wrapped under an already
     /// normalized password.
     fn rewrap(&self, normalized: &str) -> Result<()> {
+        // Keep the security-key slots: only the password slot changes.
+        let slots = read_header(&self.dir).map(|h| h.slots).unwrap_or_default();
         let header = VaultHeader {
             format: FORMAT,
             vault_id: self.vault_id,
             master: WrappedKey::wrap(&self.master, normalized.as_bytes(), KdfParams::new_random())?,
+            slots,
         };
         write_private(&self.dir.join(VAULT_FILE), serde_json::to_vec_pretty(&header)?.as_slice())
     }
@@ -453,6 +563,43 @@ mod tests {
     }
 
     #[test]
+    fn security_key_slots() {
+        let dir = tmpdir("slots");
+        let secret = [7u8; 32];
+        let id;
+        {
+            let mut v = new_vault(&dir);
+            let mut n = Item::new(Section::Note, "behind a yubikey");
+            v.put(&mut n).unwrap();
+            id = v.add_key_slot("YubiKey keychain", "pim", b"cred-1", &[1u8; 32], &secret).unwrap().id;
+            v.add_key_slot("YubiKey backup", "pim", b"cred-2", &[2u8; 32], &[9u8; 32]).unwrap();
+        }
+        // Public info readable while locked; the sealed key is not exposed.
+        let slots = Vault::key_slots_at(&dir).unwrap();
+        assert_eq!(slots.iter().map(|s| s.label.as_str()).collect::<Vec<_>>(), ["YubiKey keychain", "YubiKey backup"]);
+        assert_eq!(slots[0].credential_id, b"cred-1");
+        // Right secret opens; wrong secret or another slot's secret doesn't.
+        let v = Vault::open_with_key_slot(&dir, id, &secret).unwrap();
+        assert_eq!(v.list(Section::Note, false).unwrap().len(), 1);
+        drop(v);
+        assert!(matches!(Vault::open_with_key_slot(&dir, id, &[9u8; 32]), Err(Error::Decrypt)));
+        assert!(matches!(Vault::open_with_key_slot(&dir, id, &[7u8; 16]), Err(Error::InvalidKey)));
+        // The password still works, and changing it keeps the key slots.
+        let mut v = Vault::open(&dir, "test-password").unwrap();
+        v.change_password("another-password").unwrap();
+        assert_eq!(v.key_slots().unwrap().len(), 2);
+        drop(v);
+        assert!(Vault::open_with_key_slot(&dir, id, &secret).is_ok());
+        // Removing a slot stops it from working.
+        let mut v = Vault::open(&dir, "another-password").unwrap();
+        v.remove_key_slot(id).unwrap();
+        drop(v);
+        assert!(matches!(Vault::open_with_key_slot(&dir, id, &secret), Err(Error::NotFound)));
+        assert_eq!(Vault::key_slots_at(&dir).unwrap().len(), 1);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn password_rules_and_normalization() {
         let dir = tmpdir("nfc");
         assert!(matches!(
@@ -480,6 +627,7 @@ mod tests {
                 format: FORMAT,
                 vault_id: v.vault_id,
                 master: WrappedKey::wrap(&v.master, decomposed.as_bytes(), KdfParams::insecure_for_tests()).unwrap(),
+                slots: Vec::new(),
             };
             write_private(&dir.join(VAULT_FILE), &serde_json::to_vec(&header).unwrap()).unwrap();
         }

@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 use std::pin::Pin;
 
-use cxx_qt::CxxQtType;
+use cxx_qt::{CxxQtType, Threading};
 use cxx_qt_lib::QString;
 use pim_core::export::{self, Format};
 use pim_core::import;
@@ -31,7 +31,31 @@ pub mod qobject {
         #[qproperty(QString, last_error)]
         #[qproperty(i32, revision)]
         #[qproperty(QString, vault_path)]
+        /// A security-key operation (enrol/unlock) is waiting for a touch.
+        #[qproperty(bool, key_busy)]
         type Backend = super::BackendRust;
+
+        /// A security-key operation ended. ok=false: message says why.
+        #[qsignal]
+        fn key_finished(self: Pin<&mut Backend>, ok: bool, message: QString);
+
+        /// JSON [{id,label,created}] of enrolled security keys (works locked).
+        #[qinvokable]
+        fn key_slots(self: &Backend) -> QString;
+        /// Self-test only: whether the simulated key is on (never touches hardware).
+        #[qinvokable]
+        fn simulated_key(self: &Backend) -> bool;
+        /// Number of FIDO2 keys plugged in right now.
+        #[qinvokable]
+        fn keys_connected(self: &Backend) -> i32;
+        /// PIN + touch; opens the vault. Result arrives as keyFinished.
+        #[qinvokable]
+        fn unlock_with_key(self: Pin<&mut Backend>, pin: &QString);
+        /// Enrols the plugged-in key (two touches). Result as keyFinished.
+        #[qinvokable]
+        fn add_key(self: Pin<&mut Backend>, label: &QString, pin: &QString);
+        #[qinvokable]
+        fn remove_key(self: Pin<&mut Backend>, id: &QString) -> bool;
 
         #[qinvokable]
         fn create_vault(self: Pin<&mut Backend>, password: &QString) -> bool;
@@ -87,6 +111,8 @@ pub mod qobject {
         #[qinvokable]
         fn import_from(self: Pin<&mut Backend>, kind: &QString, path: &QString) -> QString;
     }
+
+    impl cxx_qt::Threading for Backend {}
 }
 
 pub struct BackendRust {
@@ -95,6 +121,7 @@ pub struct BackendRust {
     last_error: QString,
     revision: i32,
     vault_path: QString,
+    key_busy: bool,
     vault: Option<Vault>,
     dir: PathBuf,
 }
@@ -108,6 +135,7 @@ impl Default for BackendRust {
             last_error: QString::default(),
             revision: 0,
             vault_path: QString::from(dir.display().to_string().as_str()),
+            key_busy: false,
             vault: None,
             dir,
         }
@@ -301,6 +329,102 @@ impl qobject::Backend {
                 true
             }
             Err(pim_core::Error::Decrypt) => self.fail("Wrong password."),
+            Err(e) => self.fail(e),
+        }
+    }
+
+    pub fn key_slots(&self) -> QString {
+        let slots = Vault::key_slots_at(&self.dir).unwrap_or_default();
+        let list: Vec<Value> = slots
+            .iter()
+            .filter(|s| s.rp_id == crate::fido::RP_ID)
+            .map(|s| json!({ "id": s.id.to_string(), "label": s.label, "created": s.created_ms }))
+            .collect();
+        q(&Value::Array(list).to_string())
+    }
+
+    pub fn simulated_key(&self) -> bool {
+        crate::fido::simulated()
+    }
+
+    pub fn keys_connected(&self) -> i32 {
+        crate::fido::devices().len() as i32
+    }
+
+    fn key_done(mut self: Pin<&mut Self>, ok: bool, msg: &str) {
+        self.as_mut().set_key_busy(false);
+        self.key_finished(ok, q(msg));
+    }
+
+    pub fn unlock_with_key(mut self: Pin<&mut Self>, pin: &QString) {
+        if *self.key_busy() {
+            return;
+        }
+        let pin = Zeroizing::new(pin.to_string());
+        let dir = self.dir.clone();
+        let slots = match Vault::key_slots_at(&dir) {
+            Ok(s) if !s.is_empty() => s,
+            Ok(_) => return self.key_done(false, "No security key is set up for this vault."),
+            Err(e) => return self.key_done(false, &e.to_string()),
+        };
+        self.as_mut().set_key_busy(true);
+        let thread = self.qt_thread();
+        std::thread::spawn(move || {
+            let res = crate::fido::unlock_secret(&slots, &pin);
+            let _ = thread.queue(move |mut this: Pin<&mut qobject::Backend>| match res {
+                Ok((slot, secret)) => match Vault::open_with_key_slot(&dir, slot, &secret) {
+                    Ok(v) => {
+                        this.as_mut().opened(v);
+                        this.key_done(true, "");
+                    }
+                    Err(pim_core::Error::Decrypt) => {
+                        this.key_done(false, "The key answered, but its secret doesn't open this vault.")
+                    }
+                    Err(e) => this.key_done(false, &e.to_string()),
+                },
+                Err(msg) => this.key_done(false, &msg),
+            });
+        });
+    }
+
+    pub fn add_key(mut self: Pin<&mut Self>, label: &QString, pin: &QString) {
+        if *self.key_busy() || self.vault.is_none() {
+            return;
+        }
+        let label = match label.to_string().trim() {
+            "" => "Security key".to_string(),
+            l => l.chars().take(60).collect(),
+        };
+        let pin = Zeroizing::new(pin.to_string());
+        self.as_mut().set_key_busy(true);
+        let thread = self.qt_thread();
+        std::thread::spawn(move || {
+            let res = crate::fido::enroll(&pin);
+            let _ = thread.queue(move |mut this: Pin<&mut qobject::Backend>| {
+                let added = match (res, this.as_mut().rust_mut().vault.as_mut()) {
+                    (Ok(e), Some(v)) => v
+                        .add_key_slot(&label, crate::fido::RP_ID, &e.credential_id, &e.salt, &e.secret)
+                        .map(|_| ())
+                        .map_err(|e| e.to_string()),
+                    (Ok(_), None) => Err("The vault was locked before the key was added.".to_string()),
+                    (Err(msg), _) => Err(msg),
+                };
+                match added {
+                    Ok(()) => this.key_done(true, &format!("“{label}” can now unlock this vault.")),
+                    Err(msg) => this.key_done(false, &msg),
+                }
+            });
+        });
+    }
+
+    pub fn remove_key(mut self: Pin<&mut Self>, id: &QString) -> bool {
+        let Ok(id) = Uuid::parse_str(&id.to_string()) else { return false };
+        let res = match self.as_mut().rust_mut().vault.as_mut() {
+            Some(v) => v.remove_key_slot(id),
+            None => return self.fail("Locked."),
+        };
+        match res {
+            Ok(()) => true,
             Err(e) => self.fail(e),
         }
     }

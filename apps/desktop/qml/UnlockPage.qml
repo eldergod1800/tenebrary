@@ -10,6 +10,31 @@ Kirigami.Page {
     title: backend.vaultExists ? qsTr("Unlock") : qsTr("Create your vault")
     globalToolBarStyle: Kirigami.ApplicationHeaderStyle.None
 
+    // Security keys enrolled for this vault: the key is the default way in,
+    // the password stays as the fallback (like a LUKS disk with FIDO2).
+    property var keySlots: []
+    property bool useKey: keySlots.length > 0
+    function refreshKeys() {
+        keySlots = backend.vaultExists ? JSON.parse(backend.keySlots()) : []
+    }
+    onVisibleChanged: if (visible) { refreshKeys(); focusField() }
+    function focusField() { (useKey ? pin : pw).forceActiveFocus() }
+    onUseKeyChanged: { backend.lastError = ""; focusField() }
+
+    function submitKey() {
+        if (backend.keyBusy || pin.text.length === 0) return
+        backend.lastError = ""
+        backend.unlockWithKey(pin.text)
+        pin.text = ""
+    }
+
+    Connections {
+        target: page.backend
+        function onKeyFinished(ok, message) {
+            if (!ok && page.visible) page.backend.lastError = message
+        }
+    }
+
     function submit() {
         if (backend.vaultExists) {
             backend.unlock(pw.text)
@@ -45,9 +70,35 @@ Kirigami.Page {
             horizontalAlignment: Text.AlignHCenter
             text: qsTr("Everything you write is encrypted with this password. There is no way to recover it if you forget it, so store it in your password manager.")
         }
+        // --- security key ---
+        Controls.Label {
+            Layout.fillWidth: true
+            visible: page.useKey
+            wrapMode: Text.Wrap
+            horizontalAlignment: Text.AlignHCenter
+            text: page.backend.keyBusy
+                  ? qsTr("Touch your security key when it blinks.")
+                  : qsTr("Plug in your security key and enter its PIN.")
+        }
+        Kirigami.PasswordField {
+            id: pin
+            Layout.fillWidth: true
+            visible: page.useKey
+            enabled: !page.backend.keyBusy
+            placeholderText: qsTr("Security key PIN")
+            onAccepted: page.submitKey()
+        }
+        Controls.BusyIndicator {
+            Layout.alignment: Qt.AlignHCenter
+            visible: page.useKey && page.backend.keyBusy
+            running: visible
+        }
+
+        // --- password ---
         Kirigami.PasswordField {
             id: pw
             Layout.fillWidth: true
+            visible: !page.useKey
             placeholderText: qsTr("Password")
             focus: true
             onAccepted: backend.vaultExists ? page.submit() : confirm.forceActiveFocus()
@@ -67,10 +118,25 @@ Kirigami.Page {
         }
         Controls.Button {
             Layout.alignment: Qt.AlignHCenter
+            visible: page.useKey
+            text: qsTr("Unlock with security key")
+            icon.name: "auth-sim-symbolic"
+            enabled: pin.text.length > 0 && !page.backend.keyBusy
+            onClicked: page.submitKey()
+        }
+        Controls.Button {
+            Layout.alignment: Qt.AlignHCenter
+            visible: !page.useKey
             text: backend.vaultExists ? qsTr("Unlock") : qsTr("Create vault")
             icon.name: backend.vaultExists ? "unlock" : "document-new"
             enabled: pw.text.length > 0
             onClicked: page.submit()
+        }
+        Controls.ToolButton {
+            Layout.alignment: Qt.AlignHCenter
+            visible: page.keySlots.length > 0 && !page.backend.keyBusy
+            text: page.useKey ? qsTr("Use password instead") : qsTr("Use security key")
+            onClicked: page.useKey = !page.useKey
         }
         Controls.Label {
             Layout.alignment: Qt.AlignHCenter
@@ -79,5 +145,5 @@ Kirigami.Page {
             opacity: 0.6
         }
     }
-    Component.onCompleted: pw.forceActiveFocus()
+    Component.onCompleted: { refreshKeys(); focusField() }
 }

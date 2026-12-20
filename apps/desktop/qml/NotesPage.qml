@@ -33,6 +33,7 @@ Kirigami.ScrollablePage {
 
     function openExport() { exportDialog.open() }
     function openImport(kind) { importDialog.kind = kind; importDialog.open() }
+    function closeImport() { importDialog.close() }
 
     function newNote() {
         const id = backend.createItem("note", "")

@@ -33,6 +33,8 @@
             qtEnv
             kde.kirigami kde.kirigami-addons kde.qqc2-desktop-style
             kde.ki18n kde.kcoreaddons kde.extra-cmake-modules
+            libfido2                 # YubiKey (FIDO2 hmac-secret) unlock
+            rustPlatform.bindgenHook # libclang for libfido2-sys bindings
           ];
           # qtbase's setup hook exports its own QMAKE; override it afterwards.
           shellHook = ''
