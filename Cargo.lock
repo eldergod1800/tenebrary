@@ -1250,6 +1250,7 @@ dependencies = [
  "cxx-qt-lib",
  "cxx-qt-lib-extras",
  "fido2-rs",
+ "jiff",
  "pim-core",
  "rand_core 0.6.4",
  "serde_json",

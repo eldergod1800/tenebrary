@@ -1,0 +1,303 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// One task: done / won't do, due, repeat, reminders, priority, list, tags,
+// subtasks, and its title + notes in the rich editor.
+import QtQuick
+import QtQuick.Layouts
+import QtQuick.Controls as Controls
+import org.kde.kirigami as Kirigami
+
+Kirigami.Page {
+    id: page
+    required property var backend
+    required property var window
+    required property string itemId
+    property var tasksPage: null
+    property var t: ({})
+
+    title: editor.title || qsTr("Task")
+    padding: 0
+    Kirigami.ColumnView.fillWidth: true
+
+    function reload() {
+        t = JSON.parse(backend.taskDetail(itemId))
+        dueField.text = t.dueText || ""
+        repeatField.text = t.repeat || ""
+        tagsField.text = (t.tags || []).map(x => "#" + x).join(" ")
+    }
+    function patch(p) {
+        editor.save()
+        if (backend.updateTask(itemId, JSON.stringify(p))) reload()
+    }
+    Component.onCompleted: reload()
+    Connections {
+        target: page.backend
+        function onRevisionChanged() { reloadTimer.restart() }
+    }
+    Timer { id: reloadTimer; interval: 250; onTriggered: { if (!dueField.activeFocus && !repeatField.activeFocus && !tagsField.activeFocus) page.reload() } }
+
+    actions: [
+        Kirigami.Action {
+            icon.name: "checkmark"
+            text: page.t.done ? qsTr("Mark not done") : qsTr("Complete")
+            onTriggered: {
+                editor.save()
+                const msg = page.backend.setTaskDone(page.itemId, !page.t.done)
+                if (msg) applicationWindow().showPassiveNotification(msg)
+                page.reload()
+            }
+        },
+        Kirigami.Action {
+            icon.name: "dialog-cancel"
+            text: qsTr("Won't do")
+            displayHint: Kirigami.DisplayHint.AlwaysHide
+            enabled: page.t.status === "open"
+            onTriggered: page.patch({ status: "wontdo" })
+        },
+        Kirigami.Action {
+            icon.name: "edit-copy"
+            text: qsTr("Copy link to this task")
+            displayHint: Kirigami.DisplayHint.AlwaysHide
+            onTriggered: { clip.text = "pim://task/" + page.itemId; clip.selectAll(); clip.copy() }
+        },
+        Kirigami.Action {
+            icon.name: "edit-delete"
+            text: qsTr("Move to trash")
+            displayHint: Kirigami.DisplayHint.AlwaysHide
+            onTriggered: {
+                editor.save()
+                page.backend.deleteItem(page.itemId)
+                page.Kirigami.PageStack.pop()
+            }
+        }
+    ]
+    TextEdit { id: clip; visible: false }
+
+    ColumnLayout {
+        anchors.fill: parent
+        spacing: 0
+
+        Controls.TextField {
+            id: titleField
+            Layout.fillWidth: true
+            Layout.leftMargin: Kirigami.Units.largeSpacing
+            Layout.rightMargin: Kirigami.Units.largeSpacing
+            Layout.topMargin: Kirigami.Units.smallSpacing
+            placeholderText: qsTr("What needs doing?")
+            font.pointSize: Kirigami.Theme.defaultFont.pointSize * 1.4
+            font.bold: true
+            font.strikeout: !!page.t.done
+            background: null
+            text: editor.title
+            onTextEdited: editor.title = text
+            Keys.onReturnPressed: editor.textArea.forceActiveFocus()
+        }
+
+        Kirigami.FormLayout {
+            Layout.fillWidth: true
+            Layout.margins: Kirigami.Units.largeSpacing
+            wideMode: true
+
+            Kirigami.InlineMessage {
+                Kirigami.FormData.isSection: true
+                Layout.fillWidth: true
+                visible: page.t.status === "done" || page.t.status === "wontdo"
+                type: Kirigami.MessageType.Positive
+                text: page.t.status === "wontdo" ? qsTr("Marked won't do.") : qsTr("Completed.")
+                actions: Kirigami.Action { text: qsTr("Reopen"); onTriggered: page.patch({ status: "open" }) }
+            }
+
+            // Due: type it ("fri 5pm", "dec 29") or use a shortcut.
+            RowLayout {
+                Kirigami.FormData.label: qsTr("Due:")
+                Controls.TextField {
+                    id: dueField
+                    Layout.preferredWidth: Kirigami.Units.gridUnit * 11
+                    placeholderText: qsTr("e.g. fri 5pm")
+                    onEditingFinished: {
+                        if (text.trim() === (page.t.dueText || "")) return
+                        if (text.trim() === "") { page.patch({ due: null }); return }
+                        const d = JSON.parse(page.backend.parseDue(text))
+                        if (d) page.patch({ due: { date: d.date, time: d.time } })
+                        else { applicationWindow().showPassiveNotification(qsTr("Couldn't read that date. Try “tomorrow”, “fri 5pm” or “12/29”.")); text = page.t.dueText || "" }
+                    }
+                }
+                Controls.ToolButton {
+                    icon.name: "view-calendar-day"
+                    display: Controls.AbstractButton.IconOnly
+                    text: qsTr("Pick a date")
+                    Controls.ToolTip.text: text
+                    Controls.ToolTip.visible: hovered
+                    onClicked: dueMenu.popup()
+                    Controls.Menu {
+                        id: dueMenu
+                        Controls.MenuItem { text: qsTr("Today"); onTriggered: page.patch({ due: JSON.parse(page.backend.parseDue("today")) }) }
+                        Controls.MenuItem { text: qsTr("Tomorrow"); onTriggered: page.patch({ due: JSON.parse(page.backend.parseDue("tomorrow")) }) }
+                        Controls.MenuItem { text: qsTr("Next week"); onTriggered: page.patch({ due: JSON.parse(page.backend.parseDue("next week")) }) }
+                        Controls.MenuItem { text: qsTr("In a month"); onTriggered: page.patch({ due: JSON.parse(page.backend.parseDue("in 1 month")) }) }
+                        Controls.MenuSeparator {}
+                        Controls.MenuItem { text: qsTr("No date"); enabled: !!page.t.due; onTriggered: page.patch({ due: null }) }
+                    }
+                }
+            }
+
+            RowLayout {
+                Kirigami.FormData.label: qsTr("Repeat:")
+                Controls.ComboBox {
+                    id: repeatPreset
+                    property bool customRepeat: false
+                    model: [qsTr("Doesn't repeat"), qsTr("Daily"), qsTr("Weekdays"), qsTr("Weekly"), qsTr("Monthly"), qsTr("Yearly"), qsTr("Custom…")]
+                    readonly property var phrases: ["", "daily", "every weekday", "weekly", "monthly", "yearly", ""]
+                    currentIndex: !page.t.repeat ? 0 : Math.max(0, ["", "daily", "every weekdays", "weekly", "monthly", "yearly"].indexOf(page.t.repeat.replace(" after done", ""))) || 6
+                    onActivated: index => {
+                        if (index === 0) page.patch({ repeat: null })
+                        else if (index === 6) { customRepeat = true; repeatField.forceActiveFocus() }
+                        else {
+                            const r = JSON.parse(page.backend.parseRepeat(phrases[index]))
+                            if (r) {
+                                r.rule.from_completion = fromDone.checked
+                                const p = { repeat: r.rule }
+                                if (!page.t.due) p.due = JSON.parse(page.backend.parseDue("today"))
+                                page.patch(p)
+                            }
+                        }
+                    }
+                }
+                Controls.TextField {
+                    id: repeatField
+                    visible: repeatPreset.currentIndex === 6 || repeatPreset.customRepeat
+                    Layout.preferredWidth: Kirigami.Units.gridUnit * 9
+                    placeholderText: qsTr("e.g. every 2 weeks")
+                    onEditingFinished: {
+                        if (text.trim() === (page.t.repeat || "")) return
+                        if (text.trim() === "") { page.patch({ repeat: null }); return }
+                        const r = JSON.parse(page.backend.parseRepeat(/^(every|daily|weekly|monthly|yearly)/i.test(text.trim()) ? text : "every " + text))
+                        if (r) {
+                            r.rule.from_completion = fromDone.checked
+                            const p = { repeat: r.rule }
+                            if (!page.t.due) p.due = JSON.parse(page.backend.parseDue("today"))
+                            page.patch(p)
+                        } else {
+                            applicationWindow().showPassiveNotification(qsTr("Couldn't read that. Try “every 3 days”, “every monday and thursday” or “monthly”."))
+                            text = page.t.repeat || ""
+                        }
+                    }
+                }
+            }
+            RowLayout {
+                visible: !!page.t.repeatRule
+                Controls.CheckBox {
+                    id: fromDone
+                    text: qsTr("Repeat from when I complete it")
+                    visible: !!page.t.repeatRule
+                    checked: !!(page.t.repeatRule && page.t.repeatRule.from_completion)
+                    onToggled: {
+                        const r = Object.assign({}, page.t.repeatRule)
+                        r.from_completion = checked
+                        page.patch({ repeat: r })
+                    }
+                    Controls.ToolTip.text: qsTr("Count the next date from the day you complete it, not from the due date.")
+                    Controls.ToolTip.visible: hovered
+                }
+            }
+
+            Controls.ComboBox {
+                Kirigami.FormData.label: qsTr("Remind me:")
+                readonly property var minutes: [null, 0, 5, 15, 30, 60, 120, 1440, 2880]
+                model: [qsTr("No reminder"), qsTr("At due time"), qsTr("5 minutes before"), qsTr("15 minutes before"), qsTr("30 minutes before"),
+                        qsTr("1 hour before"), qsTr("2 hours before"), qsTr("1 day before"), qsTr("2 days before")]
+                enabled: !!page.t.due
+                currentIndex: page.t.reminders && page.t.reminders.length ? Math.max(0, minutes.indexOf(page.t.reminders[0])) : 0
+                onActivated: index => page.patch({ reminders: index === 0 ? [] : [minutes[index]] })
+                Controls.ToolTip.text: page.t.due ? qsTr("All-day tasks remind at 9:00 AM.") : qsTr("Give the task a due date first.")
+                Controls.ToolTip.visible: hovered
+            }
+
+            RowLayout {
+                Kirigami.FormData.label: qsTr("Priority:")
+                Repeater {
+                    model: [{ n: 0, label: qsTr("None"), c: Kirigami.Theme.disabledTextColor }, { n: 1, label: qsTr("Low"), c: "#3daee9" },
+                            { n: 2, label: qsTr("Medium"), c: "#f67400" }, { n: 3, label: qsTr("High"), c: "#da4453" }]
+                    delegate: Controls.ToolButton {
+                        required property var modelData
+                        text: modelData.label
+                        checkable: true
+                        checked: (page.t.priority || 0) === modelData.n
+                        icon.name: "flag"
+                        icon.color: modelData.c
+                        onClicked: page.patch({ priority: modelData.n })
+                    }
+                }
+            }
+
+            Controls.ComboBox {
+                Kirigami.FormData.label: qsTr("List:")
+                property var names: [""].concat(page.tasksPage ? page.tasksPage.overview.lists.map(l => l.name) : [])
+                model: names.map(n => n || qsTr("Inbox"))
+                currentIndex: Math.max(0, names.indexOf(page.t.list || ""))
+                onActivated: index => page.patch({ list: names[index] })
+            }
+
+            Controls.TextField {
+                id: tagsField
+                Kirigami.FormData.label: qsTr("Tags:")
+                Layout.preferredWidth: Kirigami.Units.gridUnit * 16
+                placeholderText: qsTr("#home #errands")
+                onEditingFinished: {
+                    const tags = text.split(/[\s,]+/).map(x => x.replace(/^#/, "")).filter(x => x.length)
+                    if (tags.join(" ") !== (page.t.tags || []).join(" ")) page.patch({ tags: tags })
+                }
+            }
+
+            // Subtasks
+            ColumnLayout {
+                Kirigami.FormData.label: qsTr("Subtasks:")
+                Layout.fillWidth: true
+                spacing: 0
+                Repeater {
+                    model: page.t.subtaskItems || []
+                    delegate: RowLayout {
+                        required property var modelData
+                        Controls.CheckBox {
+                            checked: modelData.done
+                            onToggled: { page.backend.setTaskDone(modelData.id, checked); page.reload() }
+                        }
+                        Controls.Label {
+                            Layout.fillWidth: true
+                            text: modelData.title
+                            font.strikeout: modelData.done
+                            opacity: modelData.done ? 0.6 : 1
+                            elide: Text.ElideRight
+                        }
+                        Controls.ToolButton {
+                            icon.name: "edit-delete-remove"
+                            display: Controls.AbstractButton.IconOnly
+                            text: qsTr("Remove subtask")
+                            onClicked: { page.backend.deleteItem(modelData.id); page.reload() }
+                        }
+                    }
+                }
+                Controls.TextField {
+                    id: subField
+                    Layout.preferredWidth: Kirigami.Units.gridUnit * 14
+                    placeholderText: qsTr("Add a subtask and press Enter")
+                    onAccepted: {
+                        if (page.backend.addSubtask(page.itemId, text)) { text = ""; page.reload() }
+                    }
+                }
+            }
+        }
+
+        Kirigami.Separator { Layout.fillWidth: true }
+
+        // Title + notes
+        RichEditor {
+            id: editor
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            backend: page.backend
+            window: page.window
+            itemId: page.itemId
+            onSaved: page.reload()
+        }
+    }
+}

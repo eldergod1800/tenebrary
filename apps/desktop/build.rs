@@ -17,6 +17,9 @@ fn main() {
         "qml/SelfTest.qml",
         "qml/ExportDialog.qml",
         "qml/ImportDialog.qml",
+        "qml/TasksPage.qml",
+        "qml/TaskRow.qml",
+        "qml/TaskDetailPage.qml",
     ]))
     .qt_module("Widgets")
     .qt_module("Quick")

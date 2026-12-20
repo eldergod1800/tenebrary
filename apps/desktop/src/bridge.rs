@@ -10,7 +10,7 @@ use pim_core::export::{self, Format};
 use pim_core::import;
 use pim_core::html::{self, HtmlOptions};
 use pim_core::model::{Block, Fields};
-use pim_core::{Item, Section, Vault};
+use pim_core::{Hlc, Item, Section, Vault};
 use serde_json::{json, Value};
 use uuid::Uuid;
 use zeroize::Zeroizing;
@@ -86,6 +86,43 @@ pub mod qobject {
         fn delete_folder(self: Pin<&mut Backend>, path: &QString) -> bool;
         #[qinvokable]
         fn set_folder(self: Pin<&mut Backend>, id: &QString, path: &QString) -> bool;
+        // ── to-dos ──
+        /// JSON {views:{inbox,today,next7,all,completed}, lists:[{name,count}]}
+        #[qinvokable]
+        fn task_overview(self: &Backend) -> QString;
+        /// scope: "view:today|inbox|next7|all|completed" or "list:<name>".
+        /// JSON array of top-level tasks (subtasks are in task_detail).
+        #[qinvokable]
+        fn list_tasks(self: &Backend, scope: &QString, query: &QString) -> QString;
+        /// Parses a quick-add line; the scope fills in a list (or today's
+        /// date in Today). Returns the new task's id.
+        #[qinvokable]
+        fn quick_add_task(self: Pin<&mut Backend>, line: &QString, scope: &QString) -> QString;
+        /// Ticks a task (repeating ones move to their next date) or reopens
+        /// it. Returns a message to show, e.g. "Next: Sun, Dec 27".
+        #[qinvokable]
+        fn set_task_done(self: Pin<&mut Backend>, id: &QString, done: bool) -> QString;
+        /// JSON: the task's fields + subtasks + repeat/reminder text.
+        #[qinvokable]
+        fn task_detail(self: &Backend, id: &QString) -> QString;
+        /// patch: JSON with any of title, list, priority, due (null or
+        /// {date,time}), repeat (null or rule), reminders, status, tags.
+        #[qinvokable]
+        fn update_task(self: Pin<&mut Backend>, id: &QString, patch: &QString) -> bool;
+        /// "fri 5pm" → {"date","time","text"} or null.
+        #[qinvokable]
+        fn parse_due(self: &Backend, text: &QString) -> QString;
+        /// "every 2 weeks" → {"rule":{…},"text"} or null.
+        #[qinvokable]
+        fn parse_repeat(self: &Backend, text: &QString) -> QString;
+        #[qinvokable]
+        fn add_subtask(self: Pin<&mut Backend>, parent: &QString, title: &QString) -> QString;
+        #[qinvokable]
+        fn add_task_list(self: Pin<&mut Backend>, name: &QString) -> QString;
+        #[qinvokable]
+        fn rename_task_list(self: Pin<&mut Backend>, from: &QString, to: &QString) -> QString;
+        #[qinvokable]
+        fn delete_task_list(self: Pin<&mut Backend>, name: &QString) -> bool;
         #[qinvokable]
         fn trash_items(self: &Backend) -> QString;
         /// Creates an item; returns its id.
@@ -300,6 +337,86 @@ fn summary(item: &Item) -> Value {
         "deleted": item.deleted,
         "folder": folder,
     })
+}
+
+fn today() -> jiff::civil::Date {
+    jiff::ZonedDateTime::now().date()
+}
+
+fn task_json(item: &Item, all: &[Item], today: jiff::civil::Date) -> Value {
+    use pim_core::tasks::Status;
+    let Fields::Task(t) = &item.fields else { return Value::Null };
+    let due_date = t.due.as_ref().and_then(|d| d.date());
+    let subs: Vec<&Item> = all
+        .iter()
+        .filter(|s| matches!(&s.fields, Fields::Task(st) if st.parent == Some(item.id)))
+        .collect();
+    let subs_done = subs.iter().filter(|s| matches!(&s.fields, Fields::Task(st) if !st.is_open())).count();
+    json!({
+        "id": item.id.to_string(),
+        "title": item.title,
+        "preview": preview_lines(item, 2),
+        "list": t.list,
+        "priority": t.priority,
+        "status": match t.status { Status::Open => "open", Status::Done => "done", Status::WontDo => "wontdo" },
+        "done": !t.is_open(),
+        "doneMs": t.done_ms,
+        "due": t.due.as_ref().map(|d| json!({ "date": d.date, "time": d.time })),
+        "dueText": t.due.as_ref().map(|d| due_text(d, today)).unwrap_or_default(),
+        "overdue": t.is_open() && due_date.is_some_and(|d| d < today),
+        "dueToday": due_date == Some(today),
+        "repeat": t.repeat.as_ref().map(repeat_text).unwrap_or_default(),
+        "reminders": t.reminders,
+        "tags": item.tags,
+        "subtasks": subs.len(),
+        "subtasksDone": subs_done,
+        "parent": t.parent.map(|p| p.to_string()),
+    })
+}
+
+/// "Today", "Tomorrow 5:00 PM", "Wed", "Dec 29", "Jan 15, 2028".
+fn due_text(d: &pim_core::tasks::Due, today: jiff::civil::Date) -> String {
+    let Some(date) = d.date() else { return d.date.clone() };
+    let days = (date - today).get_days();
+    let day = match days {
+        0 => "Today".to_string(),
+        1 => "Tomorrow".to_string(),
+        -1 => "Yesterday".to_string(),
+        2..=6 => date.strftime("%a").to_string(),
+        _ if date.year() == today.year() => date.strftime("%b %-d").to_string(),
+        _ => date.strftime("%b %-d, %Y").to_string(),
+    };
+    match d.time() {
+        Some(t) => format!("{day} {}", jiff::civil::DateTime::from_parts(date, t).strftime("%-I:%M %p")),
+        None => day,
+    }
+}
+
+fn repeat_text(r: &pim_core::tasks::Repeat) -> String {
+    use pim_core::tasks::Freq;
+    let unit = |one: &str, many: &str| if r.interval == 1 { one.to_string() } else { format!("every {} {many}", r.interval) };
+    let mut s = match r.freq {
+        Freq::Daily => unit("daily", "days"),
+        Freq::Weekly if !r.weekdays.is_empty() => {
+            const N: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+            let days = if r.weekdays == [1, 2, 3, 4, 5] {
+                "weekdays".to_string()
+            } else {
+                r.weekdays.iter().filter_map(|d| N.get((*d as usize).wrapping_sub(1))).copied().collect::<Vec<_>>().join(", ")
+            };
+            if r.interval == 1 { format!("every {days}") } else { format!("every {} weeks on {days}", r.interval) }
+        }
+        Freq::Weekly => unit("weekly", "weeks"),
+        Freq::Monthly => unit("monthly", "months"),
+        Freq::Yearly => unit("yearly", "years"),
+    };
+    if r.from_completion {
+        s.push_str(" after done");
+    }
+    if let Some(u) = &r.until {
+        s.push_str(&format!(" until {u}"));
+    }
+    s
 }
 
 fn is_pinned(item: &Item) -> bool {
@@ -605,6 +722,240 @@ impl qobject::Backend {
             }
             Err(e) => self.fail(e),
         }
+    }
+
+    pub fn task_overview(&self) -> QString {
+        use pim_core::tasks::View;
+        let Some(v) = &self.vault else { return q("{}") };
+        let items = v.list(Section::Task, false).unwrap_or_default();
+        let today = today();
+        let count = |view: View| {
+            items
+                .iter()
+                .filter(|i| matches!(&i.fields, Fields::Task(t) if t.parent.is_none() && view.includes(t, today)))
+                .count()
+        };
+        let lists: Vec<Value> = v
+            .task_lists()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(name, count)| json!({ "name": name, "count": count }))
+            .collect();
+        json_q(&json!({
+            "views": {
+                "inbox": count(View::Inbox), "today": count(View::Today), "next7": count(View::Next7),
+                "all": count(View::All), "completed": count(View::Completed),
+            },
+            "lists": lists,
+        }))
+    }
+
+    pub fn list_tasks(&self, scope: &QString, query: &QString) -> QString {
+        use pim_core::tasks::{sort_key, View};
+        let Some(v) = &self.vault else { return q("[]") };
+        let (scope, query) = (scope.to_string(), query.to_string());
+        let all = v.list(Section::Task, false).unwrap_or_default();
+        let matches: std::collections::HashSet<Uuid> = if query.trim().is_empty() {
+            all.iter().map(|i| i.id).collect()
+        } else {
+            v.search(&query, Some(Section::Task)).unwrap_or_default().iter().map(|i| i.id).collect()
+        };
+        let today = today();
+        let mut list: Vec<&Item> = all
+            .iter()
+            .filter(|i| matches.contains(&i.id))
+            .filter(|i| {
+                let Fields::Task(t) = &i.fields else { return false };
+                if t.parent.is_some() {
+                    return false;
+                }
+                if let Some(name) = scope.strip_prefix("list:") {
+                    t.list == name && t.is_open()
+                } else {
+                    View::parse(scope.strip_prefix("view:").unwrap_or(&scope)).unwrap_or(View::All).includes(t, today)
+                }
+            })
+            .collect();
+        if scope == "view:completed" {
+            list.sort_by_key(|i| std::cmp::Reverse(match &i.fields { Fields::Task(t) => t.done_ms.unwrap_or(0), _ => 0 }));
+        } else {
+            list.sort_by(|a, b| match (&a.fields, &b.fields) {
+                (Fields::Task(x), Fields::Task(y)) => sort_key(x).cmp(&sort_key(y)).then(b.created.cmp(&a.created)),
+                _ => std::cmp::Ordering::Equal,
+            });
+        }
+        json_q(&Value::Array(list.into_iter().map(|i| task_json(i, &all, today)).collect()))
+    }
+
+    pub fn quick_add_task(self: Pin<&mut Self>, line: &QString, scope: &QString) -> QString {
+        use pim_core::tasks::{parse_quick_add, Due};
+        let (line, scope) = (line.to_string(), scope.to_string());
+        let today = today();
+        let q_ = parse_quick_add(&line, today);
+        if q_.title.trim().is_empty() {
+            self.fail("Type what the task is.");
+            return QString::default();
+        }
+        let mut item = Item::new(Section::Task, q_.title.trim());
+        item.tags = q_.tags.clone();
+        if let Fields::Task(t) = &mut item.fields {
+            t.priority = q_.priority;
+            t.due = q_.due.clone();
+            t.repeat = q_.repeat.clone();
+            t.list = q_.list.clone().unwrap_or_else(|| scope.strip_prefix("list:").unwrap_or("").to_string());
+            if t.due.is_none() && (scope == "view:today" || scope == "view:next7") {
+                t.due = Some(Due::on(today));
+            }
+        }
+        let id = item.id.to_string();
+        if self.with_vault(move |v| v.put(&mut item)) { q(&id) } else { QString::default() }
+    }
+
+    pub fn set_task_done(mut self: Pin<&mut Self>, id: &QString, done: bool) -> QString {
+        use pim_core::tasks::Completed;
+        let Some(id) = parse_id(id) else { return QString::default() };
+        let today = today();
+        let mut msg = String::new();
+        let ok = {
+            let msg = &mut msg;
+            self.as_mut().with_vault(move |v| {
+                let mut item = v.get(id)?;
+                if let Fields::Task(t) = &mut item.fields {
+                    if done {
+                        if let Completed::Rescheduled(d) = t.complete(Hlc::now_millis(), today) {
+                            *msg = format!("Next: {}", due_text(&d, today));
+                        }
+                    } else {
+                        t.reopen();
+                    }
+                }
+                v.put(&mut item)
+            })
+        };
+        if ok { q(&msg) } else { QString::default() }
+    }
+
+    pub fn task_detail(&self, id: &QString) -> QString {
+        let (Some(v), Some(id)) = (&self.vault, parse_id(id)) else { return q("{}") };
+        let Ok(item) = v.get(id) else { return q("{}") };
+        let all = v.list(Section::Task, false).unwrap_or_default();
+        let today = today();
+        let mut j = task_json(&item, &all, today);
+        let mut subs: Vec<&Item> = all
+            .iter()
+            .filter(|s| matches!(&s.fields, Fields::Task(st) if st.parent == Some(item.id)))
+            .collect();
+        subs.sort_by_key(|s| s.created);
+        j["subtaskItems"] = Value::Array(subs.into_iter().map(|s| task_json(s, &all, today)).collect());
+        if let Fields::Task(t) = &item.fields {
+            j["repeatRule"] = serde_json::to_value(&t.repeat).unwrap_or(Value::Null);
+            j["historyCount"] = json!(t.history.len());
+        }
+        json_q(&j)
+    }
+
+    pub fn update_task(self: Pin<&mut Self>, id: &QString, patch: &QString) -> bool {
+        use pim_core::tasks::{Due, Repeat, Status};
+        let Some(id) = parse_id(id) else { return false };
+        let Ok(p) = serde_json::from_str::<Value>(&patch.to_string()) else { return false };
+        self.with_vault(move |v| {
+            let mut item = v.get(id)?;
+            if let Some(t) = p.get("title").and_then(Value::as_str) {
+                item.title = t.trim().to_string();
+            }
+            if let Some(tags) = p.get("tags").and_then(Value::as_array) {
+                item.tags = tags.iter().filter_map(Value::as_str).map(|s| s.trim().trim_start_matches('#').to_string()).filter(|s| !s.is_empty()).collect();
+            }
+            if let Fields::Task(t) = &mut item.fields {
+                if let Some(l) = p.get("list").and_then(Value::as_str) {
+                    t.list = l.trim().to_string();
+                }
+                if let Some(n) = p.get("priority").and_then(Value::as_u64) {
+                    t.priority = n.min(3) as u8;
+                }
+                if let Some(d) = p.get("due") {
+                    t.due = serde_json::from_value::<Option<Due>>(d.clone()).ok().flatten().filter(|d| d.date().is_some());
+                }
+                if let Some(r) = p.get("repeat") {
+                    t.repeat = serde_json::from_value::<Option<Repeat>>(r.clone()).ok().flatten();
+                }
+                if let Some(r) = p.get("reminders").and_then(Value::as_array) {
+                    t.reminders = r.iter().filter_map(Value::as_i64).collect();
+                }
+                match p.get("status").and_then(Value::as_str) {
+                    Some("wontdo") => {
+                        t.status = Status::WontDo;
+                        t.done_ms = Some(Hlc::now_millis());
+                    }
+                    Some("open") => t.reopen(),
+                    _ => {}
+                }
+            }
+            v.put(&mut item)
+        })
+    }
+
+    pub fn parse_due(&self, text: &QString) -> QString {
+        let today = today();
+        let p = pim_core::tasks::parse_quick_add(&text.to_string(), today);
+        match p.due {
+            Some(d) => json_q(&json!({ "date": d.date, "time": d.time, "text": due_text(&d, today) })),
+            None => q("null"),
+        }
+    }
+
+    pub fn parse_repeat(&self, text: &QString) -> QString {
+        let p = pim_core::tasks::parse_quick_add(&text.to_string(), today());
+        match p.repeat {
+            Some(r) => json_q(&json!({ "rule": r, "text": repeat_text(&r) })),
+            None => q("null"),
+        }
+    }
+
+    pub fn add_subtask(mut self: Pin<&mut Self>, parent: &QString, title: &QString) -> QString {
+        let (Some(pid), title) = (parse_id(parent), title.to_string()) else { return QString::default() };
+        if title.trim().is_empty() {
+            return QString::default();
+        }
+        let mut item = Item::new(Section::Task, title.trim());
+        let id = item.id.to_string();
+        let ok = self.as_mut().with_vault(move |v| {
+            let list = match &v.get(pid)?.fields {
+                Fields::Task(p) => p.list.clone(),
+                _ => String::new(),
+            };
+            if let Fields::Task(t) = &mut item.fields {
+                t.parent = Some(pid);
+                t.list = list;
+            }
+            v.put(&mut item)
+        });
+        if ok { q(&id) } else { QString::default() }
+    }
+
+    pub fn add_task_list(mut self: Pin<&mut Self>, name: &QString) -> QString {
+        let name = name.to_string();
+        let mut out = String::new();
+        let ok = {
+            let out = &mut out;
+            self.as_mut().with_vault(move |v| v.add_task_list(&name).map(|n| *out = n))
+        };
+        if ok { q(&out) } else { QString::default() }
+    }
+
+    pub fn rename_task_list(mut self: Pin<&mut Self>, from: &QString, to: &QString) -> QString {
+        let (from, to) = (from.to_string(), to.to_string());
+        let mut out = String::new();
+        let ok = {
+            let out = &mut out;
+            self.as_mut().with_vault(move |v| v.rename_task_list(&from, &to).map(|n| *out = n))
+        };
+        if ok { q(&out) } else { QString::default() }
+    }
+
+    pub fn delete_task_list(self: Pin<&mut Self>, name: &QString) -> bool {
+        let name = name.to_string();
+        self.with_vault(move |v| v.delete_task_list(&name))
     }
 
     pub fn trash_items(&self) -> QString {

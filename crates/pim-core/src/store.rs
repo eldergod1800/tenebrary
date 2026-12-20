@@ -332,6 +332,86 @@ impl Vault {
         self.move_notes(|f| is_within(f, &path).then(|| up.clone()))
     }
 
+    // ───────────── task lists ─────────────
+
+    fn saved_task_lists(&self) -> Result<Vec<String>> {
+        Ok(self.meta_get("task-lists")?.and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default())
+    }
+
+    fn save_task_lists(&self, mut list: Vec<String>) -> Result<()> {
+        list.sort_by_key(|s| s.to_lowercase());
+        list.dedup();
+        self.meta_set("task-lists", &serde_json::to_string(&list)?)
+    }
+
+    /// Every task list (made on purpose, or holding tasks), sorted by name,
+    /// with its number of open top-level tasks.
+    pub fn task_lists(&self) -> Result<Vec<(String, usize)>> {
+        let mut counts: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+        for l in self.saved_task_lists()? {
+            counts.entry(l).or_default();
+        }
+        for item in self.list(Section::Task, false)? {
+            if let Fields::Task(t) = &item.fields {
+                if t.list.is_empty() {
+                    continue;
+                }
+                let c = counts.entry(t.list.clone()).or_default();
+                if t.is_open() && t.parent.is_none() {
+                    *c += 1;
+                }
+            }
+        }
+        let mut out: Vec<(String, usize)> = counts.into_iter().collect();
+        out.sort_by_key(|(n, _)| n.to_lowercase());
+        Ok(out)
+    }
+
+    pub fn add_task_list(&mut self, name: &str) -> Result<String> {
+        let name = name.trim().to_string();
+        if name.is_empty() {
+            return Err(Error::BadFile("Give the list a name.".into()));
+        }
+        let mut lists = self.saved_task_lists()?;
+        lists.push(name.clone());
+        self.save_task_lists(lists)?;
+        Ok(name)
+    }
+
+    pub fn rename_task_list(&mut self, from: &str, to: &str) -> Result<String> {
+        let to = to.trim().to_string();
+        if to.is_empty() {
+            return Err(Error::BadFile("Give the list a name.".into()));
+        }
+        let lists = self.saved_task_lists()?.into_iter().map(|l| if l == from { to.clone() } else { l }).chain([to.clone()]).collect();
+        self.save_task_lists(lists)?;
+        self.retarget_tasks(from, &to)?;
+        Ok(to)
+    }
+
+    /// Deletes a list; its tasks move to the Inbox (nothing is trashed).
+    pub fn delete_task_list(&mut self, name: &str) -> Result<()> {
+        let lists = self.saved_task_lists()?.into_iter().filter(|l| l != name).collect();
+        self.save_task_lists(lists)?;
+        self.retarget_tasks(name, "")
+    }
+
+    fn retarget_tasks(&mut self, from: &str, to: &str) -> Result<()> {
+        for mut item in self.list(Section::Task, true)? {
+            let changed = match &mut item.fields {
+                Fields::Task(t) if t.list == from => {
+                    t.list = to.to_string();
+                    true
+                }
+                _ => false,
+            };
+            if changed {
+                self.put(&mut item)?;
+            }
+        }
+        Ok(())
+    }
+
     fn move_notes(&mut self, new_folder: impl Fn(&str) -> Option<String>) -> Result<()> {
         for mut item in self.list(Section::Note, true)? {
             let changed = match &mut item.fields {
@@ -738,6 +818,26 @@ mod tests {
         let a2 = v.get(a.id).unwrap();
         assert!(!a2.deleted && matches!(&a2.fields, Fields::Note { folder, .. } if folder == "Computers"));
         assert_eq!(names(&v), [("Computers".into(), 1), ("Recipes".into(), 0)]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn task_lists() {
+        let dir = tmpdir("tasklists");
+        let mut v = new_vault(&dir);
+        let mut t = Item::new(Section::Task, "Pay rent");
+        if let Fields::Task(f) = &mut t.fields {
+            f.list = "Bills".into();
+        }
+        v.put(&mut t).unwrap();
+        v.add_task_list("Errands").unwrap();
+        assert_eq!(v.task_lists().unwrap(), [("Bills".into(), 1), ("Errands".into(), 0)]);
+        v.rename_task_list("Bills", "Money").unwrap();
+        assert!(matches!(&v.get(t.id).unwrap().fields, Fields::Task(f) if f.list == "Money"));
+        v.delete_task_list("Money").unwrap();
+        let back = v.get(t.id).unwrap();
+        assert!(!back.deleted && matches!(&back.fields, Fields::Task(f) if f.list.is_empty()));
+        assert_eq!(v.task_lists().unwrap(), [("Errands".into(), 0)]);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

@@ -307,8 +307,67 @@ QtObject {
                     t.check(t.backend.unlock("new password 2"), "final unlock")
                 }
                 break
+            // --- to-dos ---
             case 30:
                 t.check(t.backend.unlocked, "unlocked at the end")
+                t.app.showSection("task")
+                break
+            case 31: {
+                const tp = t.page()
+                t.check(tp.scope === "view:today", "to-dos open on Today")
+                const a = t.backend.quickAddTask("Pay rent tomorrow 5pm !high #home ~Bills every month", tp.scope)
+                const b = t.backend.quickAddTask("Water plants", tp.scope)
+                const c = t.backend.quickAddTask("Renew tags !2", "view:inbox")
+                t.check(a && b && c, "quick add")
+                const da = JSON.parse(t.backend.taskDetail(a))
+                t.check(da.list === "Bills" && da.priority === 3 && da.repeat === "monthly" && da.dueText.indexOf("Tomorrow 5:00") === 0
+                        && da.tags[0] === "home", "quick add understood: " + da.list + "|" + da.dueText + "|" + da.repeat)
+                t.check(JSON.parse(t.backend.taskDetail(b)).dueText === "Today", "added in Today gets today's date")
+                tp.refresh()
+                t.check(tp.tasks.length === 1 && tp.tasks[0].id === b, "Today lists today's task")
+                const ov = JSON.parse(t.backend.taskOverview())
+                t.check(ov.lists.length === 1 && ov.lists[0].name === "Bills" && ov.views.inbox === 2 && ov.views.next7 === 2,
+                        "views and lists counted: " + JSON.stringify(ov.views))
+                // repeating: completing moves it on, stays open
+                const msg = t.backend.setTaskDone(a, true)
+                const da2 = JSON.parse(t.backend.taskDetail(a))
+                t.check(msg.indexOf("Next: ") === 0 && !da2.done && da2.historyCount === 1, "repeating task moved on: " + msg)
+                // one-off: done, in Completed, reopen
+                t.backend.setTaskDone(c, true)
+                t.check(JSON.parse(t.backend.listTasks("view:completed", "")).some(x => x.id === c), "completed task listed")
+                t.backend.setTaskDone(c, false)
+                t.check(!JSON.parse(t.backend.taskDetail(c)).done, "task reopened")
+                // subtasks + edits
+                const s1 = t.backend.addSubtask(c, "Find insurance card")
+                t.backend.addSubtask(c, "Pay online")
+                t.backend.setTaskDone(s1, true)
+                const dc = JSON.parse(t.backend.taskDetail(c))
+                t.check(dc.subtasks === 2 && dc.subtasksDone === 1 && dc.subtaskItems.length === 2, "subtasks")
+                t.check(t.backend.updateTask(c, JSON.stringify({ due: JSON.parse(t.backend.parseDue("12/29 9am")), list: "Car", reminders: [30] })),
+                        "task edited")
+                const dc2 = JSON.parse(t.backend.taskDetail(c))
+                t.check(dc2.list === "Car" && dc2.due.time === "09:00" && dc2.reminders[0] === 30, "edits saved")
+                t.check(JSON.parse(t.backend.parseRepeat("every monday and thursday")).text === "every Mon, Thu", "repeat text")
+                tp.scope = "view:all"
+                tp.open(a)
+                break
+            }
+            case 32: {
+                const dp = t.page()
+                t.check(dp.itemId !== undefined && dp.title === "Pay rent", "task details open: " + dp.title)
+                // edit the title and notes in the detail page's editor
+                const rich = t.findEditor(dp)
+                rich.title = "Pay rent (online)"
+                rich.handler.setHtml("<p>Portal: landlord site</p>")
+                rich.dirty = true
+                rich.save()
+                const after = JSON.parse(t.backend.taskDetail(dp.itemId))
+                t.check(after.title === "Pay rent (online)" && after.repeat === "monthly" && after.list === "Bills",
+                        "title and notes saved, task fields kept")
+                t.shot("13-tasks")
+                break
+            }
+            case 33:
                 t.log("DONE failures=" + t.failures)
                 Qt.exit(t.failures === 0 ? 0 : 1)
             }

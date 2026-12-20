@@ -38,6 +38,9 @@ Kirigami.ApplicationWindow {
         case "memo":
             pageStack.push(Qt.resolvedUrl("MemosPage.qml"), { backend: backend, window: root, openId: openId || "" })
             break
+        case "task":
+            pageStack.push(Qt.resolvedUrl("TasksPage.qml"), { backend: backend, window: root, openId: openId || "" })
+            break
         case "trash":
             pageStack.push(Qt.resolvedUrl("TrashPage.qml"), { backend: backend })
             break
