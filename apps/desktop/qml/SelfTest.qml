@@ -17,6 +17,7 @@ QtObject {
     property int step: 0
     property int failures: 0
     property string noteId: ""
+    property string longNote: ""
 
     function log(msg) { console.warn("SELFTEST " + msg) }
     function check(ok, what) {
@@ -210,15 +211,18 @@ QtObject {
                 break
             }
             case 17: {
-                const md = t.backend.exportTo("note", "markdown", t.outDir + "/export-notes")
+                const md = t.backend.exportTo("note", "markdown", t.outDir + "/export-notes", "")
                 t.check(md.indexOf("Exported 1 note") === 0 && md.indexOf("export-notes.zip") > 0, "markdown export: " + md)
-                const html = t.backend.exportTo("memo", "html", t.outDir + "/export-memos.html")
+                const html = t.backend.exportTo("memo", "html", t.outDir + "/export-memos.html", "")
                 t.check(html.indexOf("Exported 2 memos") === 0, "html export: " + html)
-                const all = t.backend.exportTo("", "backup", t.outDir + "/export-all.zip")
+                const all = t.backend.exportTo("", "backup", t.outDir + "/export-all.zip", "")
                 t.check(all.indexOf("Exported 3 items") === 0, "backup export: " + all)
                 t.check(t.backend.exportFileName("", "backup").match(/^pim backup \d{4}-\d\d-\d\d\.zip$/) !== null,
                         "default backup name: " + t.backend.exportFileName("", "backup"))
-                t.check(t.backend.exportTo("note", "nope", t.outDir + "/x") === "", "unknown format rejected")
+                t.check(t.backend.exportTo("note", "nope", t.outDir + "/x", "") === "", "unknown format rejected")
+                const enc = t.backend.exportTo("", "backup", t.outDir + "/export-enc.zip", "a long backup password")
+                t.check(enc.indexOf("export-enc.zip.age") > 0 && enc.indexOf("encrypted") > 0, "encrypted backup: " + enc)
+                t.check(t.backend.exportTo("", "backup", t.outDir + "/export-short", "short") === "", "short backup password refused")
                 t.app.showSection("note")
                 break
             }
@@ -230,14 +234,20 @@ QtObject {
                 t.shot("09-export-dialog")
                 break
             case 20: {
-                const same = t.backend.importFrom("backup", t.outDir + "/export-all.zip")
+                t.check(t.backend.importFrom("backup", t.outDir + "/export-enc.zip.age", "") === "" && t.backend.lastError === "needs-password",
+                        "encrypted backup asks for its password")
+                t.check(t.backend.importFrom("backup", t.outDir + "/export-enc.zip.age", "wrong password here") === ""
+                        && t.backend.lastError === "Wrong password for this file.", "wrong backup password refused")
+                const encIn = t.backend.importFrom("backup", t.outDir + "/export-enc.zip.age", "a long backup password")
+                t.check(encIn.length > 0, "encrypted backup imports with its password: " + encIn)
+                const same = t.backend.importFrom("backup", t.outDir + "/export-all.zip", "")
                 t.check(same.indexOf("Imported 0 items.") === 0 && same.indexOf("3 items were already imported") > 0,
                         "backup into same vault skips: " + same)
-                const md = t.backend.importFrom("markdown", t.outDir + "/export-notes.zip")
+                const md = t.backend.importFrom("markdown", t.outDir + "/export-notes.zip", "")
                 t.check(md.indexOf("Imported 1 note.") === 0, "markdown import: " + md)
-                const again = t.backend.importFrom("markdown", t.outDir + "/export-notes.zip")
+                const again = t.backend.importFrom("markdown", t.outDir + "/export-notes.zip", "")
                 t.check(again.indexOf("Imported 0 notes.") === 0, "markdown re-import skipped: " + again)
-                t.check(t.backend.importFrom("anchor", t.outDir + "/export-notes.zip") === ""
+                t.check(t.backend.importFrom("anchor", t.outDir + "/export-notes.zip", "") === ""
                         && t.backend.lastError === "Import failed: This isn't an Anchor export (no manifest.json inside).",
                         "wrong file for Anchor explained: " + t.backend.lastError)
                 const notes = JSON.parse(t.backend.listItems("note", "", false))
@@ -399,6 +409,10 @@ QtObject {
                     const id = t.backend.createItem("note", n)
                     t.backend.saveItem(id, n, "<p>Some text for " + n + "</p>", "")
                 }
+                let long = ""
+                for (let i = 1; i <= 80; i++) long += "<p>Paragraph " + i + "</p>"
+                t.longNote = t.backend.createItem("note", "Long note")
+                t.backend.saveItem(t.longNote, "Long note", long, "")
                 t.app.showSection("note")
                 break
             case 36: {
@@ -407,9 +421,87 @@ QtObject {
                 t.check(np.totalCount() === n && np.unfiledCount() === JSON.parse(t.backend.listNotes("", "")).length,
                         "note counts: all " + np.totalCount() + "/" + n + ", unfiled " + np.unfiledCount())
                 t.shot("15-notes-list")
+                // tabs
+                const ids = JSON.parse(t.backend.listNotes("*", "")).map(x => x.id)
+                np.open(ids[1])
+                np.open(t.longNote, true)
+                t.check(np.tabs.length === 2 && np.currentId === t.longNote, "second note opened in a new tab")
+                np.open(ids[2])
+                t.check(np.tabs.length === 2 && np.tabs[0] === ids[1] && np.tabs[1] === ids[2], "plain click replaced the current tab")
+                np.open(ids[1])
+                t.check(np.tabs.length === 2 && t.app.pageStack.get(1).itemId === ids[1], "clicking an open note switches to its tab")
+                np.open(t.longNote, true)
                 break
             }
-            case 37:
+            case 37: {
+                const ed = t.app.pageStack.get(1)
+                const rich = t.findEditor(ed)
+                t.check(ed.itemId === t.longNote && rich.textArea.cursorPosition === 0, "note opens at the top")
+                t.shot("16-note-tabs")
+                const np = t.app.pageStack.get(0)
+                np.closeTab(t.longNote)
+                t.check(np.tabs.length === 2 && np.currentId !== t.longNote && t.app.pageStack.depth === 2, "closing a tab shows the next")
+                ed.closePane()
+                break
+            }
+            case 38: {
+                const np = t.app.pageStack.get(0)
+                t.check(t.app.pageStack.depth === 1 && np.tabs.length === 0 && np.currentId === "", "close button closes the pane")
+                // long memo: cut to a similar size with Read more
+                let lines = ""
+                for (let i = 1; i <= 30; i++) lines += "<p>Line " + i + " of a long memo</p>"
+                const m = t.backend.createItem("memo", "Long memo")
+                t.backend.saveItem(m, "Long memo", lines, "")
+                t.app.showSection("memo")
+                break
+            }
+            case 39:
+                t.shot("17-memos-read-more")
+                t.app.showSection("task")
+                break
+            case 40: {
+                // subtasks of subtasks, open a subtask, trash and restore together
+                const tp = t.app.pageStack.get(0)
+                tp.scope = "view:all"
+                const top = tp.tasks.find(x => x.title === "Renew tags")
+                const kids = JSON.parse(t.backend.taskDetail(top.id)).subtaskItems
+                const sub = kids[0].id
+                const subsub = t.backend.addSubtask(sub, "Call DMV")
+                const ds = JSON.parse(t.backend.taskDetail(sub))
+                t.check(ds.parentId === top.id && ds.subtasks === 1, "subtask has its own subtask and knows its parent")
+                tp.open(top.id)
+                break
+            }
+            case 41: {
+                const dp = t.app.pageStack.get(1)
+                const kids = dp.t.subtaskItems
+                dp.openTask(kids[0].id)
+                break
+            }
+            case 42: {
+                const dp = t.app.pageStack.get(1)
+                t.check(!!dp.t.parentId && dp.t.subtaskItems.length === 1, "subtask opened in the pane with its own subtasks")
+                t.shot("18-subtask")
+                // calendar hides completed
+                const tp = t.app.pageStack.get(0)
+                const water = JSON.parse(t.backend.listTasks("view:all", "")).find(x => x.title === "Water plants")
+                t.backend.setTaskDone(water.id, true)
+                const today = new Date(); const iso = today.getFullYear() + "-" + String(today.getMonth() + 1).padStart(2, "0") + "-" + String(today.getDate()).padStart(2, "0")
+                const cal = JSON.parse(t.backend.tasksCalendar(iso, iso))
+                t.check(!(cal[iso] || []).some(x => x.id === water.id), "calendar hides completed tasks")
+                // trash the parent: subtasks go with it and come back with it
+                const top = JSON.parse(t.backend.taskDetail(dp.t.parentId))
+                t.backend.deleteItem(top.id)
+                const trash = JSON.parse(t.backend.trashItems())
+                t.check(trash.some(x => x.id === top.id) && !trash.some(x => x.id === dp.itemId), "subtasks go to the trash with their task")
+                t.backend.restoreItem(top.id)
+                t.check(!JSON.parse(t.backend.taskDetail(dp.itemId)).deleted && JSON.parse(t.backend.taskDetail(top.id)).subtasks === 2,
+                        "restoring brings the subtasks back")
+                tp.open("")
+                break
+            }
+            case 43:
+                t.check(t.app.pageStack.depth === 1, "task pane closes")
                 t.log("DONE failures=" + t.failures)
                 Qt.exit(t.failures === 0 ? 0 : 1)
             }

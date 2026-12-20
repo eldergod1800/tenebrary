@@ -48,16 +48,52 @@ Controls.AbstractButton {
                 onClicked: card.pinToggled()
             }
         }
-        Repeater {
-            model: card.memo.preview || []
-            delegate: Controls.Label {
-                required property string modelData
-                Layout.fillWidth: true
-                text: modelData
-                wrapMode: Text.Wrap
-                font.strikeout: modelData.startsWith("☑")
-                opacity: modelData.startsWith("☑") ? 0.6 : 1
+        // The text, cut to about 7 lines so cards stay a similar size.
+        Item {
+            id: clipBox
+            readonly property real maxHeight: lineMetrics.height * 7
+            readonly property bool cut: lines.implicitHeight > maxHeight + 1 || !!card.memo.more
+            visible: (card.memo.preview || []).length > 0
+            Layout.fillWidth: true
+            implicitHeight: Math.min(lines.implicitHeight, maxHeight)
+            clip: true
+            FontMetrics { id: lineMetrics; font: Kirigami.Theme.defaultFont }
+            ColumnLayout {
+                id: lines
+                width: parent.width
+                spacing: Kirigami.Units.smallSpacing
+                Repeater {
+                    model: card.memo.preview || []
+                    delegate: Controls.Label {
+                        required property string modelData
+                        Layout.fillWidth: true
+                        text: modelData
+                        wrapMode: Text.Wrap
+                        font.strikeout: modelData.startsWith("☑")
+                        opacity: modelData.startsWith("☑") ? 0.6 : 1
+                    }
+                }
             }
+            // fade the last line out when there's more
+            Rectangle {
+                visible: clipBox.cut
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                height: lineMetrics.height * 1.5
+                gradient: Gradient {
+                    GradientStop { position: 0; color: "transparent" }
+                    GradientStop { position: 1; color: card.background.color }
+                }
+            }
+        }
+        Controls.Label {
+            visible: clipBox.cut
+            text: qsTr("Read more")
+            color: Kirigami.Theme.linkColor
+            font.underline: moreHover.hovered
+            HoverHandler { id: moreHover; cursorShape: Qt.PointingHandCursor }
+            TapHandler { onTapped: card.openRequested() }
         }
         Controls.Label {
             visible: (card.memo.preview || []).length === 0 && !(card.memo.title || "")

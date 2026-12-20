@@ -74,12 +74,48 @@ Kirigami.Page {
         folderDialog.open()
     }
 
-    function open(id) {
+    // Open notes, as tabs in the right pane (like Obsidian). A plain click
+    // replaces the current tab; Ctrl+click, middle-click or "Open in new
+    // tab" adds one.
+    property var tabs: []
+    function open(id, newTab) {
+        if (!id) { closeAll(); return }
+        const t = tabs.slice()
+        if (t.indexOf(id) < 0) {
+            const cur = t.indexOf(currentId)
+            if (newTab || cur < 0) t.splice(cur < 0 ? t.length : cur + 1, 0, id)
+            else t[cur] = id
+        }
+        tabs = t
+        showTab(id)
+    }
+    function showTab(id) {
         currentId = id
+        const ed = pageStack.depth > 1 ? pageStack.get(1) : null
+        if (ed && ed.switchTo) {
+            ed.switchTo(id)
+        } else {
+            while (pageStack.depth > 1)
+                pageStack.pop()
+            pageStack.push(Qt.resolvedUrl("NoteEditorPage.qml"), { backend: backend, window: window, itemId: id, notesPage: page })
+        }
+    }
+    function closeTab(id) {
+        const i = tabs.indexOf(id)
+        if (i < 0) return
+        const t = tabs.slice()
+        t.splice(i, 1)
+        tabs = t
+        if (id === currentId) {
+            if (t.length) showTab(t[Math.min(i, t.length - 1)])
+            else closeAll()
+        }
+    }
+    function closeAll() {
+        tabs = []
+        currentId = ""
         while (pageStack.depth > 1)
             pageStack.pop()
-        if (id)
-            pageStack.push(Qt.resolvedUrl("NoteEditorPage.qml"), { backend: backend, window: window, itemId: id })
     }
 
     function openExport() { exportDialog.open() }
@@ -246,6 +282,20 @@ Kirigami.Page {
                         highlighted: modelData.id === page.currentId
                         opacity: ghost.active && ghost.kind === "note" && ghost.payload === modelData.id ? 0.4 : 1
                         onClicked: page.open(modelData.id)
+                        // Ctrl+click / middle-click: open in a new tab
+                        TapHandler {
+                            acceptedModifiers: Qt.ControlModifier
+                            gesturePolicy: TapHandler.ReleaseWithinBounds
+                            onTapped: page.open(row.modelData.id, true)
+                        }
+                        TapHandler {
+                            acceptedButtons: Qt.MiddleButton
+                            onTapped: page.open(row.modelData.id, true)
+                        }
+                        TapHandler {
+                            acceptedButtons: Qt.RightButton
+                            onTapped: { noteMenu.noteId = row.modelData.id; noteMenu.popup() }
+                        }
                         DragHandler {
                             id: noteDrag
                             target: null
@@ -511,6 +561,13 @@ Kirigami.Page {
             const t = Drag.target
             over = t && t.parent && t.parent.path !== undefined ? t.parent.path : ""
         }
+    }
+
+    Controls.Menu {
+        id: noteMenu
+        property string noteId: ""
+        Controls.MenuItem { icon.name: "document-open"; text: qsTr("Open"); onTriggered: page.open(noteMenu.noteId) }
+        Controls.MenuItem { icon.name: "tab-new"; text: qsTr("Open in new tab"); onTriggered: page.open(noteMenu.noteId, true) }
     }
 
     Controls.Menu {

@@ -51,6 +51,11 @@ Kirigami.Page {
 
     function open(id) {
         currentId = id
+        const dp = pageStack.depth > 1 ? pageStack.get(1) : null
+        if (id && dp && dp.showTask) {
+            dp.showTask(id)
+            return
+        }
         while (pageStack.depth > 1)
             pageStack.pop()
         if (id)

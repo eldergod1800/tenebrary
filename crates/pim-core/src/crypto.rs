@@ -16,8 +16,7 @@ use argon2::{Algorithm, Argon2, Params, Version};
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};
 use chacha20poly1305::{XChaCha20Poly1305, XNonce};
 use hkdf::Hkdf;
-use ml_kem::kem::{Decapsulate, Encapsulate};
-use ml_kem::{EncodedSizeUser, KemCore, MlKem768};
+use ml_kem::{Decapsulate, Encapsulate, Kem, KeyExport, MlKem768, TryKeyInit};
 use rand_core::{OsRng, RngCore};
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
@@ -183,8 +182,8 @@ impl WrappedKey {
 // Hybrid post-quantum public-key encryption
 // ---------------------------------------------------------------------------
 
-type MlDk = <MlKem768 as KemCore>::DecapsulationKey;
-type MlEk = <MlKem768 as KemCore>::EncapsulationKey;
+type MlDk = ml_kem::DecapsulationKey768;
+type MlEk = ml_kem::EncapsulationKey768;
 
 /// A device's hybrid public key (X25519 + ML-KEM-768). Safe to publish.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -204,10 +203,10 @@ pub struct HybridSecretKey {
 impl HybridSecretKey {
     pub fn generate() -> (HybridSecretKey, HybridPublicKey) {
         let x = x_random();
-        let (m, ek) = MlKem768::generate(&mut OsRng);
+        let (m, ek) = MlKem768::generate_keypair();
         let public = HybridPublicKey {
             x25519: XPublic::from(&x).as_bytes().to_vec(),
-            mlkem768: ek.as_bytes().to_vec(),
+            mlkem768: ek.to_bytes().to_vec(),
         };
         (HybridSecretKey { x, m }, public)
     }
@@ -215,7 +214,7 @@ impl HybridSecretKey {
     pub fn public(&self) -> HybridPublicKey {
         HybridPublicKey {
             x25519: XPublic::from(&self.x).as_bytes().to_vec(),
-            mlkem768: self.m.encapsulation_key().as_bytes().to_vec(),
+            mlkem768: self.m.encapsulation_key().to_bytes().to_vec(),
         }
     }
 }
@@ -247,9 +246,7 @@ fn x_pub(bytes: &[u8]) -> Result<XPublic> {
 /// Creates a fresh shared secret for `pk`. Returns what to send and the secret.
 pub fn encapsulate(pk: &HybridPublicKey) -> Result<(HybridCiphertext, Key)> {
     let pk_x = x_pub(&pk.x25519)?;
-    let ek_arr = ml_kem::Encoded::<MlEk>::try_from(pk.mlkem768.as_slice())
-        .map_err(|_| Error::InvalidKey)?;
-    let ek = MlEk::from_bytes(&ek_arr);
+    let ek = MlEk::new_from_slice(&pk.mlkem768).map_err(|_| Error::InvalidKey)?;
 
     let eph = x_random();
     let ct_x = XPublic::from(&eph);
@@ -257,7 +254,7 @@ pub fn encapsulate(pk: &HybridPublicKey) -> Result<(HybridCiphertext, Key)> {
     if !ss_x.was_contributory() {
         return Err(Error::InvalidKey);
     }
-    let (ct_m, ss_m) = ek.encapsulate(&mut OsRng).map_err(|_| Error::InvalidKey)?;
+    let (ct_m, ss_m) = ek.encapsulate();
 
     let key = combine(ss_m.as_slice(), ss_x.as_bytes(), ct_x.as_bytes(), pk_x.as_bytes());
     Ok((
@@ -273,9 +270,7 @@ pub fn decapsulate(sk: &HybridSecretKey, ct: &HybridCiphertext) -> Result<Key> {
     if !ss_x.was_contributory() {
         return Err(Error::InvalidKey);
     }
-    let ct_m = ml_kem::Ciphertext::<MlKem768>::try_from(ct.mlkem768.as_slice())
-        .map_err(|_| Error::InvalidKey)?;
-    let ss_m = sk.m.decapsulate(&ct_m).map_err(|_| Error::Decrypt)?;
+    let ss_m = sk.m.decapsulate_slice(&ct.mlkem768).map_err(|_| Error::InvalidKey)?;
     let pk_x = XPublic::from(&sk.x);
     Ok(combine(ss_m.as_slice(), ss_x.as_bytes(), ct_x.as_bytes(), pk_x.as_bytes()))
 }

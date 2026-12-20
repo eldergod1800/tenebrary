@@ -599,11 +599,55 @@ impl Vault {
         rows.map(|j| Ok(serde_json::from_str(&j?)?)).collect()
     }
 
-    /// Moves an item to the trash (a tombstone that sync can carry).
+    /// Every subtask under a task, any depth, trashed or not.
+    pub fn task_descendants(&self, id: Uuid) -> Result<Vec<Item>> {
+        let all = self.list(Section::Task, true)?;
+        let mut out = Vec::new();
+        let mut frontier = vec![id];
+        while let Some(p) = frontier.pop() {
+            for it in &all {
+                if matches!(&it.fields, Fields::Task(t) if t.parent == Some(p)) && !out.iter().any(|o: &Item| o.id == it.id) {
+                    frontier.push(it.id);
+                    out.push(it.clone());
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// Moves an item to the trash (a tombstone that sync can carry). A
+    /// task takes its subtasks with it.
     pub fn delete(&mut self, id: Uuid) -> Result<()> {
         let mut item = self.get(id)?;
+        let subs = if item.section == Section::Task { self.task_descendants(id)? } else { Vec::new() };
         item.deleted = true;
-        self.put(&mut item)
+        self.put(&mut item)?;
+        for mut s in subs.into_iter().filter(|s| !s.deleted) {
+            s.deleted = true;
+            self.put(&mut s)?;
+        }
+        Ok(())
+    }
+
+    /// Takes an item out of the trash; a task brings its subtasks back. A
+    /// subtask whose parent is still in the trash becomes a task of its own.
+    pub fn restore(&mut self, id: Uuid) -> Result<()> {
+        let mut item = self.get(id)?;
+        if let Fields::Task(t) = &mut item.fields {
+            if let Some(p) = t.parent {
+                if self.get(p).map(|p| p.deleted).unwrap_or(true) {
+                    t.parent = None;
+                }
+            }
+        }
+        let subs = if item.section == Section::Task { self.task_descendants(id)? } else { Vec::new() };
+        item.deleted = false;
+        self.put(&mut item)?;
+        for mut s in subs.into_iter().filter(|s| s.deleted) {
+            s.deleted = false;
+            self.put(&mut s)?;
+        }
+        Ok(())
     }
 
     /// Stores an attachment (image, file) encrypted, content-addressed by the
@@ -666,6 +710,13 @@ impl Vault {
     /// Permanently removes an item (used by "empty trash"). Its attachments are
     /// left for a later garbage-collection pass.
     pub fn purge(&mut self, id: Uuid) -> Result<()> {
+        for s in self.task_descendants(id)? {
+            self.purge_one(s.id)?;
+        }
+        self.purge_one(id)
+    }
+
+    fn purge_one(&mut self, id: Uuid) -> Result<()> {
         let tx = self.db.transaction()?;
         tx.execute("DELETE FROM links WHERE src = ?1", [id.to_string()])?;
         tx.execute("DELETE FROM items WHERE id = ?1", [id.to_string()])?;
@@ -819,6 +870,37 @@ mod tests {
         assert!(!a2.deleted && matches!(&a2.fields, Fields::Note { folder, .. } if folder == "Computers"));
         assert_eq!(names(&v), [("Computers".into(), 1), ("Recipes".into(), 0)]);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn subtasks_go_to_trash_and_back_together() {
+        let dir = tmpdir("subtrash");
+        let mut v = new_vault(&dir);
+        let task = |title: &str, parent: Option<Uuid>| {
+            let mut it = Item::new(Section::Task, title);
+            if let Fields::Task(t) = &mut it.fields {
+                t.parent = parent;
+            }
+            it
+        };
+        let mut top = task("Top", None);
+        v.put(&mut top).unwrap();
+        let mut a = task("A", Some(top.id));
+        v.put(&mut a).unwrap();
+        let mut a1 = task("A1", Some(a.id));
+        v.put(&mut a1).unwrap();
+        assert_eq!(v.task_descendants(top.id).unwrap().len(), 2);
+        v.delete(top.id).unwrap();
+        assert!(v.get(a1.id).unwrap().deleted);
+        v.restore(top.id).unwrap();
+        assert!(!v.get(a1.id).unwrap().deleted && !v.get(a.id).unwrap().deleted);
+        // a subtask restored alone, parent still trashed: becomes top-level
+        v.delete(top.id).unwrap();
+        v.restore(a.id).unwrap();
+        assert!(matches!(&v.get(a.id).unwrap().fields, Fields::Task(t) if t.parent.is_none()));
+        assert!(!v.get(a1.id).unwrap().deleted);
+        v.purge(top.id).unwrap();
+        assert!(v.get(top.id).is_err());
     }
 
     #[test]

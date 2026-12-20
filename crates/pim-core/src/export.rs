@@ -86,6 +86,59 @@ fn read_blob(vault: &Vault, blob: &crate::model::BlobRef, missing: &mut usize) -
 /// Exports `section` (or every section when `None`) to `dest`.
 /// Items in the trash are left out.
 pub fn export(vault: &Vault, section: Option<Section>, format: Format, dest: &Path) -> Result<Summary> {
+    let (bytes, summary) = build(vault, section, format)?;
+    write_private_atomic(dest, &bytes)?;
+    Ok(summary)
+}
+
+/// Shortest password accepted for an encrypted export.
+pub const MIN_EXPORT_PASSWORD: usize = 12;
+
+/// Like [`export`], but the file is encrypted with `password` in the age
+/// format (scrypt + ChaCha20-Poly1305; <https://age-encryption.org>). Any
+/// age tool opens it (`age -d file.zip.age > file.zip`), and pim's import
+/// reads it directly. File names inside are hidden too.
+pub fn export_encrypted(vault: &Vault, section: Option<Section>, format: Format, dest: &Path, password: &str) -> Result<Summary> {
+    let n = password.chars().count();
+    if n < MIN_EXPORT_PASSWORD {
+        return Err(Error::PasswordTooShort(MIN_EXPORT_PASSWORD));
+    }
+    if n > crate::password::MAX_CHARS {
+        return Err(Error::PasswordTooLong(crate::password::MAX_CHARS));
+    }
+    let (bytes, summary) = build(vault, section, format)?;
+    write_private_atomic(dest, &age_encrypt(&bytes, password)?)?;
+    Ok(summary)
+}
+
+/// The first bytes of every age file.
+pub const AGE_MAGIC: &[u8] = b"age-encryption.org/v1";
+
+pub fn age_encrypt(data: &[u8], password: &str) -> Result<Vec<u8>> {
+    use std::io::Write;
+    // same Unicode form on every device (see password::normalize)
+    let enc = age::Encryptor::with_user_passphrase(age::secrecy::SecretString::from(crate::password::normalize(password).to_string()));
+    let mut out = Vec::with_capacity(data.len() + 256);
+    let mut w = enc.wrap_output(&mut out)?;
+    w.write_all(data)?;
+    w.finish()?;
+    Ok(out)
+}
+
+pub fn age_decrypt(data: &[u8], password: &str) -> Result<Vec<u8>> {
+    use std::io::Read;
+    let dec = age::Decryptor::new_buffered(data).map_err(|e| Error::BadFile(format!("Not a readable encrypted file ({e}).")))?;
+    if !dec.is_scrypt() {
+        return Err(Error::BadFile("This file is encrypted to a key, not a password.".into()));
+    }
+    let id = age::scrypt::Identity::new(age::secrecy::SecretString::from(crate::password::normalize(password).to_string()));
+    let mut r = dec.decrypt(std::iter::once(&id as &dyn age::Identity)).map_err(|_| Error::Decrypt)?;
+    let mut out = Vec::new();
+    r.read_to_end(&mut out).map_err(|_| Error::Decrypt)?;
+    Ok(out)
+}
+
+fn build(vault: &Vault, section: Option<Section>, format: Format) -> Result<(Vec<u8>, Summary)> {
     let sections: Vec<Section> = match section {
         Some(s) => vec![s],
         None => Section::ALL.to_vec(),
@@ -101,8 +154,7 @@ pub fn export(vault: &Vault, section: Option<Section>, format: Format, dest: &Pa
         Format::Html => html_page(vault, &items, section)?,
         Format::Backup => backup(vault, &items)?,
     };
-    write_private_atomic(dest, &bytes_and_summary.0)?;
-    Ok(bytes_and_summary.1)
+    Ok(bytes_and_summary)
 }
 
 // ───────────────────────────── Markdown ─────────────────────────────
@@ -671,5 +723,32 @@ mod tests {
         assert_eq!(safe_file_name("con"), "Untitled con");
         assert_eq!(safe_file_name(&"x".repeat(200)).len(), 80);
         assert_eq!(fmt_millis(1_766_188_800_000), "2025-12-20");
+    }
+
+    #[test]
+    fn encrypted_backup_round_trip() {
+        let (dir, mut v) = vault("enc");
+        let mut n = crate::model::Item::new(Section::Note, "Secret plans");
+        v.put(&mut n).unwrap();
+        let out = dir.with_extension("zip.age");
+        assert!(matches!(export_encrypted(&v, None, Format::Backup, &out, "short"), Err(Error::PasswordTooShort(12))));
+        export_encrypted(&v, None, Format::Backup, &out, "a long backup password").unwrap();
+        let raw = std::fs::read(&out).unwrap();
+        assert!(raw.starts_with(AGE_MAGIC));
+        assert!(!raw.windows(12).any(|w| w == b"Secret plans"), "titles must not show in the file");
+        let (dir2, mut v2) = vault("enc2");
+        let kind = crate::import::Kind::Backup;
+        assert!(matches!(crate::import::import(&mut v2, kind, &out), Err(Error::NeedsPassword)));
+        assert!(matches!(crate::import::import_with_password(&mut v2, kind, &out, Some("wrong password!!")), Err(Error::Decrypt)));
+        let s = crate::import::import_with_password(&mut v2, kind, &out, Some("a long backup password")).unwrap();
+        assert_eq!(s.imported, 1);
+        assert_eq!(v2.list(Section::Note, false).unwrap()[0].title, "Secret plans");
+        // a plain age tool sees an ordinary zip inside
+        let zip = age_decrypt(&raw, "a long backup password").unwrap();
+        assert!(zip.starts_with(b"PK"));
+        for d in [&dir, &dir2] {
+            let _ = std::fs::remove_dir_all(d);
+        }
+        let _ = std::fs::remove_file(&out);
     }
 }

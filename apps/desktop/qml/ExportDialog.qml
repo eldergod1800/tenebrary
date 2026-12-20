@@ -27,11 +27,19 @@ Kirigami.Dialog {
         Kirigami.Action {
             text: qsTr("Export…")
             icon.name: "document-export"
-            onTriggered: saveDialog.open()
+            onTriggered: {
+                if (encrypt.checked) {
+                    if (pw1.text.length < 12) { err.text = qsTr("Use at least 12 characters for the backup password."); return }
+                    if (pw1.text !== pw2.text) { err.text = qsTr("The two passwords don't match."); return }
+                }
+                err.text = ""
+                saveDialog.open()
+            }
         }
     ]
 
-    onOpened: format = section === "" ? "backup" : "markdown"
+    onOpened: { format = section === "" ? "backup" : "markdown"; pw1.text = ""; pw2.text = ""; err.text = "" }
+    onClosed: { pw1.text = ""; pw2.text = "" }
 
     ColumnLayout {
         spacing: Kirigami.Units.smallSpacing
@@ -67,12 +75,42 @@ Kirigami.Dialog {
                 }
             }
         }
+        Controls.CheckBox {
+            id: encrypt
+            Layout.topMargin: Kirigami.Units.smallSpacing
+            text: qsTr("Encrypt with a password")
+        }
+        ColumnLayout {
+            visible: encrypt.checked
+            Layout.fillWidth: true
+            Layout.leftMargin: Kirigami.Units.gridUnit * 1.6
+            spacing: Kirigami.Units.smallSpacing
+            Kirigami.PasswordField {
+                id: pw1
+                Layout.fillWidth: true
+                placeholderText: qsTr("Backup password (at least 12 characters)")
+            }
+            Kirigami.PasswordField {
+                id: pw2
+                Layout.fillWidth: true
+                placeholderText: qsTr("Type it again")
+            }
+            Controls.Label {
+                Layout.fillWidth: true
+                text: qsTr("Saved as an age file (.age): pim imports it with this password, and any age tool can open it too (for example “age -d file.zip.age > file.zip”). The password can't be recovered: without it, the backup can't be opened.")
+                wrapMode: Text.Wrap
+                opacity: 0.7
+                font: Kirigami.Theme.smallFont
+            }
+        }
         Kirigami.InlineMessage {
             Layout.fillWidth: true
             Layout.topMargin: Kirigami.Units.smallSpacing
             visible: true
-            type: Kirigami.MessageType.Warning
-            text: qsTr("Exported files are not encrypted. Keep them somewhere safe and delete them when you no longer need them.")
+            type: encrypt.checked ? Kirigami.MessageType.Positive : Kirigami.MessageType.Warning
+            text: encrypt.checked
+                ? qsTr("The file will be encrypted. Nothing in it, not even note titles, can be read without the password.")
+                : qsTr("Exported files are not encrypted. Keep them somewhere safe and delete them when you no longer need them, or tick “Encrypt with a password”.")
         }
         Kirigami.InlineMessage {
             id: err
@@ -87,11 +125,12 @@ Kirigami.Dialog {
         fileMode: Dialogs.FileDialog.SaveFile
         title: dlg.title
         currentFolder: StandardPaths.writableLocation(StandardPaths.DocumentsLocation)
-        selectedFile: currentFolder + "/" + dlg.backend.exportFileName(dlg.section, dlg.format)
-        nameFilters: dlg.format === "html" ? [qsTr("Web page (*.html)")] : [qsTr("Zip archive (*.zip)")]
+        selectedFile: currentFolder + "/" + dlg.backend.exportFileName(dlg.section, dlg.format) + (encrypt.checked ? ".age" : "")
+        nameFilters: encrypt.checked ? [qsTr("Encrypted file (*.age)")]
+                   : dlg.format === "html" ? [qsTr("Web page (*.html)")] : [qsTr("Zip archive (*.zip)")]
         onAccepted: {
             const path = decodeURIComponent(selectedFile.toString().replace(/^file:\/\//, ""))
-            const msg = dlg.backend.exportTo(dlg.section, dlg.format, path)
+            const msg = dlg.backend.exportTo(dlg.section, dlg.format, path, encrypt.checked ? pw1.text : "")
             if (msg.length > 0) {
                 err.text = ""
                 dlg.close()

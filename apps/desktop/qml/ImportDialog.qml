@@ -44,17 +44,30 @@ Kirigami.Dialog {
         }
     ]
 
+    property string lastPath: ""
+    property bool needsPassword: false
+    onClosed: { importPw.text = ""; needsPassword = false }
+
     function run(url) {
-        const path = decodeURIComponent(url.toString().replace(/^file:\/\//, ""))
+        start(decodeURIComponent(url.toString().replace(/^file:\/\//, "")), "")
+    }
+    function start(path, password) {
+        lastPath = path
         busy.visible = true
         // Let the busy indicator paint before the (blocking) import runs.
         Qt.callLater(() => {
-            const msg = dlg.backend.importFrom(dlg.kind, path)
+            const msg = dlg.backend.importFrom(dlg.kind, path, password)
             busy.visible = false
             if (msg.length > 0) {
                 err.text = ""
+                needsPassword = false
+                importPw.text = ""
                 dlg.close()
                 dlg.finished(msg)
+            } else if (dlg.backend.lastError === "needs-password") {
+                err.text = ""
+                needsPassword = true
+                importPw.forceActiveFocus()
             } else {
                 err.text = dlg.backend.lastError
             }
@@ -90,9 +103,32 @@ Kirigami.Dialog {
         Controls.Label {
             Layout.fillWidth: true
             Layout.topMargin: Kirigami.Units.smallSpacing
-            text: qsTr("Importing twice is safe: anything already imported is skipped. Delete the export file afterwards; it isn't encrypted.")
+            text: qsTr("Importing twice is safe: anything already imported is skipped. Delete an unencrypted export file afterwards.")
             wrapMode: Text.Wrap
             opacity: 0.7
+        }
+        // an encrypted (.age) export: ask for its password
+        ColumnLayout {
+            visible: dlg.needsPassword
+            Layout.fillWidth: true
+            Controls.Label {
+                Layout.fillWidth: true
+                text: qsTr("This file is encrypted. Enter the password it was exported with.")
+                wrapMode: Text.Wrap
+            }
+            RowLayout {
+                Kirigami.PasswordField {
+                    id: importPw
+                    Layout.fillWidth: true
+                    onAccepted: dlg.start(dlg.lastPath, text)
+                }
+                Controls.Button {
+                    text: qsTr("Open")
+                    icon.name: "unlock"
+                    enabled: importPw.text.length > 0
+                    onClicked: dlg.start(dlg.lastPath, importPw.text)
+                }
+            }
         }
         RowLayout {
             id: busy
@@ -112,7 +148,7 @@ Kirigami.Dialog {
         id: fileDialog
         title: qsTr("Import from %1").arg(dlg.current.label)
         currentFolder: StandardPaths.writableLocation(StandardPaths.DownloadLocation)
-        nameFilters: [qsTr("Zip archives (*.zip)"), qsTr("All files (*)")]
+        nameFilters: [qsTr("Zip archives (*.zip *.age)"), qsTr("All files (*)")]
         onAccepted: dlg.run(selectedFile)
     }
     Dialogs.FolderDialog {

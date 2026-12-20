@@ -24,6 +24,19 @@ Kirigami.Page {
         repeatField.text = t.repeat || ""
         tagsField.text = (t.tags || []).map(x => "#" + x).join(" ")
     }
+    // Show another task (a subtask, or the parent) in this same pane.
+    // Switching in place: tearing the page down and rebuilding it from
+    // inside its own handlers crashed Qt's layouts.
+    function showTask(id) {
+        if (id === itemId) return
+        editor.save()
+        itemId = id
+        reload()
+    }
+    function openTask(id) {
+        if (tasksPage) tasksPage.currentId = id
+        showTask(id)
+    }
     function patch(p) {
         editor.save()
         if (backend.updateTask(itemId, JSON.stringify(p))) reload()
@@ -36,6 +49,13 @@ Kirigami.Page {
     Timer { id: reloadTimer; interval: 250; onTriggered: { if (!dueField.activeFocus && !repeatField.activeFocus && !tagsField.activeFocus) page.reload() } }
 
     actions: [
+        Kirigami.Action {
+            icon.name: "window-close"
+            text: qsTr("Close")
+            displayHint: Kirigami.DisplayHint.IconOnly
+            tooltip: qsTr("Close this pane")
+            onTriggered: { editor.save(); if (page.tasksPage) Qt.callLater(page.tasksPage.open, ""); else page.Kirigami.PageStack.pop() }
+        },
         Kirigami.Action {
             icon.name: "checkmark"
             text: page.t.done ? qsTr("Mark not done") : qsTr("Complete")
@@ -76,6 +96,15 @@ Kirigami.Page {
         anchors.fill: parent
         spacing: 0
 
+        Controls.ToolButton {
+            visible: !!page.t.parentId
+            Layout.leftMargin: Kirigami.Units.largeSpacing
+            Layout.topMargin: Kirigami.Units.smallSpacing
+            icon.name: "go-up"
+            text: qsTr("Subtask of “%1”").arg(page.t.parentTitle || "")
+            flat: true
+            onClicked: page.openTask(page.t.parentId)
+        }
         Controls.TextField {
             id: titleField
             Layout.fillWidth: true
@@ -248,46 +277,75 @@ Kirigami.Page {
                 }
             }
 
-            // Subtasks
-            ColumnLayout {
-                Kirigami.FormData.label: qsTr("Subtasks:")
-                Layout.fillWidth: true
-                spacing: 0
-                Repeater {
-                    model: page.t.subtaskItems || []
-                    delegate: RowLayout {
-                        required property var modelData
-                        Controls.CheckBox {
-                            checked: modelData.done
-                            onToggled: { page.backend.setTaskDone(modelData.id, checked); page.reload() }
-                        }
-                        Controls.Label {
-                            Layout.fillWidth: true
-                            text: modelData.title
-                            font.strikeout: modelData.done
-                            opacity: modelData.done ? 0.6 : 1
-                            elide: Text.ElideRight
-                        }
-                        Controls.ToolButton {
-                            icon.name: "edit-delete-remove"
-                            display: Controls.AbstractButton.IconOnly
-                            text: qsTr("Remove subtask")
-                            onClicked: { page.backend.deleteItem(modelData.id); page.reload() }
-                        }
+        }
+
+        // Subtasks: outside the FormLayout (a Repeater filling in inside
+        // Kirigami's FormLayout crashed Qt's layout code)
+        Kirigami.Heading {
+            level: 4
+            text: qsTr("Subtasks")
+            Layout.leftMargin: Kirigami.Units.largeSpacing
+            opacity: 0.8
+        }
+        ColumnLayout {
+            Layout.fillWidth: true
+            Layout.leftMargin: Kirigami.Units.largeSpacing
+            Layout.rightMargin: Kirigami.Units.largeSpacing
+            Layout.bottomMargin: Kirigami.Units.smallSpacing
+            spacing: 0
+            Repeater {
+                model: page.t.subtaskItems || []
+                delegate: RowLayout {
+                    required property var modelData
+                    Controls.CheckBox {
+                        checked: modelData.done
+                        onToggled: { page.backend.setTaskDone(modelData.id, checked); page.reload() }
+                    }
+                    Controls.Label {
+                        Layout.fillWidth: true
+                        text: modelData.title + (modelData.subtasks > 0 ? "   " + modelData.subtasksDone + "/" + modelData.subtasks : "")
+                        font.strikeout: modelData.done
+                        font.underline: subHover.hovered
+                        opacity: modelData.done ? 0.6 : 1
+                        elide: Text.ElideRight
+                        HoverHandler { id: subHover; cursorShape: Qt.PointingHandCursor }
+                        TapHandler { onTapped: page.openTask(modelData.id) }
+                        Controls.ToolTip.text: qsTr("Open this subtask: its own notes, subtasks, date and more")
+                        Controls.ToolTip.visible: subHover.hovered
+                        Controls.ToolTip.delay: 700
+                    }
+                    Controls.ToolButton {
+                        icon.name: "go-next"
+                        display: Controls.AbstractButton.IconOnly
+                        text: qsTr("Open subtask")
+                        onClicked: page.openTask(modelData.id)
+                    }
+                    Controls.ToolButton {
+                        icon.name: "edit-delete-remove"
+                        display: Controls.AbstractButton.IconOnly
+                        text: qsTr("Remove subtask")
+                        onClicked: { page.backend.deleteItem(modelData.id); page.reload() }
                     }
                 }
-                Controls.TextField {
-                    id: subField
-                    Layout.preferredWidth: Kirigami.Units.gridUnit * 14
-                    placeholderText: qsTr("Add a subtask and press Enter")
-                    onAccepted: {
-                        if (page.backend.addSubtask(page.itemId, text)) { text = ""; page.reload() }
-                    }
+            }
+            Controls.TextField {
+                id: subField
+                Layout.preferredWidth: Kirigami.Units.gridUnit * 14
+                placeholderText: qsTr("Add a subtask and press Enter")
+                onAccepted: {
+                    if (page.backend.addSubtask(page.itemId, text)) { text = ""; page.reload() }
                 }
             }
         }
 
         Kirigami.Separator { Layout.fillWidth: true }
+        Kirigami.Heading {
+            level: 4
+            text: qsTr("Notes")
+            Layout.leftMargin: Kirigami.Units.largeSpacing
+            Layout.topMargin: Kirigami.Units.smallSpacing
+            opacity: 0.8
+        }
 
         // Title + notes
         RichEditor {
@@ -297,6 +355,7 @@ Kirigami.Page {
             backend: page.backend
             window: page.window
             itemId: page.itemId
+            Layout.minimumHeight: Kirigami.Units.gridUnit * 8
             onSaved: page.reload()
         }
     }

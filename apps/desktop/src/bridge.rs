@@ -114,7 +114,7 @@ pub mod qobject {
         fn notes_total(self: &Backend) -> i32;
         /// Calendar: JSON {"YYYY-MM-DD": [{id,title,priority,done,time,
         /// repeat (true for a future occurrence of a repeating task)}]}
-        /// for top-level tasks due between from and to (inclusive).
+        /// for open top-level tasks due between from and to (inclusive).
         #[qinvokable]
         fn tasks_calendar(self: &Backend, from: &QString, to: &QString) -> QString;
         /// Reminders that went off in (since_ms, now_ms]: JSON
@@ -171,11 +171,15 @@ pub mod qobject {
         /// Writes an export to `path`; returns a one-line summary, or "" on
         /// failure (see lastError).
         #[qinvokable]
-        fn export_to(self: Pin<&mut Backend>, section: &QString, format: &QString, path: &QString) -> QString;
+        /// password: "" for a plain file; otherwise the file is encrypted
+        /// (age, .age added to the name).
+        fn export_to(self: Pin<&mut Backend>, section: &QString, format: &QString, path: &QString, password: &QString) -> QString;
         /// kind: "anchor" | "notesnook" | "markdown" | "backup"; path: a .zip or
         /// a folder. Returns a summary, or "" on failure (see lastError).
         #[qinvokable]
-        fn import_from(self: Pin<&mut Backend>, kind: &QString, path: &QString) -> QString;
+        /// password: for an encrypted file ("" otherwise). When one is
+        /// needed and missing, lastError is "needs-password".
+        fn import_from(self: Pin<&mut Backend>, kind: &QString, path: &QString, password: &QString) -> QString;
     }
 
     impl cxx_qt::Threading for Backend {}
@@ -341,6 +345,7 @@ fn summary(item: &Item) -> Value {
         "section": item.section.as_str(),
         "title": item.title,
         "preview": preview_lines(item, 10),
+        "more": preview_lines(item, 11).len() > 10,
         "updated": item.updated.millis,
         "pinned": pinned,
         "favorite": favorite,
@@ -871,6 +876,10 @@ impl qobject::Backend {
         subs.sort_by_key(|s| s.created);
         j["subtaskItems"] = Value::Array(subs.into_iter().map(|s| task_json(s, &all, today)).collect());
         if let Fields::Task(t) = &item.fields {
+            if let Some(p) = t.parent.and_then(|p| all.iter().find(|x| x.id == p)) {
+                j["parentId"] = json!(p.id.to_string());
+                j["parentTitle"] = json!(p.title);
+            }
             j["repeatRule"] = serde_json::to_value(&t.repeat).unwrap_or(Value::Null);
             j["historyCount"] = json!(t.history.len());
         }
@@ -929,7 +938,8 @@ impl qobject::Backend {
         let mut days: std::collections::BTreeMap<String, Vec<Value>> = std::collections::BTreeMap::new();
         for item in v.list(Section::Task, false).unwrap_or_default() {
             let Fields::Task(t) = &item.fields else { continue };
-            if t.parent.is_some() {
+            // open top-level tasks only: completed ones just clutter the month
+            if t.parent.is_some() || !t.is_open() {
                 continue;
             }
             let Some(due) = t.due.as_ref() else { continue };
@@ -1054,7 +1064,13 @@ impl qobject::Backend {
 
     pub fn trash_items(&self) -> QString {
         let Some(v) = &self.vault else { return q("[]") };
-        json_q(&Value::Array(v.trash().unwrap_or_default().iter().map(summary).collect()))
+        let trash = v.trash().unwrap_or_default();
+        // subtasks whose parent is also in the trash come back with it
+        let shown = trash.iter().filter(|it| match &it.fields {
+            Fields::Task(t) => !t.parent.is_some_and(|p| trash.iter().any(|x| x.id == p)),
+            _ => true,
+        });
+        json_q(&Value::Array(shown.map(summary).collect()))
     }
 
     pub fn create_item(mut self: Pin<&mut Self>, section: &QString, title: &QString) -> QString {
@@ -1188,11 +1204,7 @@ impl qobject::Backend {
 
     pub fn restore_item(self: Pin<&mut Self>, id: &QString) -> bool {
         let Some(id) = parse_id(id) else { return false };
-        self.with_vault(|v| {
-            let mut item = v.get(id)?;
-            item.deleted = false;
-            v.put(&mut item)
-        })
+        self.with_vault(|v| v.restore(id))
     }
 
     pub fn purge_item(self: Pin<&mut Self>, id: &QString) -> bool {
@@ -1236,7 +1248,8 @@ impl qobject::Backend {
         q(&export::default_file_name(Section::parse(&section.to_string()), fmt))
     }
 
-    pub fn export_to(self: Pin<&mut Self>, section: &QString, format: &QString, path: &QString) -> QString {
+    pub fn export_to(self: Pin<&mut Self>, section: &QString, format: &QString, path: &QString, password: &QString) -> QString {
+        let password = zeroize::Zeroizing::new(password.to_string());
         let Some(fmt) = Format::parse(&format.to_string()) else {
             self.fail("Unknown export format.");
             return QString::default();
@@ -1248,16 +1261,27 @@ impl qobject::Backend {
             return QString::default();
         }
         let mut dest = PathBuf::from(path.to_string());
-        if dest.extension().is_none_or(|e| e != fmt.extension()) {
-            let mut name = dest.file_name().unwrap_or_default().to_os_string();
-            name.push(format!(".{}", fmt.extension()));
-            dest.set_file_name(name);
+        let mut name = dest.file_name().unwrap_or_default().to_string_lossy().to_string();
+        if let Some(n) = name.strip_suffix(".age") {
+            name = n.to_string();
         }
+        if !name.ends_with(&format!(".{}", fmt.extension())) {
+            name.push_str(&format!(".{}", fmt.extension()));
+        }
+        if !password.is_empty() {
+            name.push_str(".age");
+        }
+        dest.set_file_name(name);
         let Some(v) = self.vault.as_ref() else {
             self.fail("Locked.");
             return QString::default();
         };
-        match export::export(v, sec, fmt, &dest) {
+        let res = if password.is_empty() {
+            export::export(v, sec, fmt, &dest)
+        } else {
+            export::export_encrypted(v, sec, fmt, &dest, &password)
+        };
+        match res {
             Ok(s) => {
                 let noun = match (sec, s.items) {
                     (Some(Section::Note), 1) => "note".to_string(),
@@ -1275,6 +1299,9 @@ impl qobject::Backend {
                     ));
                 }
                 msg.push_str(&format!(" to {}.", dest.display()));
+                if !password.is_empty() {
+                    msg.push_str(" It is encrypted with your password.");
+                }
                 if s.missing > 0 {
                     msg.push_str(&format!(
                         " {} attachment{} could not be read and {} left out.",
@@ -1292,14 +1319,15 @@ impl qobject::Backend {
         }
     }
 
-    pub fn import_from(mut self: Pin<&mut Self>, kind: &QString, path: &QString) -> QString {
+    pub fn import_from(mut self: Pin<&mut Self>, kind: &QString, path: &QString, password: &QString) -> QString {
+        let password = zeroize::Zeroizing::new(password.to_string());
         let Some(k) = import::Kind::parse(&kind.to_string()) else {
             self.fail("Unknown import type.");
             return QString::default();
         };
         let path = PathBuf::from(path.to_string());
         let res = match self.as_mut().rust_mut().vault.as_mut() {
-            Some(v) => import::import(v, k, &path),
+            Some(v) => import::import_with_password(v, k, &path, (!password.is_empty()).then_some(password.as_str())),
             None => {
                 self.fail("Locked.");
                 return QString::default();
@@ -1309,6 +1337,14 @@ impl qobject::Backend {
             Ok(s) => {
                 self.as_mut().bump();
                 q(&import_message(k, &s))
+            }
+            Err(pim_core::error::Error::NeedsPassword) => {
+                self.fail("needs-password");
+                QString::default()
+            }
+            Err(pim_core::error::Error::Decrypt) => {
+                self.fail("Wrong password for this file.");
+                QString::default()
             }
             Err(e) => {
                 self.fail(format!("Import failed: {e}"));

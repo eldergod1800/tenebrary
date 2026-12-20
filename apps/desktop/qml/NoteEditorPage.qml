@@ -9,6 +9,10 @@ Kirigami.Page {
     required property var backend
     required property var window
     required property string itemId
+    property var notesPage: null
+    property var tabTitles: ({})
+    readonly property string editor_title: editor.title
+    function editor_save() { editor.save() }
 
     property var meta: ({})
     property var linkedFrom: []
@@ -16,6 +20,24 @@ Kirigami.Page {
     title: editor.title || qsTr("Untitled")
     padding: 0
     Kirigami.ColumnView.fillWidth: true
+
+    // another tab: save this note, then show that one
+    function switchTo(id) {
+        if (id === itemId) return
+        editor.save()
+        itemId = id
+        reloadMeta()
+    }
+    function refreshTabTitles() {
+        const m = {}
+        for (const id of (notesPage ? notesPage.tabs : []))
+            m[id] = id === itemId ? editor.title : (JSON.parse(backend.loadItem(id)).title || "")
+        tabTitles = m
+    }
+    Connections {
+        target: page.notesPage
+        function onTabsChanged() { page.refreshTabTitles() }
+    }
 
     function reloadMeta() {
         meta = JSON.parse(backend.loadItem(itemId))
@@ -26,9 +48,22 @@ Kirigami.Page {
         target: page.backend
         function onRevisionChanged() { metaTimer.restart() }
     }
-    Timer { id: metaTimer; interval: 300; onTriggered: page.linkedFrom = JSON.parse(page.backend.backlinks(page.itemId)) }
+    Timer { id: metaTimer; interval: 300; onTriggered: { page.linkedFrom = JSON.parse(page.backend.backlinks(page.itemId)); page.refreshTabTitles() } }
+
+    function closePane() {
+        editor.save()
+        if (notesPage) Qt.callLater(notesPage.closeAll)
+        else page.Kirigami.PageStack.pop()
+    }
 
     actions: [
+        Kirigami.Action {
+            icon.name: "window-close"
+            text: qsTr("Close")
+            displayHint: Kirigami.DisplayHint.IconOnly
+            tooltip: (page.notesPage && page.notesPage.tabs.length > 1) ? qsTr("Close all tabs") : qsTr("Close this pane")
+            onTriggered: page.closePane()
+        },
         Kirigami.Action {
             icon.name: "pin"
             text: page.meta.pinned ? qsTr("Unpin") : qsTr("Pin")
@@ -63,8 +98,10 @@ Kirigami.Page {
             displayHint: Kirigami.DisplayHint.AlwaysHide
             onTriggered: {
                 editor.save()
-                page.backend.deleteItem(page.itemId)
-                page.Kirigami.PageStack.pop()
+                const gone = page.itemId
+                page.backend.deleteItem(gone)
+                if (page.notesPage) Qt.callLater(page.notesPage.closeTab, gone)
+                else page.Kirigami.PageStack.pop()
             }
         }
     ]
@@ -74,6 +111,60 @@ Kirigami.Page {
     ColumnLayout {
         anchors.fill: parent
         spacing: 0
+
+        // open notes, as tabs
+        // (created only once there is a tab: Plasma's TabBar style reads
+        // the first tab's height and warns when there is none)
+        Loader {
+            Layout.fillWidth: true
+            active: !!page.notesPage && page.notesPage.tabs.length > 0
+            visible: active
+            sourceComponent: tabBarComponent
+        }
+        Component {
+            id: tabBarComponent
+        Controls.TabBar {
+            id: tabBar
+            currentIndex: page.notesPage ? page.notesPage.tabs.indexOf(page.itemId) : -1
+            Repeater {
+                model: page.notesPage ? page.notesPage.tabs : []
+                delegate: Controls.TabButton {
+                    id: tab
+                    required property string modelData
+                    readonly property string label: (modelData === page.itemId ? page.editor_title : page.tabTitles[modelData]) || qsTr("Untitled")
+                    width: Math.max(Kirigami.Units.gridUnit * 6, Math.min(Kirigami.Units.gridUnit * 12, tabRow.implicitWidth + leftPadding + rightPadding))
+                    onClicked: page.notesPage.open(modelData)
+                    contentItem: RowLayout {
+                        id: tabRow
+                        spacing: Kirigami.Units.smallSpacing
+                        Controls.Label {
+                            Layout.fillWidth: true
+                            text: tab.label
+                            elide: Text.ElideRight
+                            font.bold: tab.checked
+                        }
+                        Controls.ToolButton {
+                            icon.name: "window-close"
+                            icon.width: Kirigami.Units.iconSizes.small
+                            icon.height: Kirigami.Units.iconSizes.small
+                            implicitWidth: Kirigami.Units.iconSizes.small + 8
+                            implicitHeight: implicitWidth
+                            display: Controls.AbstractButton.IconOnly
+                            text: qsTr("Close tab")
+                            onClicked: { page.editor_save(); Qt.callLater(page.notesPage.closeTab, tab.modelData) }
+                        }
+                    }
+                    TapHandler {
+                        acceptedButtons: Qt.MiddleButton
+                        onTapped: { page.editor_save(); Qt.callLater(page.notesPage.closeTab, tab.modelData) }
+                    }
+                    Controls.ToolTip.text: tab.label
+                    Controls.ToolTip.visible: hovered && tabRow.children[0].truncated
+                    Controls.ToolTip.delay: 600
+                }
+            }
+        }
+        }
 
         Controls.TextField {
             id: titleField

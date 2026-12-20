@@ -33,6 +33,10 @@ ColumnLayout {
         const it = JSON.parse(backend.loadItem(itemId))
         title = it.title || ""
         handler.setHtml(it.html || "")
+        // open at the top, not wherever setting the text left the cursor
+        area.cursorPosition = 0
+        scroll.contentItem.contentY = 0
+        Qt.callLater(() => { if (scroll.contentItem) scroll.contentItem.contentY = 0 })
         dirty = false
         loading = false
     }

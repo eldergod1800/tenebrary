@@ -13,9 +13,10 @@ sha2 = "0.10"
 sha3 = "0.10"
 blake3 = "1"
 x25519-dalek = { version = "3", features = ["static_secrets", "zeroize"] }
-ml-kem = "0.2"
+ml-kem = { version = "0.3", features = ["getrandom", "zeroize"] }
 rand_core = { version = "0.6", features = ["getrandom"] }
 unicode-normalization = "0.1"
+age = { version = "0.13", default-features = false }
 zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 base64 = "0.23"
 jiff = "1.1"

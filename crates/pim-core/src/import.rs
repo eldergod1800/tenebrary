@@ -78,7 +78,14 @@ pub struct Summary {
 }
 
 pub fn import(vault: &mut Vault, kind: Kind, path: &Path) -> Result<Summary> {
-    let mut src = Source::open(path)?;
+    import_with_password(vault, kind, path, None)
+}
+
+/// [`import`] for a file that may be encrypted (age, with a password, as
+/// pim's encrypted export writes). Without a password an encrypted file
+/// fails with [`Error::NeedsPassword`].
+pub fn import_with_password(vault: &mut Vault, kind: Kind, path: &Path, password: Option<&str>) -> Result<Summary> {
+    let mut src = Source::open(path, password)?;
     match kind {
         Kind::Anchor => anchor(vault, &mut src),
         Kind::Notesnook | Kind::Markdown => files(vault, &mut src, kind),
@@ -88,18 +95,32 @@ pub fn import(vault: &mut Vault, kind: Kind, path: &Path) -> Result<Summary> {
 
 // ───────────────────────────── source: zip or folder ─────────────────────────────
 
+trait ReadSeek: std::io::Read + std::io::Seek {}
+impl<T: std::io::Read + std::io::Seek> ReadSeek for T {}
+
 enum Source {
-    Zip(zip::ZipArchive<std::fs::File>),
+    Zip(zip::ZipArchive<Box<dyn ReadSeek>>),
     Dir(PathBuf),
 }
 
 impl Source {
-    fn open(path: &Path) -> Result<Source> {
+    fn open(path: &Path, password: Option<&str>) -> Result<Source> {
         if path.is_dir() {
             return Ok(Source::Dir(path.to_path_buf()));
         }
-        let f = std::fs::File::open(path)?;
-        zip::ZipArchive::new(f)
+        let mut f = std::fs::File::open(path)?;
+        let mut head = [0u8; 21];
+        let got = std::io::Read::read(&mut f, &mut head)?;
+        std::io::Seek::rewind(&mut f)?;
+        let reader: Box<dyn ReadSeek> = if got == head.len() && head == crate::export::AGE_MAGIC {
+            let Some(pw) = password else { return Err(Error::NeedsPassword) };
+            let mut data = Vec::new();
+            std::io::Read::read_to_end(&mut f, &mut data)?;
+            Box::new(std::io::Cursor::new(crate::export::age_decrypt(&data, pw)?))
+        } else {
+            Box::new(f)
+        };
+        zip::ZipArchive::new(reader)
             .map(Source::Zip)
             .map_err(|e| Error::BadFile(format!("Not a zip file ({e}).")))
     }
