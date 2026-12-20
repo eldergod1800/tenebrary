@@ -34,7 +34,7 @@
             kde.kirigami kde.kirigami-addons kde.qqc2-desktop-style
             kde.ki18n kde.kcoreaddons kde.extra-cmake-modules
             libfido2                 # YubiKey (FIDO2 hmac-secret) unlock
-            lld                      # Qt's build helper prefers lld over the deprecated gold
+            llvmPackages.bintools    # wrapped lld (keeps Nix rpaths); Qt's build helper prefers it to deprecated gold
             rustPlatform.bindgenHook # libclang for libfido2-sys bindings
           ];
           # qtbase's setup hook exports its own QMAKE; override it afterwards.
