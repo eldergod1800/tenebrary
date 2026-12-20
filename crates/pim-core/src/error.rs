@@ -22,6 +22,10 @@ pub enum Error {
     NoVault(String),
     #[error("item not found")]
     NotFound,
+    #[error("Use at least {0} characters.")]
+    PasswordTooShort(usize),
+    #[error("Passwords can be at most {0} characters.")]
+    PasswordTooLong(usize),
 }
 
 pub type Result<T> = std::result::Result<T, Error>;

@@ -141,9 +141,40 @@ same image used twice is stored once.
 
 ```
 password ──Argon2id──► KEK ──unwraps──► Vault Master Key (MK, 256-bit random)
-recovery key (printed, 24 words) ─────► also wraps MK
+YubiKey #1 (FIDO2 hmac-secret, PIN + touch) ──► also wraps MK   (optional)
+YubiKey #2 (backup key) ──────────────────────► also wraps MK   (optional)
+recovery key (printed, 24 words) ─────────────► also wraps MK
 MK ──HKDF-SHA-256(info)──► item key, blob key, index key, local-db key, auth key
 ```
+
+**Key slots.** The vault header holds the MK wrapped once per unlock method,
+LUKS-style. Any one slot opens the vault; adding or removing a method rewraps
+only the MK, never the data. The password slot always exists as the fallback.
+
+**YubiKey / FIDO2 unlock (optional, Phase 1).** Enrolment creates a FIDO2
+credential (rp id `pim`, `hmac-secret` extension, user verification = PIN)
+and stores the credential id and a random 32-byte salt in the slot. Unlocking
+asks the key for `hmac-secret(salt)` with PIN + touch; the 32-byte output goes
+through HKDF-SHA-256 (`pim/v1/fido2-slot`) to the KEK for that slot. The
+secret never leaves the YubiKey, so a copy of the vault files is useless
+without the physical key + its PIN (or the password). Purely symmetric, so
+quantum-safe. Two modes:
+- **YubiKey instead of password** (default when enrolled, like the LUKS data
+  disk): PIN + touch; password stays as fallback.
+- **YubiKey and password** (2-factor): the slot's KEK is
+  HKDF(fido2 secret ‖ Argon2id(password)), and the plain password slot is
+  removed (a recovery key is then strongly recommended).
+Enrol at least two keys. Desktop: libfido2 over USB. Android: NFC or USB-C
+through a direct CTAP2 client (Android's passkey API can't be relied on for
+hmac-secret). The credential id + salt live in the synced header, so the same
+YubiKeys work on every device.
+
+**Password rules** (`pim_core::password`, identical on every platform):
+8–1024 characters (counted as characters, not bytes); Unicode NFC
+normalization before Argon2id so the same password typed on any keyboard or
+pasted from any app gives the same key. Length costs nothing measurable
+(1 MiB password: +1 ms on the ~95 ms unlock), the cap only exists so no text
+field ever truncates silently (Qt's default is 32,767).
 
 - Argon2id parameters stored with the vault (default m = 64 MiB, t = 3,
   p = 1; tunable upward on desktop).
@@ -256,7 +287,7 @@ NixOS module. Admin: create users, quotas, backups (just copy the encrypted data
 | Phase | Deliverable |
 |-------|-------------|
 | 0 | Repo, Nix dev shell, this design, **pim-core**: model, crypto, encrypted store, links. Tests. |
-| 1 | **Desktop app: Notes + Memos** (local, encrypted), block editor, search, `[[links]]`, export (TextBundle/HTML/JSON), Notesnook + Anchor import. |
+| 1 | **Desktop app: Notes + Memos** (local, encrypted), block editor, search, `[[links]]`, export (TextBundle/HTML/JSON), Notesnook + Anchor import, **optional YubiKey (FIDO2) unlock**, Nix package with menu entry + icon. |
 | 2 | **Sync:** pim-server (Docker) + desktop sync; WebDAV/folder backends. |
 | 3 | **Android app:** Notes + Memos + sync. |
 | 4 | **To-dos** (TickTick/Todoist depth) on desktop + Android; OpenTodo import; ICS/CSV export. |

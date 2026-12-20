@@ -14,6 +14,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::password;
 use crate::crypto::{self, KdfParams, Key, WrappedKey};
 use crate::error::{Error, Result};
 use crate::links;
@@ -69,11 +70,12 @@ impl Vault {
         if header_path.exists() || dir.join(DB_FILE).exists() {
             return Err(Error::VaultExists(dir.display().to_string()));
         }
+        password::check_new(password)?;
         let master = Key::random();
         let header = VaultHeader {
             format: FORMAT,
             vault_id: Uuid::now_v7(),
-            master: WrappedKey::wrap(&master, password.as_bytes(), kdf)?,
+            master: WrappedKey::wrap(&master, password::normalize(password).as_bytes(), kdf)?,
         };
         restrict_dir(&dir)?;
         write_private(&header_path, serde_json::to_vec_pretty(&header)?.as_slice())?;
@@ -94,7 +96,13 @@ impl Vault {
         if header.format != FORMAT {
             return Err(Error::UnsupportedVersion(header.format as u8));
         }
-        let master = header.master.unwrap(password.as_bytes())?;
+        let nfc = password::normalize(password);
+        let (master, legacy) = match header.master.unwrap(nfc.as_bytes()) {
+            Ok(k) => (k, false),
+            // Vaults made before passwords were normalized used the raw bytes.
+            Err(Error::Decrypt) if nfc.as_str() != password => (header.master.unwrap(password.as_bytes())?, true),
+            Err(e) => return Err(e),
+        };
         // Also tightens vaults created before these checks existed.
         restrict_dir(&dir)?;
         let db = open_db(&dir.join(DB_FILE), &master)?;
@@ -106,16 +114,28 @@ impl Vault {
             })
             .optional()?
             .unwrap_or_default();
-        Ok(Vault { dir, vault_id: header.vault_id, master, db, clock })
+        let vault = Vault { dir, vault_id: header.vault_id, master, db, clock };
+        if legacy {
+            // Same password, now stored in normalized form so other devices accept it.
+            vault.rewrap(&nfc)?;
+        }
+        Ok(vault)
     }
 
     /// Re-wraps the master key under a new password. Data is not re-encrypted
     /// (it is encrypted under the master key, which does not change).
     pub fn change_password(&mut self, new_password: &str) -> Result<()> {
+        password::check_new(new_password)?;
+        self.rewrap(&password::normalize(new_password))
+    }
+
+    /// Writes the header with the master key wrapped under an already
+    /// normalized password.
+    fn rewrap(&self, normalized: &str) -> Result<()> {
         let header = VaultHeader {
             format: FORMAT,
             vault_id: self.vault_id,
-            master: WrappedKey::wrap(&self.master, new_password.as_bytes(), KdfParams::new_random())?,
+            master: WrappedKey::wrap(&self.master, normalized.as_bytes(), KdfParams::new_random())?,
         };
         write_private(&self.dir.join(VAULT_FILE), serde_json::to_vec_pretty(&header)?.as_slice())
     }
@@ -361,7 +381,7 @@ mod tests {
     }
 
     fn new_vault(dir: &Path) -> Vault {
-        Vault::create_with_kdf(dir, "pw", KdfParams::insecure_for_tests()).unwrap()
+        Vault::create_with_kdf(dir, "test-password", KdfParams::insecure_for_tests()).unwrap()
     }
 
     #[test]
@@ -375,13 +395,51 @@ mod tests {
             v.put(&mut n).unwrap();
             id = n.id;
         }
-        let v = Vault::open(&dir, "pw").unwrap();
+        let v = Vault::open(&dir, "test-password").unwrap();
         let n = v.get(id).unwrap();
         assert_eq!(n.title, "Groceries secret-word");
         assert_eq!(v.list(Section::Note, false).unwrap().len(), 1);
         assert!(v.list(Section::Memo, false).unwrap().is_empty());
         assert!(matches!(Vault::open(&dir, "wrong"), Err(Error::Decrypt)));
-        assert!(matches!(Vault::create(&dir, "x"), Err(Error::VaultExists(_))));
+        assert!(matches!(Vault::create(&dir, "another-password"), Err(Error::VaultExists(_))));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn password_rules_and_normalization() {
+        let dir = tmpdir("nfc");
+        assert!(matches!(
+            Vault::create_with_kdf(&dir, "short", KdfParams::insecure_for_tests()),
+            Err(Error::PasswordTooShort(8))
+        ));
+        let composed = "p\u{00e4}ssw\u{00f6}rd-1";
+        let decomposed = "pa\u{0308}sswo\u{0308}rd-1";
+        drop(Vault::create_with_kdf(&dir, decomposed, KdfParams::insecure_for_tests()).unwrap());
+        // Typed differently on another device: still opens.
+        assert!(Vault::open(&dir, composed).is_ok());
+        let mut v = Vault::open(&dir, decomposed).unwrap();
+        assert!(matches!(v.change_password(&"x".repeat(1025)), Err(Error::PasswordTooLong(1024))));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn legacy_unnormalized_vault_is_upgraded() {
+        let dir = tmpdir("legacy");
+        let decomposed = "pa\u{0308}sswo\u{0308}rd-1";
+        {
+            // Simulate a vault from before normalization: header wrapped with raw NFD bytes.
+            let v = new_vault(&dir);
+            let header = VaultHeader {
+                format: FORMAT,
+                vault_id: v.vault_id,
+                master: WrappedKey::wrap(&v.master, decomposed.as_bytes(), KdfParams::insecure_for_tests()).unwrap(),
+            };
+            write_private(&dir.join(VAULT_FILE), &serde_json::to_vec(&header).unwrap()).unwrap();
+        }
+        assert!(Vault::open(&dir, "p\u{00e4}ssw\u{00f6}rd-1").is_err()); // other form fails before upgrade
+        drop(Vault::open(&dir, decomposed).unwrap()); // raw form works and upgrades the header
+        assert!(Vault::open(&dir, "p\u{00e4}ssw\u{00f6}rd-1").is_ok()); // now both forms work
+        assert!(Vault::open(&dir, decomposed).is_ok());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -409,7 +467,7 @@ mod tests {
             // An older vault with loose permissions is tightened on open.
             std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
             std::fs::set_permissions(dir.join(DB_FILE), std::fs::Permissions::from_mode(0o644)).unwrap();
-            drop(Vault::open(&dir, "pw").unwrap());
+            drop(Vault::open(&dir, "test-password").unwrap());
             assert_eq!(mode(&dir), 0o700);
             assert_eq!(mode(&dir.join(DB_FILE)), 0o600);
         }
@@ -418,14 +476,14 @@ mod tests {
 
     #[test]
     fn change_password() {
-        let dir = tmpdir("pw");
+        let dir = tmpdir("test-password");
         let mut v = new_vault(&dir);
         let mut n = Item::new(Section::Note, "x");
         v.put(&mut n).unwrap();
-        v.change_password("new").unwrap();
+        v.change_password("new-password").unwrap();
         drop(v);
-        assert!(Vault::open(&dir, "pw").is_err());
-        assert_eq!(Vault::open(&dir, "new").unwrap().get(n.id).unwrap().title, "x");
+        assert!(Vault::open(&dir, "test-password").is_err());
+        assert_eq!(Vault::open(&dir, "new-password").unwrap().get(n.id).unwrap().title, "x");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

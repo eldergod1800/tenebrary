@@ -237,9 +237,6 @@ impl qobject::Backend {
 
     pub fn create_vault(self: Pin<&mut Self>, password: &QString) -> bool {
         let pw = Zeroizing::new(password.to_string());
-        if pw.chars().count() < 8 {
-            return self.fail("Use at least 8 characters.");
-        }
         let dir = self.dir.clone();
         match Vault::create(&dir, &pw) {
             Ok(v) => {
@@ -274,8 +271,8 @@ impl qobject::Backend {
     pub fn change_password(mut self: Pin<&mut Self>, current: &QString, new_password: &QString) -> bool {
         let cur = Zeroizing::new(current.to_string());
         let new = Zeroizing::new(new_password.to_string());
-        if new.chars().count() < 8 {
-            return self.fail("Use at least 8 characters.");
+        if let Err(e) = pim_core::password::check_new(&new) {
+            return self.fail(e);
         }
         let dir = self.dir.clone();
         if Vault::open(&dir, &cur).is_err() {

@@ -7,6 +7,7 @@ pub mod hex;
 pub mod html;
 pub mod links;
 pub mod model;
+pub mod password;
 pub mod store;
 
 pub use error::{Error, Result};
