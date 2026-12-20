@@ -6,6 +6,7 @@ pub mod error;
 pub mod export;
 pub mod hex;
 pub mod html;
+pub mod import;
 pub mod links;
 pub mod markdown;
 pub mod model;

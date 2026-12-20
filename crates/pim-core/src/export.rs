@@ -218,7 +218,7 @@ fn html_page(vault: &Vault, items: &[Item], section: Option<Section>) -> Result<
         body.push_str("</ul></nav>\n");
     }
     for it in items {
-        let mut inner = html::to_html(&it.body, &HtmlOptions { image_prefix: IMG_MARK });
+        let mut inner = html::to_html(&it.body, &HtmlOptions { image_prefix: IMG_MARK, ..Default::default() });
         // Images → data: URIs.
         for b in &it.body.blocks {
             if let Block::Image { blob, .. } = b {
@@ -284,7 +284,7 @@ const EXTRA_CSS: &str = "article{border-top:1px solid #ccc;margin-top:2rem;paddi
 article[data-color]{padding:.5rem 1rem;border-radius:.6rem;border:1px solid #ccc}\
 article[data-color=red]{background:#fbe4e4}article[data-color=orange]{background:#fdebd3}\
 article[data-color=yellow]{background:#fdf6c9}article[data-color=green]{background:#e3f4dc}\
-article[data-color=teal]{background:#d9f1ed}article[data-color=blue]{background:#dceaf7}\
+article[data-color=teal]{background:#d9f1ed}article[data-color=blue]{background:#dceaf7}article[data-color=darkblue]{background:#d4ddf6}\
 article[data-color=purple]{background:#ebe1f5}article[data-color=pink]{background:#f9e0ec}\
 article[data-color=brown]{background:#efe3d7}article[data-color=gray]{background:#ececec}\
 @media print{nav{display:none}article{break-inside:avoid-page}}";

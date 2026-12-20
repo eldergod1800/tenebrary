@@ -22,6 +22,9 @@ pub enum Error {
     NoVault(String),
     #[error("item not found")]
     NotFound,
+    /// A file chosen for import isn't what it should be (wrong app, damaged).
+    #[error("{0}")]
+    BadFile(String),
     #[error("Use at least {0} characters.")]
     PasswordTooShort(usize),
     #[error("Passwords can be at most {0} characters.")]

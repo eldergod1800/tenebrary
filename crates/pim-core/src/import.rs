@@ -1,0 +1,1187 @@
+//! Importers. Each reads an export from another app (a `.zip`, or a folder)
+//! and adds its items to the vault.
+//!
+//! - **Anchor** (`anchor-export-*.zip`, Settings → Export in Anchor):
+//!   `manifest.json` + `attachments/`. Notes become **memos** with their
+//!   color, pin, archive state, tags and pictures. Bodies are Quill Delta.
+//! - **Notesnook / Markdown / HTML** (`.zip` or folder): every `.md`,
+//!   `.markdown`, `.html`, `.htm` and `.txt` file becomes a **note**. YAML
+//!   front matter (title, dates, tags, pinned, favorite) is used when present;
+//!   pictures referenced by relative path are brought in; folders become tags.
+//!   TextBundles (`*.textbundle/`) are read too, including pim's own Markdown
+//!   export.
+//! - **pim backup** (pim's own `.zip` backup): lossless restore.
+//!
+//! Importing the same export again skips what was already imported (tracked
+//! per source in the vault), so an interrupted or repeated import is safe.
+//! Nothing is ever extracted to disk; entries are read into memory with size
+//! limits.
+
+use std::collections::{BTreeSet, HashMap};
+use std::io::Read;
+use std::path::{Path, PathBuf};
+
+use serde::Deserialize;
+use serde_json::Value;
+
+use crate::export::sniff;
+use crate::html::{self, HtmlOptions};
+use crate::model::{BlobRef, Block, Fields, Hlc, Inline, Item, Marks, RichDoc, Section, Span};
+use crate::store::Vault;
+use crate::{Error, Result};
+
+/// Largest single file read from an export (pictures, attachments, notes).
+const MAX_ENTRY: u64 = 256 * 1024 * 1024;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Anchor,
+    Notesnook,
+    Markdown,
+    Backup,
+}
+
+impl Kind {
+    pub fn parse(s: &str) -> Option<Kind> {
+        match s {
+            "anchor" => Some(Kind::Anchor),
+            "notesnook" => Some(Kind::Notesnook),
+            "markdown" | "html" | "files" => Some(Kind::Markdown),
+            "backup" | "pim" => Some(Kind::Backup),
+            _ => None,
+        }
+    }
+
+    fn source(self) -> &'static str {
+        match self {
+            Kind::Anchor => "anchor",
+            Kind::Notesnook => "notesnook",
+            Kind::Markdown => "markdown",
+            Kind::Backup => "pim-backup",
+        }
+    }
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Summary {
+    /// Items added.
+    pub imported: usize,
+    /// Already imported earlier (left alone).
+    pub skipped: usize,
+    /// In the other app's trash; not imported.
+    pub trashed: usize,
+    pub attachments: usize,
+    /// Pictures/attachments referenced but not found in the export.
+    pub missing: usize,
+    /// Things pim can't represent yet (e.g. reminders), one line each.
+    pub notes: Vec<String>,
+}
+
+pub fn import(vault: &mut Vault, kind: Kind, path: &Path) -> Result<Summary> {
+    let mut src = Source::open(path)?;
+    match kind {
+        Kind::Anchor => anchor(vault, &mut src),
+        Kind::Notesnook | Kind::Markdown => files(vault, &mut src, kind),
+        Kind::Backup => backup(vault, &mut src),
+    }
+}
+
+// ───────────────────────────── source: zip or folder ─────────────────────────────
+
+enum Source {
+    Zip(zip::ZipArchive<std::fs::File>),
+    Dir(PathBuf),
+}
+
+impl Source {
+    fn open(path: &Path) -> Result<Source> {
+        if path.is_dir() {
+            return Ok(Source::Dir(path.to_path_buf()));
+        }
+        let f = std::fs::File::open(path)?;
+        zip::ZipArchive::new(f)
+            .map(Source::Zip)
+            .map_err(|e| Error::BadFile(format!("Not a zip file ({e}).")))
+    }
+
+    /// Every file, as a `/`-separated path relative to the root.
+    fn list(&mut self) -> Vec<String> {
+        match self {
+            Source::Zip(z) => (0..z.len())
+                .filter_map(|i| {
+                    let f = z.by_index_raw(i).ok()?;
+                    if f.is_dir() {
+                        return None;
+                    }
+                    // enclosed_name() rejects absolute paths and `..`
+                    let p = f.enclosed_name()?;
+                    Some(p.to_string_lossy().replace('\\', "/"))
+                })
+                .collect(),
+            Source::Dir(root) => {
+                let mut out = Vec::new();
+                let mut stack = vec![root.clone()];
+                while let Some(d) = stack.pop() {
+                    let Ok(rd) = std::fs::read_dir(&d) else { continue };
+                    for e in rd.flatten() {
+                        let p = e.path();
+                        let Ok(ft) = e.file_type() else { continue };
+                        if ft.is_symlink() {
+                            continue; // never follow links out of the chosen folder
+                        }
+                        if ft.is_dir() {
+                            stack.push(p);
+                        } else if let Ok(rel) = p.strip_prefix(root.as_path()) {
+                            out.push(rel.to_string_lossy().replace('\\', "/"));
+                        }
+                    }
+                }
+                out.sort();
+                out
+            }
+        }
+    }
+
+    fn read(&mut self, path: &str) -> Option<Vec<u8>> {
+        match self {
+            Source::Zip(z) => {
+                let f = z.by_name(path).ok()?;
+                if f.size() > MAX_ENTRY {
+                    return None;
+                }
+                let mut data = Vec::with_capacity(f.size() as usize);
+                f.take(MAX_ENTRY).read_to_end(&mut data).ok()?;
+                Some(data)
+            }
+            Source::Dir(root) => {
+                let rel = Path::new(path);
+                if rel.components().any(|c| !matches!(c, std::path::Component::Normal(_))) {
+                    return None;
+                }
+                let p = root.join(rel);
+                let meta = std::fs::symlink_metadata(&p).ok()?;
+                if !meta.is_file() || meta.len() > MAX_ENTRY {
+                    return None;
+                }
+                std::fs::read(p).ok()
+            }
+        }
+    }
+
+    /// Last-modified time of a file, in milliseconds (0 if unknown).
+    fn modified_ms(&mut self, path: &str) -> u64 {
+        match self {
+            Source::Zip(z) => z
+                .by_name(path)
+                .ok()
+                .and_then(|f| f.last_modified())
+                // 1980-01-01 is the zip format's "no date" default.
+                .filter(|d| !(d.year() <= 1980 && d.month() == 1 && d.day() == 1))
+                .map(|d| {
+                    civil_to_ms(d.year() as i64, d.month() as i64, d.day() as i64)
+                        + (d.hour() as u64 * 3600 + d.minute() as u64 * 60 + d.second() as u64) * 1000
+                })
+                .unwrap_or(0),
+            Source::Dir(root) => std::fs::metadata(root.join(path))
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_millis() as u64)
+                .unwrap_or(0),
+        }
+    }
+}
+
+// ───────────────────────────── Anchor ─────────────────────────────
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AnchorManifest {
+    format: String,
+    #[serde(default)]
+    tags: Vec<AnchorTag>,
+    #[serde(default)]
+    notes: Vec<AnchorNote>,
+}
+
+#[derive(Deserialize)]
+struct AnchorTag {
+    id: String,
+    name: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AnchorNote {
+    id: String,
+    #[serde(default)]
+    origin: Option<String>,
+    #[serde(default)]
+    title: String,
+    #[serde(default)]
+    content: Option<String>,
+    #[serde(default)]
+    state: Option<String>,
+    #[serde(default)]
+    is_archived: bool,
+    #[serde(default)]
+    is_pinned: bool,
+    #[serde(default)]
+    background: Option<String>,
+    #[serde(default)]
+    tag_ids: Vec<String>,
+    #[serde(default)]
+    created_at: Option<String>,
+    #[serde(default)]
+    updated_at: Option<String>,
+    #[serde(default)]
+    attachments: Vec<AnchorAttachment>,
+    #[serde(default)]
+    reminder: Option<Value>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AnchorAttachment {
+    #[serde(rename = "type")]
+    kind: String,
+    original_filename: String,
+    #[serde(default)]
+    position: i64,
+    archive_path: String,
+}
+
+fn anchor(vault: &mut Vault, src: &mut Source) -> Result<Summary> {
+    let data = src
+        .read("manifest.json")
+        .ok_or_else(|| Error::BadFile("This isn't an Anchor export (no manifest.json inside).".to_string()))?;
+    let m: AnchorManifest = serde_json::from_slice(&data)?;
+    if m.format != "anchor-export" {
+        return Err(Error::BadFile(format!("Unexpected Anchor export format \"{}\".", m.format)));
+    }
+    let tag_names: HashMap<&str, &str> = m.tags.iter().map(|t| (t.id.as_str(), t.name.as_str())).collect();
+    let mut sum = Summary::default();
+    let mut reminders = 0;
+    for n in &m.notes {
+        if n.state.as_deref() == Some("trashed") {
+            sum.trashed += 1;
+            continue;
+        }
+        if vault.imported_item("anchor", &n.id)?.is_some() {
+            sum.skipped += 1;
+            continue;
+        }
+        let mut item = Item::new(Section::Memo, n.title.trim());
+        item.body = match n.content.as_deref() {
+            Some(c) => delta_to_doc(c),
+            None => RichDoc::default(),
+        };
+        let mut atts: Vec<&AnchorAttachment> = n.attachments.iter().collect();
+        atts.sort_by_key(|a| a.position);
+        for a in atts {
+            match src.read(&a.archive_path) {
+                Some(bytes) => {
+                    let blob = vault.put_blob(&bytes)?;
+                    sum.attachments += 1;
+                    item.body.blocks.push(if a.kind == "image" {
+                        Block::Image { blob, alt: a.original_filename.clone(), width: None }
+                    } else {
+                        Block::File { blob, name: a.original_filename.clone() }
+                    });
+                }
+                None => sum.missing += 1,
+            }
+        }
+        item.fields = Fields::Memo {
+            color: n.background.as_deref().and_then(anchor_color).map(str::to_string),
+            pinned: n.is_pinned,
+            archived: n.is_archived,
+        };
+        item.tags = n.tag_ids.iter().filter_map(|id| tag_names.get(id.as_str())).map(|s| s.to_string()).collect();
+        if n.origin.as_deref() == Some("shared") {
+            item.tags.push("shared".into());
+        }
+        if n.reminder.is_some() {
+            reminders += 1;
+        }
+        set_times(&mut item, n.created_at.as_deref().and_then(parse_iso), n.updated_at.as_deref().and_then(parse_iso));
+        if vault.put_imported(&mut item, "anchor", &n.id)? {
+            sum.imported += 1;
+        } else {
+            sum.skipped += 1;
+        }
+    }
+    if reminders > 0 {
+        sum.notes.push(format!(
+            "{reminders} reminder{} not imported (reminders come with To-dos).",
+            if reminders == 1 { " was" } else { "s were" }
+        ));
+    }
+    Ok(sum)
+}
+
+/// Anchor background → pim memo color. Patterns have no pim equivalent.
+fn anchor_color(bg: &str) -> Option<&'static str> {
+    Some(match bg {
+        "color_red" => "red",
+        "color_orange" => "orange",
+        "color_yellow" => "yellow",
+        "color_green" => "green",
+        "color_teal" => "teal",
+        "color_blue" => "blue",
+        "color_dark_blue" => "darkblue",
+        "color_purple" => "purple",
+        "color_pink" => "pink",
+        "color_brown" => "brown",
+        _ => return None,
+    })
+}
+
+/// Quill Delta JSON (Anchor's note body) → document. Plain text that isn't
+/// JSON is taken as-is, one paragraph per line.
+pub fn delta_to_doc(content: &str) -> RichDoc {
+    let ops = match serde_json::from_str::<Value>(content) {
+        Ok(Value::Object(o)) => o.get("ops").and_then(Value::as_array).cloned().unwrap_or_default(),
+        Ok(Value::Array(a)) => a,
+        _ => {
+            return RichDoc {
+                blocks: content.lines().map(|l| Block::Paragraph { content: vec![Span::plain(l)] }).collect(),
+            }
+        }
+    };
+    // Split into lines: the attributes on each "\n" describe its line.
+    let mut lines: Vec<(Inline, serde_json::Map<String, Value>)> = Vec::new();
+    let mut cur: Inline = Vec::new();
+    for op in &ops {
+        let attrs = op.get("attributes").and_then(Value::as_object).cloned().unwrap_or_default();
+        let Some(text) = op.get("insert").and_then(Value::as_str) else { continue }; // embeds
+        let mut parts = text.split('\n').peekable();
+        while let Some(part) = parts.next() {
+            if !part.is_empty() {
+                cur.push(Span { text: part.to_string(), marks: delta_marks(&attrs) });
+            }
+            if parts.peek().is_some() {
+                lines.push((merge_spans(std::mem::take(&mut cur)), attrs.clone()));
+            }
+        }
+    }
+    if !cur.is_empty() {
+        lines.push((merge_spans(cur), Default::default()));
+    }
+
+    let mut blocks = Vec::new();
+    for (content, attrs) in lines {
+        let indent = attrs.get("indent").and_then(Value::as_u64).unwrap_or(0).min(8) as u8;
+        if attrs.get("code-block").is_some_and(|v| !v.is_null() && v != &Value::Bool(false)) {
+            let text: String = content.iter().map(|s| s.text.as_str()).collect();
+            match blocks.last_mut() {
+                Some(Block::Code { text: t, .. }) => {
+                    t.push('\n');
+                    t.push_str(&text);
+                }
+                _ => blocks.push(Block::Code { language: None, text }),
+            }
+            continue;
+        }
+        let block = if let Some(h) = attrs.get("header").and_then(Value::as_u64) {
+            Block::Heading { level: h.clamp(1, 6) as u8, content }
+        } else {
+            match attrs.get("list").and_then(Value::as_str) {
+                Some("bullet") => Block::Bullet { indent, content },
+                Some("ordered") => Block::Numbered { indent, content },
+                Some("checked") => Block::Check { indent, checked: true, content },
+                Some("unchecked") => Block::Check { indent, checked: false, content },
+                _ if attrs.get("blockquote").is_some_and(|v| v == &Value::Bool(true)) => Block::Quote { content },
+                _ => Block::Paragraph { content },
+            }
+        };
+        blocks.push(block);
+    }
+    while matches!(blocks.last(), Some(Block::Paragraph { content }) if content.is_empty()) {
+        blocks.pop();
+    }
+    RichDoc { blocks }
+}
+
+fn delta_marks(a: &serde_json::Map<String, Value>) -> Marks {
+    let on = |k: &str| a.get(k).is_some_and(|v| v == &Value::Bool(true));
+    let s = |k: &str| a.get(k).and_then(Value::as_str).map(str::to_string);
+    let highlight = match a.get("highlight").or_else(|| a.get("background")) {
+        Some(Value::String(c)) => Some(match c.as_str() {
+            "green" => "#c8f7c5".to_string(),
+            "blue" => "#c6e2ff".to_string(),
+            "pink" => "#ffd1e6".to_string(),
+            "purple" => "#e2d1ff".to_string(),
+            c if c.starts_with('#') => c.to_string(),
+            _ => "#fff59d".to_string(),
+        }),
+        Some(Value::Bool(true)) => Some("#fff59d".to_string()),
+        _ => None,
+    };
+    Marks {
+        bold: on("bold"),
+        italic: on("italic"),
+        underline: on("underline"),
+        strike: on("strike"),
+        code: on("code"),
+        link: s("link"),
+        color: s("color"),
+        highlight,
+        font: None,
+        size: None,
+    }
+}
+
+fn merge_spans(spans: Inline) -> Inline {
+    let mut out: Inline = Vec::new();
+    for s in spans {
+        match out.last_mut() {
+            Some(l) if l.marks == s.marks => l.text.push_str(&s.text),
+            _ => out.push(s),
+        }
+    }
+    out
+}
+
+// ───────────────────────────── Notesnook / Markdown / HTML ─────────────────────────────
+
+fn files(vault: &mut Vault, src: &mut Source, kind: Kind) -> Result<Summary> {
+    let source = kind.source();
+    let mut sum = Summary::default();
+    let all = src.list();
+    for path in &all {
+        let lower = path.to_lowercase();
+        let in_bundle = lower.contains(".textbundle/") || lower.contains(".textpack/");
+        let is_note = if in_bundle {
+            lower.ends_with("/text.markdown") || lower.ends_with("/text.md") || lower.ends_with("/text.txt")
+        } else {
+            [".md", ".markdown", ".html", ".htm", ".txt"].iter().any(|e| lower.ends_with(e))
+        };
+        // Skip OS junk and anything inside hidden folders (.obsidian, __MACOSX, …).
+        if !is_note || path.split('/').any(|p| p.starts_with('.') || p == "__MACOSX") {
+            continue;
+        }
+        if vault.imported_item(source, path)?.is_some() {
+            sum.skipped += 1;
+            continue;
+        }
+        let Some(bytes) = src.read(path) else { continue };
+        let text = String::from_utf8_lossy(&bytes).replace("\r\n", "\n");
+
+        // Where this note lives: the bundle folder for TextBundles.
+        let (base_dir, file_stem, folder) = if in_bundle {
+            let bundle = &path[..path.rfind('/').unwrap_or(0)];
+            let parent = bundle.rfind('/').map(|i| &bundle[..i]).unwrap_or("");
+            let stem = bundle.rsplit('/').next().unwrap_or(bundle);
+            let stem = stem.rsplit_once('.').map(|(s, _)| s).unwrap_or(stem);
+            (bundle.to_string(), stem.to_string(), parent.to_string())
+        } else {
+            let dir = path.rfind('/').map(|i| &path[..i]).unwrap_or("");
+            let name = path.rsplit('/').next().unwrap_or(path);
+            let stem = name.rsplit_once('.').map(|(s, _)| s).unwrap_or(name);
+            (dir.to_string(), stem.to_string(), dir.to_string())
+        };
+
+        let (mut front, body) = split_front_matter(&text);
+        // pim's own TextBundles carry the original metadata in info.json.
+        let mut pim_fields: Option<Fields> = None;
+        if in_bundle {
+            if let Some(info) = src.read(&format!("{base_dir}/info.json")) {
+                if let Ok(v) = serde_json::from_slice::<Value>(&info) {
+                    if let Some(meta) = v.get("org.pim") {
+                        let s = |k: &str| meta.get(k).and_then(Value::as_str).map(str::to_string);
+                        let ms = |k: &str| meta.get(k).and_then(Value::as_u64);
+                        if let Some(t) = s("title") {
+                            front.insert("title".into(), t);
+                        }
+                        if let Some(c) = ms("created_ms") {
+                            front.insert("created_ms".into(), c.to_string());
+                        }
+                        if let Some(u) = ms("updated_ms") {
+                            front.insert("updated_ms".into(), u.to_string());
+                        }
+                        if let Some(tags) = meta.get("tags").and_then(Value::as_array) {
+                            let list: Vec<&str> = tags.iter().filter_map(Value::as_str).collect();
+                            front.insert("tags".into(), list.join("\n"));
+                        }
+                        pim_fields = meta.get("fields").and_then(|f| serde_json::from_value(f.clone()).ok());
+                    }
+                }
+            }
+        }
+        let is_html = lower.ends_with(".html") || lower.ends_with(".htm");
+        let html_body = if is_html {
+            body.to_string()
+        } else if lower.ends_with(".txt") {
+            body.lines().map(|l| format!("<p>{}</p>", esc(l))).collect::<String>()
+        } else {
+            markdown_to_html(body)
+        };
+
+        // Bring in pictures that the note references by relative path.
+        let mut images: HashMap<String, String> = HashMap::new();
+        for src_attr in img_sources(&html_body) {
+            if images.contains_key(&src_attr) {
+                continue;
+            }
+            match resolve_relative(&base_dir, &src_attr).and_then(|p| src.read(&p)) {
+                Some(data) if sniff(&data).1.starts_with("image/") => {
+                    let blob = vault.put_blob(&data)?;
+                    images.insert(src_attr, blob.0);
+                    sum.attachments += 1;
+                }
+                _ => sum.missing += 1,
+            }
+        }
+        let opts = HtmlOptions { image_sources: Some(&images), ..Default::default() };
+        let mut doc = html::from_html(&html_body, &opts, None);
+        // Linked non-image files (PDFs, …) next to the note become attachments.
+        attach_linked_files(vault, src, &base_dir, &mut doc, &mut sum)?;
+
+        // Title: front matter, else a leading # heading, else the HTML <title>, else the file name.
+        let mut title = front.get("title").cloned().unwrap_or_default();
+        if title.is_empty() {
+            if let Some(Block::Heading { level: 1, content }) = doc.blocks.first() {
+                title = content.iter().map(|s| s.text.as_str()).collect::<String>().trim().to_string();
+                doc.blocks.remove(0);
+            } else if is_html {
+                title = html_title(&html_body).unwrap_or_default();
+            }
+        } else if let Some(Block::Heading { content, .. }) = doc.blocks.first() {
+            // Many exporters repeat the title as the first heading.
+            if content.iter().map(|s| s.text.as_str()).collect::<String>().trim() == title.trim() {
+                doc.blocks.remove(0);
+            }
+        }
+        if title.is_empty() {
+            title = file_stem.clone();
+        }
+
+        let mut item = Item::new(Section::Note, title.trim());
+        item.body = doc;
+        let mut tags: BTreeSet<String> = front_list(&front, "tags").into_iter().collect();
+        if !folder.is_empty() {
+            tags.insert(folder.clone());
+        }
+        if let Some(nb) = front.get("notebook").filter(|s| !s.is_empty()) {
+            tags.insert(nb.clone());
+        }
+        for nb in front_list(&front, "notebooks") {
+            tags.insert(nb);
+        }
+        item.tags = tags.into_iter().collect();
+        item.fields = match pim_fields {
+            Some(f @ Fields::Note { .. }) => f,
+            _ => Fields::Note {
+                notebook: None,
+                pinned: front_bool(&front, "pinned"),
+                favorite: front_bool(&front, "favorite") || front_bool(&front, "favourite"),
+            },
+        };
+        let ms_key = |k: &str| front.get(k).and_then(|v| v.parse::<u64>().ok());
+        let created = ms_key("created_ms").or_else(|| {
+            ["created_at", "created", "date", "dateCreated"].iter().find_map(|k| front.get(*k)).and_then(|s| parse_iso(s))
+        });
+        let updated = ms_key("updated_ms")
+            .or_else(|| {
+                ["updated_at", "updated", "modified", "dateEdited", "lastmod"]
+                    .iter()
+                    .find_map(|k| front.get(*k))
+                    .and_then(|s| parse_iso(s))
+            })
+            .or_else(|| Some(src.modified_ms(path)).filter(|m| *m > 0));
+        set_times(&mut item, created.or(updated), updated.or(created));
+        if vault.put_imported(&mut item, source, path)? {
+            sum.imported += 1;
+        } else {
+            sum.skipped += 1;
+        }
+    }
+    if sum.imported + sum.skipped == 0 {
+        return Err(Error::BadFile(
+            "No notes found (looked for .md, .markdown, .html, .htm and .txt files).".to_string(),
+        ));
+    }
+    Ok(sum)
+}
+
+/// Paragraphs that are only a link to a local, non-image file become File
+/// blocks with the file's bytes.
+fn attach_linked_files(vault: &mut Vault, src: &mut Source, base: &str, doc: &mut RichDoc, sum: &mut Summary) -> Result<()> {
+    for b in doc.blocks.iter_mut() {
+        let Block::Paragraph { content } = b else { continue };
+        let solid: Vec<&Span> = content.iter().filter(|s| !s.text.trim().is_empty()).collect();
+        let [only] = solid.as_slice() else { continue };
+        let Some(href) = only.marks.link.as_deref() else { continue };
+        if href.contains("://") || href.starts_with('#') || href.starts_with("mailto:") {
+            continue;
+        }
+        let Some(path) = resolve_relative(base, href) else { continue };
+        let lower = path.to_lowercase();
+        if [".md", ".markdown", ".html", ".htm", ".txt"].iter().any(|e| lower.ends_with(e)) {
+            continue; // a link to another note, not an attachment
+        }
+        if let Some(data) = src.read(&path) {
+            let name = path.rsplit('/').next().unwrap_or(&path).to_string();
+            let blob = vault.put_blob(&data)?;
+            sum.attachments += 1;
+            *b = Block::File { blob, name };
+        }
+    }
+    Ok(())
+}
+
+fn markdown_to_html(md: &str) -> String {
+    use pulldown_cmark::{html, Options, Parser};
+    let mut opts = Options::empty();
+    opts.insert(Options::ENABLE_TABLES);
+    opts.insert(Options::ENABLE_STRIKETHROUGH);
+    opts.insert(Options::ENABLE_TASKLISTS);
+    opts.insert(Options::ENABLE_FOOTNOTES);
+    let mut out = String::new();
+    html::push_html(&mut out, Parser::new_ext(&highlight_syntax(md), opts));
+    out
+}
+
+/// `==text==` (Obsidian/Bear/Anchor highlight) → `<mark>text</mark>`, outside
+/// code spans and fenced blocks.
+fn highlight_syntax(md: &str) -> String {
+    let mut out = String::with_capacity(md.len());
+    let mut in_fence = false;
+    for line in md.split_inclusive('\n') {
+        let t = line.trim_start();
+        if t.starts_with("```") || t.starts_with("~~~") {
+            in_fence = !in_fence;
+        }
+        if in_fence || !line.contains("==") {
+            out.push_str(line);
+            continue;
+        }
+        let mut in_code = false;
+        let mut open = false;
+        let chars: Vec<char> = line.chars().collect();
+        let mut i = 0;
+        while i < chars.len() {
+            let c = chars[i];
+            if c == '`' {
+                in_code = !in_code;
+            }
+            if !in_code && c == '=' && chars.get(i + 1) == Some(&'=') {
+                let next = chars.get(i + 2).copied();
+                let prev = if i > 0 { Some(chars[i - 1]) } else { None };
+                if !open && next.is_some_and(|n| !n.is_whitespace() && n != '=') {
+                    out.push_str("<mark>");
+                    open = true;
+                    i += 2;
+                    continue;
+                }
+                if open && prev.is_some_and(|p| !p.is_whitespace()) {
+                    out.push_str("</mark>");
+                    open = false;
+                    i += 2;
+                    continue;
+                }
+            }
+            out.push(c);
+            i += 1;
+        }
+    }
+    out
+}
+
+fn img_sources(html: &str) -> Vec<String> {
+    let doc = scraper::Html::parse_fragment(html);
+    let sel = scraper::Selector::parse("img[src]").expect("valid selector");
+    doc.select(&sel).filter_map(|e| e.value().attr("src").map(str::to_string)).collect()
+}
+
+fn html_title(html: &str) -> Option<String> {
+    let doc = scraper::Html::parse_document(html);
+    let sel = scraper::Selector::parse("title").expect("valid selector");
+    doc.select(&sel).next().map(|t| t.text().collect::<String>().trim().to_string()).filter(|t| !t.is_empty())
+}
+
+/// `src`/`href` relative to the note's folder → path inside the export.
+/// Rejects anything that would leave the export (`..` past the root, absolute
+/// paths, URLs) and percent-decodes.
+fn resolve_relative(base: &str, reference: &str) -> Option<String> {
+    let r = reference.split(['#', '?']).next()?.trim();
+    let r = r.trim_start_matches('<').trim_end_matches('>');
+    if r.is_empty() || r.contains("://") || r.starts_with('/') || r.starts_with("data:") {
+        return None;
+    }
+    let r = percent_decode(r);
+    let mut parts: Vec<&str> = if base.is_empty() { Vec::new() } else { base.split('/').collect() };
+    for seg in r.split('/') {
+        match seg {
+            "" | "." => {}
+            ".." => {
+                parts.pop()?;
+            }
+            s => parts.push(s),
+        }
+    }
+    Some(parts.join("/"))
+}
+
+fn percent_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' && i + 2 < b.len() {
+            if let Ok(v) = u8::from_str_radix(std::str::from_utf8(&b[i + 1..i + 3]).unwrap_or("zz"), 16) {
+                out.push(v);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Splits `---\nkey: value\n---\n` front matter from the body. Understands
+/// the simple YAML exporters write: `key: value`, `key: [a, b]`, and
+/// `key:` followed by `  - item` lines. Lists are stored newline-joined.
+fn split_front_matter(text: &str) -> (HashMap<String, String>, &str) {
+    let mut map = HashMap::new();
+    let t = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let Some(rest) = t.strip_prefix("---\n") else { return (map, t) };
+    let Some(end) = rest.find("\n---\n").map(|i| (i, i + 5)).or_else(|| {
+        rest.strip_suffix("\n---").map(|r| (r.len(), rest.len()))
+    }) else {
+        return (map, t);
+    };
+    let (yaml, body) = (&rest[..end.0], &rest[end.1..]);
+    let mut current_list: Option<String> = None;
+    for line in yaml.lines() {
+        if let Some(item) = line.trim_start().strip_prefix("- ") {
+            if let Some(k) = &current_list {
+                let e: &mut String = map.entry(k.clone()).or_default();
+                if !e.is_empty() {
+                    e.push('\n');
+                }
+                e.push_str(unquote(item.trim()));
+            }
+            continue;
+        }
+        let Some((k, v)) = line.split_once(':') else { continue };
+        if line.starts_with([' ', '\t']) {
+            continue;
+        }
+        let (k, v) = (k.trim().to_string(), v.trim());
+        if v.is_empty() {
+            current_list = Some(k);
+            continue;
+        }
+        current_list = None;
+        let value = if let Some(inner) = v.strip_prefix('[').and_then(|x| x.strip_suffix(']')) {
+            inner.split(',').map(|x| unquote(x.trim()).to_string()).filter(|x| !x.is_empty()).collect::<Vec<_>>().join("\n")
+        } else {
+            unquote(v).to_string()
+        };
+        map.insert(k, value);
+    }
+    (map, body)
+}
+
+fn unquote(s: &str) -> &str {
+    s.strip_prefix('"')
+        .and_then(|x| x.strip_suffix('"'))
+        .or_else(|| s.strip_prefix('\'').and_then(|x| x.strip_suffix('\'')))
+        .unwrap_or(s)
+}
+
+fn front_list(front: &HashMap<String, String>, key: &str) -> Vec<String> {
+    front
+        .get(key)
+        .map(|v| v.lines().map(|l| l.trim().trim_start_matches('#').to_string()).filter(|l| !l.is_empty()).collect())
+        .unwrap_or_default()
+}
+
+fn front_bool(front: &HashMap<String, String>, key: &str) -> bool {
+    front.get(key).is_some_and(|v| v.eq_ignore_ascii_case("true") || v == "yes" || v == "1")
+}
+
+fn esc(s: &str) -> String {
+    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+}
+
+// ───────────────────────────── pim backup ─────────────────────────────
+
+#[derive(Deserialize)]
+struct BackupFile {
+    format: String,
+    items: Vec<Item>,
+}
+
+fn backup(vault: &mut Vault, src: &mut Source) -> Result<Summary> {
+    let data = src
+        .read("pim-export.json")
+        .ok_or_else(|| Error::BadFile("This isn't a pim backup (no pim-export.json inside).".to_string()))?;
+    let file: BackupFile = serde_json::from_slice(&data)?;
+    if file.format != crate::export::BACKUP_FORMAT {
+        return Err(Error::BadFile(format!("Unexpected pim backup format \"{}\".", file.format)));
+    }
+    let mut sum = Summary::default();
+    for mut item in file.items {
+        let original = item.id.to_string();
+        if vault.imported_item("pim-backup", &original)?.is_some() || vault.get(item.id).is_ok() {
+            sum.skipped += 1; // already here (same vault, or restored before)
+            continue;
+        }
+        for b in &item.body.blocks {
+            if let Block::Image { blob, .. } | Block::File { blob, .. } = b {
+                if vault.get_blob(blob).is_ok() {
+                    continue;
+                }
+                match src.read(&format!("attachments/{}", blob.0)) {
+                    Some(bytes) => {
+                        // put_blob checks nothing about the name; verify the hash here.
+                        let stored: BlobRef = vault.put_blob(&bytes)?;
+                        if stored != *blob {
+                            sum.missing += 1;
+                        } else {
+                            sum.attachments += 1;
+                        }
+                    }
+                    None => sum.missing += 1,
+                }
+            }
+        }
+        item.deleted = false;
+        if vault.put_imported(&mut item, "pim-backup", &original)? {
+            sum.imported += 1;
+        }
+    }
+    Ok(sum)
+}
+
+// ───────────────────────────── time ─────────────────────────────
+
+fn set_times(item: &mut Item, created: Option<u64>, updated: Option<u64>) {
+    if let Some(c) = created {
+        item.created = Hlc { millis: c, counter: 0 };
+    }
+    if let Some(u) = updated.or(created) {
+        item.updated = Hlc { millis: u.max(item.created.millis), counter: 0 };
+    }
+}
+
+/// ISO-8601 / RFC 3339 date or date-time → Unix milliseconds (UTC).
+/// Accepts `2026-11-01`, `2026-11-01T12:34:56Z`, `2026-11-01 12:34:56.789+02:00`.
+pub fn parse_iso(s: &str) -> Option<u64> {
+    let s = s.trim();
+    let num = |a: usize, b: usize| s.get(a..b)?.parse::<i64>().ok();
+    let (y, mo, d) = (num(0, 4)?, num(5, 7)?, num(8, 10)?);
+    if s.as_bytes().get(4) != Some(&b'-') || !(1..=12).contains(&mo) || !(1..=31).contains(&d) {
+        return None;
+    }
+    let mut ms = civil_to_ms(y, mo, d);
+    if s.len() >= 16 && matches!(s.as_bytes()[10], b'T' | b't' | b' ') {
+        let (h, mi) = (num(11, 13)?, num(14, 16)?);
+        let sec = num(17, 19).unwrap_or(0);
+        ms += ((h * 3600 + mi * 60 + sec) * 1000) as u64;
+        let mut rest = s.get(19..).unwrap_or("");
+        if let Some(frac) = rest.strip_prefix('.') {
+            let digits: String = frac.chars().take_while(char::is_ascii_digit).collect();
+            let frac_ms = format!("{digits:0<3}")[..3].parse::<u64>().unwrap_or(0);
+            ms += frac_ms;
+            rest = &frac[digits.len()..];
+        }
+        if let Some(sign @ ('+' | '-')) = rest.chars().next() {
+            let off = rest[1..].replace(':', "");
+            let oh = off.get(0..2).and_then(|x| x.parse::<i64>().ok()).unwrap_or(0);
+            let om = off.get(2..4).and_then(|x| x.parse::<i64>().ok()).unwrap_or(0);
+            let delta = (oh * 3600 + om * 60) * 1000;
+            ms = if sign == '+' { ms.checked_sub(delta as u64)? } else { ms + delta as u64 };
+        }
+    }
+    Some(ms)
+}
+
+/// Days-from-civil (proleptic Gregorian) → Unix ms at midnight UTC.
+fn civil_to_ms(y: i64, m: i64, d: i64) -> u64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let mp = (m + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    (days.max(0) as u64) * 86_400_000
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::crypto::KdfParams;
+    use crate::export::{self, Format};
+    use std::io::Write;
+
+    const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x01\0\0\0\x01\x08\x06\0\0\0\x1f\x15\xc4\x89\0\0\0\rIDATx\x9cc\xf8\xcf\xc0\xf0\x1f\0\x05\0\x01\xff\x89\x99=\x1d\0\0\0\0IEND\xaeB`\x82";
+
+    fn vault(name: &str) -> (PathBuf, Vault) {
+        let dir = std::env::temp_dir().join(format!("pim-import-{name}-{}", uuid::Uuid::now_v7()));
+        let v = Vault::create_with_kdf(dir.join("vault"), "test-password", KdfParams::insecure_for_tests()).unwrap();
+        (dir, v)
+    }
+
+    fn make_zip(path: &Path, files: &[(&str, &[u8])]) {
+        let mut z = zip::ZipWriter::new(std::fs::File::create(path).unwrap());
+        for (name, data) in files {
+            z.start_file(*name, zip::write::SimpleFileOptions::default()).unwrap();
+            z.write_all(data).unwrap();
+        }
+        z.finish().unwrap();
+    }
+
+    fn text(i: &Inline) -> String {
+        i.iter().map(|s| s.text.as_str()).collect()
+    }
+
+    // Field names and value shapes as written by Anchor's export-manifest.util.js.
+    fn anchor_manifest() -> String {
+        serde_json::json!({
+            "format": "anchor-export", "version": 1, "exportedAt": "2026-12-20T10:00:00.000Z",
+            "server": {"version": "0.18.0"}, "user": {"id": "u1", "email": "x@example.com"},
+            "counts": {"notes": 4, "tags": 2, "attachments": 2},
+            "tags": [{"id": "t1", "name": "groceries", "color": null}, {"id": "t2", "name": "home", "color": "#f00"}],
+            "notes": [
+                {
+                    "id": "n1", "origin": "owned", "title": "Shopping",
+                    "content": serde_json::json!({"ops": [
+                        {"insert": "Weekly list"}, {"insert": "\n", "attributes": {"header": 2}},
+                        {"insert": "Milk"}, {"insert": "\n", "attributes": {"list": "unchecked"}},
+                        {"insert": "Eggs"}, {"insert": "\n", "attributes": {"list": "checked"}},
+                        {"insert": "Large"}, {"insert": "\n", "attributes": {"list": "unchecked", "indent": 1}},
+                        {"insert": "plain "}, {"insert": "bold", "attributes": {"bold": true}},
+                        {"insert": " "}, {"insert": "hl", "attributes": {"highlight": "green"}},
+                        {"insert": " "}, {"insert": "site", "attributes": {"link": "https://example.com"}},
+                        {"insert": "\n"},
+                        {"insert": "let x = 1;"}, {"insert": "\n", "attributes": {"code-block": true}},
+                        {"insert": "x += 1;"}, {"insert": "\n", "attributes": {"code-block": true}},
+                        {"insert": "wise words"}, {"insert": "\n", "attributes": {"blockquote": true}}
+                    ]}).to_string(),
+                    "state": "active", "isArchived": false, "isPinned": true, "background": "color_yellow",
+                    "tagIds": ["t1", "t2"], "createdAt": "2026-11-01T08:30:00.000Z", "updatedAt": "2026-11-02T09:00:00.000Z",
+                    "attachments": [
+                        {"id": "a2", "type": "audio", "originalFilename": "memo.m4a", "mimeType": "audio/mp4",
+                         "fileSize": 5, "position": 1, "archivePath": "attachments/n1/a2.m4a"},
+                        {"id": "a1", "type": "image", "originalFilename": "receipt.png", "mimeType": "image/png",
+                         "fileSize": 70, "position": 0, "archivePath": "attachments/n1/a1.png"}
+                    ],
+                    "reminder": {"remindAt": "2026-11-05T09:00:00.000Z", "recurrence": null}
+                },
+                {"id": "n2", "origin": "owned", "title": "Old idea", "content": null, "state": "active",
+                 "isArchived": true, "isPinned": false, "background": "pattern_dots", "tagIds": [],
+                 "createdAt": "2025-01-01T00:00:00.000Z", "updatedAt": "2025-01-01T00:00:00.000Z", "attachments": []},
+                {"id": "n3", "origin": "owned", "title": "Deleted", "content": null, "state": "trashed",
+                 "isArchived": false, "isPinned": false, "background": null, "tagIds": [],
+                 "createdAt": "2025-01-01T00:00:00.000Z", "updatedAt": "2025-01-01T00:00:00.000Z", "attachments": []},
+                {"id": "n4", "origin": "shared", "title": "From a friend", "content": "just text\nsecond line",
+                 "state": "active", "isArchived": false, "isPinned": false, "background": "color_dark_blue", "tagIds": [],
+                 "createdAt": "2026-06-01T00:00:00.000Z", "updatedAt": "2026-06-01T00:00:00.000Z",
+                 "attachments": [{"id": "a3", "type": "image", "originalFilename": "gone.png", "mimeType": "image/png",
+                                  "fileSize": 1, "position": 0, "archivePath": "attachments/n4/a3.png"}]}
+            ],
+            "warnings": []
+        })
+        .to_string()
+    }
+
+    #[test]
+    fn anchor_export() {
+        let (dir, mut v) = vault("anchor");
+        let zip = dir.join("anchor-export-2026-12-20.zip");
+        let manifest = anchor_manifest();
+        make_zip(&zip, &[("manifest.json", manifest.as_bytes()), ("attachments/n1/a1.png", PNG), ("attachments/n1/a2.m4a", b"audio")]);
+
+        let s = import(&mut v, Kind::Anchor, &zip).unwrap();
+        assert_eq!((s.imported, s.skipped, s.trashed, s.attachments, s.missing), (3, 0, 1, 2, 1), "{s:?}");
+        assert_eq!(s.notes.len(), 1, "reminder note: {s:?}");
+
+        let memos = v.list(Section::Memo, false).unwrap();
+        let shop = memos.iter().find(|m| m.title == "Shopping").unwrap();
+        assert_eq!(shop.fields, Fields::Memo { color: Some("yellow".into()), pinned: true, archived: false });
+        assert_eq!(shop.tags, vec!["groceries", "home"]);
+        assert_eq!(shop.created.millis, parse_iso("2026-11-01T08:30:00Z").unwrap());
+        assert_eq!(shop.updated.millis, parse_iso("2026-11-02T09:00:00Z").unwrap());
+        let b = &shop.body.blocks;
+        assert!(matches!(&b[0], Block::Heading { level: 2, content } if text(content) == "Weekly list"));
+        assert!(matches!(&b[1], Block::Check { indent: 0, checked: false, content } if text(content) == "Milk"));
+        assert!(matches!(&b[2], Block::Check { checked: true, .. }));
+        assert!(matches!(&b[3], Block::Check { indent: 1, checked: false, .. }));
+        let Block::Paragraph { content } = &b[4] else { panic!("{:?}", b[4]) };
+        assert!(content.iter().any(|s| s.text == "bold" && s.marks.bold));
+        assert!(content.iter().any(|s| s.text == "hl" && s.marks.highlight.as_deref() == Some("#c8f7c5")));
+        assert!(content.iter().any(|s| s.text == "site" && s.marks.link.as_deref() == Some("https://example.com")));
+        assert!(matches!(&b[5], Block::Code { text, .. } if text == "let x = 1;\nx += 1;"));
+        assert!(matches!(&b[6], Block::Quote { content } if text(content) == "wise words"));
+        // attachments in position order: image first, then the audio file
+        assert!(matches!(&b[7], Block::Image { alt, .. } if alt == "receipt.png"));
+        assert!(matches!(&b[8], Block::File { name, .. } if name == "memo.m4a"));
+        if let Block::Image { blob, .. } = &b[7] {
+            assert_eq!(v.get_blob(blob).unwrap(), PNG);
+        }
+
+        let old = memos.iter().find(|m| m.title == "Old idea").unwrap();
+        assert_eq!(old.fields, Fields::Memo { color: None, pinned: false, archived: true });
+        let shared = memos.iter().find(|m| m.title == "From a friend").unwrap();
+        assert_eq!(shared.tags, vec!["shared"]);
+        assert!(matches!(&shared.fields, Fields::Memo { color: Some(c), .. } if c == "darkblue"));
+        assert_eq!(shared.body.blocks.len(), 2); // plain-text content, missing picture left out
+
+        // Importing again adds nothing.
+        let again = import(&mut v, Kind::Anchor, &zip).unwrap();
+        assert_eq!((again.imported, again.skipped), (0, 3));
+        assert_eq!(v.list(Section::Memo, false).unwrap().len(), 3);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn markdown_and_notesnook_files() {
+        let (dir, mut v) = vault("md");
+        let zip = dir.join("notesnook-export.zip");
+        let plan = "---\ntitle: \"Project plan\"\ncreated_at: 2026-10-01T12:00:00+02:00\nupdated_at: 2026-10-03T08:00:00Z\npinned: true\nfavorite: false\ntags:\n  - work\n  - \"q4\"\n---\n\n# Project plan\n\nSome ==important== text and **bold**.\n\n- [ ] open task\n- [x] done task\n\n| A | B |\n|---|---|\n| 1 | 2 |\n\n```rust\nfn main() {}\n```\n\n![diagram](attachments/pic%20one.png)\n\n![evil](../../etc/passwd)\n\n[spec.pdf](attachments/spec.pdf)\n";
+        let tiptap = r#"<!doctype html><html><head><title>Checklist page</title></head><body>
+<ul data-type="taskList"><li data-type="taskItem" data-checked="true"><label><input type="checkbox" checked></label><div><p>Wash car</p></div></li>
+<li data-type="taskItem" data-checked="false"><label><input type="checkbox"></label><div><p>Buy wax</p></div></li></ul>
+<p>Note with <mark>marker</mark>.</p></body></html>"#;
+        make_zip(
+            &zip,
+            &[
+                ("Work/Project plan.md", plan.as_bytes()),
+                ("Work/attachments/pic one.png", PNG),
+                ("Work/attachments/spec.pdf", b"%PDF-1.4 spec"),
+                ("Home/Car.html", tiptap.as_bytes()),
+                ("Loose thoughts.txt", b"line one\nline two"),
+                (".obsidian/workspace.md", b"# not a note"),
+                ("__MACOSX/Work/._Project plan.md", b"junk"),
+            ],
+        );
+        let s = import(&mut v, Kind::Notesnook, &zip).unwrap();
+        assert_eq!((s.imported, s.attachments, s.missing), (3, 2, 1), "{s:?}");
+
+        let notes = v.list(Section::Note, false).unwrap();
+        let plan = notes.iter().find(|n| n.title == "Project plan").unwrap();
+        assert_eq!(plan.tags, vec!["Work", "q4", "work"]);
+        assert_eq!(plan.fields, Fields::Note { notebook: None, pinned: true, favorite: false });
+        assert_eq!(plan.created.millis, parse_iso("2026-10-01T10:00:00Z").unwrap());
+        assert_eq!(plan.updated.millis, parse_iso("2026-10-03T08:00:00Z").unwrap());
+        let b = &plan.body.blocks;
+        assert!(!matches!(&b[0], Block::Heading { .. }), "duplicate title heading removed: {b:?}");
+        let Block::Paragraph { content } = &b[0] else { panic!("{b:?}") };
+        assert!(content.iter().any(|s| s.text == "important" && s.marks.highlight.is_some()));
+        assert!(b.iter().any(|x| matches!(x, Block::Check { checked: false, content, .. } if text(content) == "open task")));
+        assert!(b.iter().any(|x| matches!(x, Block::Check { checked: true, content, .. } if text(content) == "done task")));
+        assert!(b.iter().any(|x| matches!(x, Block::Table { header_row: true, .. })));
+        assert!(b.iter().any(|x| matches!(x, Block::Code { language: Some(l), text } if l == "rust" && text == "fn main() {}")));
+        assert!(b.iter().any(|x| matches!(x, Block::Image { alt, .. } if alt == "diagram")));
+        assert!(b.iter().any(|x| matches!(x, Block::File { name, .. } if name == "spec.pdf")));
+        assert!(!b.iter().any(|x| matches!(x, Block::Image { alt, .. } if alt == "evil")));
+
+        let car = notes.iter().find(|n| n.title == "Checklist page").unwrap();
+        assert_eq!(car.tags, vec!["Home"]);
+        assert!(matches!(&car.body.blocks[0], Block::Check { checked: true, content, .. } if text(content) == "Wash car"));
+        assert!(matches!(&car.body.blocks[1], Block::Check { checked: false, content, .. } if text(content) == "Buy wax"));
+
+        let loose = notes.iter().find(|n| n.title == "Loose thoughts").unwrap();
+        assert_eq!(loose.body.blocks.len(), 2);
+
+        assert_eq!(import(&mut v, Kind::Notesnook, &zip).unwrap().skipped, 3);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn folder_import_ignores_symlinks_and_escapes() {
+        let (dir, mut v) = vault("folder");
+        let root = dir.join("notes");
+        std::fs::create_dir_all(root.join("sub")).unwrap();
+        std::fs::write(root.join("sub/a.md"), "# A\n\n![x](../../secret.png)\n").unwrap();
+        std::fs::write(dir.join("secret.png"), PNG).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(dir.join("secret.png"), root.join("link.png")).unwrap();
+        std::fs::write(root.join("b.md"), "![y](link.png)\n").unwrap();
+        let s = import(&mut v, Kind::Markdown, &root).unwrap();
+        assert_eq!((s.imported, s.attachments, s.missing), (2, 0, 2), "{s:?}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    fn sample_vault_items(v: &mut Vault) -> Item {
+        let img = v.put_blob(PNG).unwrap();
+        let mut target = Item::new(Section::Note, "Target");
+        v.put(&mut target).unwrap();
+        let mut n = Item::new(Section::Note, "Rich");
+        n.tags = vec!["t".into()];
+        n.fields = Fields::Note { notebook: None, pinned: true, favorite: true };
+        n.body = RichDoc {
+            blocks: vec![
+                Block::Heading { level: 2, content: vec![Span::plain("Head")] },
+                Block::Paragraph {
+                    content: vec![
+                        Span::plain("see "),
+                        Span { text: "target".into(), marks: Marks { link: Some(target.link().to_string()), ..Default::default() } },
+                    ],
+                },
+                Block::Check { indent: 0, checked: true, content: vec![Span::plain("done")] },
+                Block::Image { blob: img, alt: "pic".into(), width: None },
+            ],
+        };
+        v.put(&mut n).unwrap();
+        n
+    }
+
+    #[test]
+    fn pim_markdown_export_reimports() {
+        let (dir, mut a) = vault("rt-md");
+        sample_vault_items(&mut a);
+        let zip = dir.join("notes.zip");
+        export::export(&a, Some(Section::Note), Format::Markdown, &zip).unwrap();
+        let mut b = Vault::create_with_kdf(dir.join("b"), "test-password", KdfParams::insecure_for_tests()).unwrap();
+        let s = import(&mut b, Kind::Markdown, &zip).unwrap();
+        assert_eq!((s.imported, s.attachments, s.missing), (2, 1, 0), "{s:?}");
+        let rich = b.list(Section::Note, false).unwrap().into_iter().find(|n| n.title == "Rich").unwrap();
+        let orig = a.list(Section::Note, false).unwrap().into_iter().find(|n| n.title == "Rich").unwrap();
+        assert_eq!((rich.created.millis, rich.updated.millis), (orig.created.millis, orig.updated.millis));
+        assert_eq!(rich.tags, vec!["t"]);
+        assert_eq!(rich.fields, orig.fields);
+        assert!(matches!(&rich.body.blocks[0], Block::Heading { level: 2, .. }), "{:?}", rich.body.blocks);
+        assert!(rich.body.blocks.iter().any(|x| matches!(x, Block::Check { checked: true, .. })));
+        assert!(rich.body.blocks.iter().any(|x| matches!(x, Block::Image { .. })));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn pim_backup_restores_losslessly() {
+        let (dir, mut a) = vault("rt-backup");
+        let n = sample_vault_items(&mut a);
+        let zip = dir.join("backup.zip");
+        export::export(&a, None, Format::Backup, &zip).unwrap();
+        let mut b = Vault::create_with_kdf(dir.join("b"), "test-password", KdfParams::insecure_for_tests()).unwrap();
+        let s = import(&mut b, Kind::Backup, &zip).unwrap();
+        assert_eq!((s.imported, s.attachments, s.missing), (2, 1, 0), "{s:?}");
+        let restored = b.get(n.id).unwrap();
+        assert_eq!(restored.body, n.body);
+        assert_eq!(restored.tags, n.tags);
+        assert_eq!(b.backlinks(n.body.link_targets()[0].rsplit('/').next().unwrap().parse().unwrap()).unwrap().len(), 1);
+        // Same backup again, or into the original vault: nothing duplicated.
+        assert_eq!(import(&mut b, Kind::Backup, &zip).unwrap().skipped, 2);
+        assert_eq!(import(&mut a, Kind::Backup, &zip).unwrap().skipped, 2);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn iso_dates() {
+        assert_eq!(parse_iso("1970-01-01"), Some(0));
+        assert_eq!(parse_iso("2026-12-20T00:00:00Z"), Some(1_797_724_800_000));
+        assert_eq!(parse_iso("2026-12-20T02:00:00+02:00"), Some(1_797_724_800_000));
+        assert_eq!(parse_iso("2026-12-20 00:00:00.250"), Some(1_797_724_800_250));
+        assert_eq!(parse_iso("not a date"), None);
+        assert_eq!(resolve_relative("a/b", "../c%20d.png"), Some("a/c d.png".into()));
+        assert_eq!(resolve_relative("a", "../../x"), None);
+        assert_eq!(resolve_relative("a", "https://x/y.png"), None);
+    }
+}

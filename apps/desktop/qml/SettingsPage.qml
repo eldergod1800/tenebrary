@@ -21,12 +21,18 @@ Kirigami.ScrollablePage {
             wrapMode: Text.Wrap
         }
 
-        Kirigami.Separator { Kirigami.FormData.isSection: true; Kirigami.FormData.label: qsTr("Export") }
+        Kirigami.Separator { Kirigami.FormData.isSection: true; Kirigami.FormData.label: qsTr("Export and import") }
         Controls.Button {
             Kirigami.FormData.label: qsTr("Whole vault:")
             icon.name: "document-export"
             text: qsTr("Back up everything…")
             onClicked: exportDialog.open()
+        }
+        Controls.Button {
+            Kirigami.FormData.label: qsTr("Other apps:")
+            icon.name: "document-import"
+            text: qsTr("Import…")
+            onClicked: importDialog.open()
         }
 
         Kirigami.Separator { Kirigami.FormData.isSection: true; Kirigami.FormData.label: qsTr("Change password") }
@@ -55,6 +61,12 @@ Kirigami.ScrollablePage {
             Layout.fillWidth: true
             visible: text.length > 0
         }
+    }
+
+    ImportDialog {
+        id: importDialog
+        backend: page.backend
+        onFinished: message => applicationWindow().showPassiveNotification(message, "long")
     }
 
     ExportDialog {

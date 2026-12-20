@@ -32,6 +32,7 @@ Kirigami.ScrollablePage {
     }
 
     function openExport() { exportDialog.open() }
+    function openImport(kind) { importDialog.kind = kind; importDialog.open() }
 
     function newNote() {
         const id = backend.createItem("note", "")
@@ -63,8 +64,20 @@ Kirigami.ScrollablePage {
             text: qsTr("Export…")
             displayHint: Kirigami.DisplayHint.AlwaysHide
             onTriggered: exportDialog.open()
+        },
+        Kirigami.Action {
+            icon.name: "document-import"
+            text: qsTr("Import…")
+            displayHint: Kirigami.DisplayHint.AlwaysHide
+            onTriggered: { importDialog.kind = "notesnook"; importDialog.open() }
         }
     ]
+
+    ImportDialog {
+        id: importDialog
+        backend: page.backend
+        onFinished: message => applicationWindow().showPassiveNotification(message, "long")
+    }
 
     ExportDialog {
         id: exportDialog

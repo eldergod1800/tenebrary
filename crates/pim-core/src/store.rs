@@ -55,6 +55,14 @@ CREATE TABLE IF NOT EXISTS links (
     PRIMARY KEY (src, dst)
 );
 CREATE INDEX IF NOT EXISTS links_dst ON links(dst);
+-- Items brought in by an importer, so importing the same export twice
+-- doesn't create duplicates. source = 'anchor', 'notesnook', 'markdown', ...
+CREATE TABLE IF NOT EXISTS imports (
+    source    TEXT NOT NULL,
+    source_id TEXT NOT NULL,
+    item_id   TEXT NOT NULL,
+    PRIMARY KEY (source, source_id)
+);
 ";
 
 impl Vault {
@@ -157,7 +165,40 @@ impl Vault {
     /// Inserts or replaces an item, stamping `updated` and refreshing its links.
     pub fn put(&mut self, item: &mut Item) -> Result<()> {
         item.updated = self.next_hlc();
-        let json = serde_json::to_string(&*item)?;
+        self.write(item, None)
+    }
+
+    /// Stores an item from an importer, keeping its original `created` and
+    /// `updated` times. Returns `false` (and stores nothing) when this
+    /// `(source, source_id)` was imported before and that item still exists.
+    pub fn put_imported(&mut self, item: &mut Item, source: &str, source_id: &str) -> Result<bool> {
+        if self.imported_item(source, source_id)?.is_some() {
+            return Ok(false);
+        }
+        if item.updated.millis == 0 {
+            item.updated = self.next_hlc();
+        }
+        self.write(item, Some((source, source_id)))?;
+        Ok(true)
+    }
+
+    /// The item an earlier import created for `(source, source_id)`, if it
+    /// still exists (in the trash counts; purged does not).
+    pub fn imported_item(&self, source: &str, source_id: &str) -> Result<Option<Uuid>> {
+        let id: Option<String> = self
+            .db
+            .query_row(
+                "SELECT i.item_id FROM imports i JOIN items t ON t.id = i.item_id
+                 WHERE i.source = ?1 AND i.source_id = ?2",
+                [source, source_id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        Ok(id.and_then(|s| Uuid::parse_str(&s).ok()))
+    }
+
+    fn write(&mut self, item: &Item, import: Option<(&str, &str)>) -> Result<()> {
+        let json = serde_json::to_string(item)?;
         let tx = self.db.transaction()?;
         tx.execute(
             "INSERT INTO items (id, section, updated_ms, updated_c, deleted, json)
@@ -173,6 +214,12 @@ impl Vault {
                 json
             ],
         )?;
+        if let Some((source, source_id)) = import {
+            tx.execute(
+                "INSERT OR REPLACE INTO imports (source, source_id, item_id) VALUES (?1, ?2, ?3)",
+                [source, source_id, &item.id.to_string()],
+            )?;
+        }
         tx.execute("DELETE FROM links WHERE src = ?1", [item.id.to_string()])?;
         if !item.deleted {
             for target in item.body.link_targets() {

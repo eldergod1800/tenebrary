@@ -172,7 +172,26 @@ QtObject {
                 t.check(t.app.globalDrawer.drawerOpen, "sidebar back after lock/unlock")
                 t.shot("09-export-dialog")
                 break
-            case 19:
+            case 19: {
+                const same = t.backend.importFrom("backup", t.outDir + "/export-all.zip")
+                t.check(same.indexOf("Imported 0 items.") === 0 && same.indexOf("3 items were already imported") > 0,
+                        "backup into same vault skips: " + same)
+                const md = t.backend.importFrom("markdown", t.outDir + "/export-notes.zip")
+                t.check(md.indexOf("Imported 1 note.") === 0, "markdown import: " + md)
+                const again = t.backend.importFrom("markdown", t.outDir + "/export-notes.zip")
+                t.check(again.indexOf("Imported 0 notes.") === 0, "markdown re-import skipped: " + again)
+                t.check(t.backend.importFrom("anchor", t.outDir + "/export-notes.zip") === ""
+                        && t.backend.lastError === "Import failed: This isn't an Anchor export (no manifest.json inside).",
+                        "wrong file for Anchor explained: " + t.backend.lastError)
+                const notes = JSON.parse(t.backend.listItems("note", "", false))
+                t.check(notes.length === 2, "imported note listed (" + notes.length + ")")
+                t.page().openImport("anchor")
+                break
+            }
+            case 20:
+                t.shot("10-import-dialog")
+                break
+            case 21:
                 t.log("DONE failures=" + t.failures)
                 Qt.exit(t.failures === 0 ? 0 : 1)
             }

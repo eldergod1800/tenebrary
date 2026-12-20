@@ -20,12 +20,31 @@ use crate::model::{BlobRef, Block, Inline, Marks, RichDoc, Span};
 pub struct HtmlOptions<'a> {
     /// Prefix put before a blob hash to make an `<img src>`.
     pub image_prefix: &'a str,
+    /// Importers: `<img src>` as written in the file → blob hash already
+    /// stored in the vault. When set, images not in the map are left out
+    /// (the importer counts them) instead of becoming broken references.
+    pub image_sources: Option<&'a std::collections::HashMap<String, String>>,
 }
 
 impl Default for HtmlOptions<'_> {
     fn default() -> Self {
-        HtmlOptions { image_prefix: "image://pim/" }
+        HtmlOptions { image_prefix: "image://pim/", image_sources: None }
     }
+}
+
+/// Named highlight colors other apps write (`<mark data-color="green">`).
+fn highlight_color(name: Option<&str>) -> String {
+    match name.unwrap_or("yellow") {
+        "green" => "#c8f7c5",
+        "blue" => "#c6e2ff",
+        "pink" => "#ffd1e6",
+        "purple" => "#e2d1ff",
+        "red" => "#ffc9c9",
+        "orange" => "#ffe0b2",
+        c if c.starts_with('#') => return c.to_string(),
+        _ => "#fff59d",
+    }
+    .to_string()
 }
 
 const FILE_SCHEME: &str = "pim-blob:";
@@ -403,6 +422,8 @@ impl Reader<'_> {
                     "u" | "ins" => m.underline = true,
                     "s" | "del" | "strike" => m.strike = true,
                     "code" | "tt" | "kbd" => m.code = true,
+                    "mark" => m.highlight = Some(highlight_color(e.attr("data-color"))),
+                    "input" => return, // task-list checkboxes are read by the list item
                     "a" => {
                         if let Some(h) = e.attr("href") {
                             m.link = Some(h.to_string());
@@ -432,7 +453,10 @@ impl Reader<'_> {
 
     fn image(&self, n: N) -> Option<Block> {
         let src = attr(n, "src")?;
-        let hash = src.strip_prefix(self.opts.image_prefix).unwrap_or(src);
+        let hash = match self.opts.image_sources {
+            Some(map) => map.get(src)?.as_str(),
+            None => src.strip_prefix(self.opts.image_prefix).unwrap_or(src),
+        };
         Some(Block::Image {
             blob: BlobRef(hash.to_string()),
             alt: attr(n, "alt").unwrap_or("").to_string(),
@@ -509,7 +533,20 @@ impl Reader<'_> {
                         text.push('\n');
                         text.push_str(&n_text(n));
                     }
-                    _ => out.push(Block::Code { language: None, text: n_text(n) }),
+                    _ => {
+                        // <pre><code class="language-rust"> (Markdown renderers, Notesnook)
+                        let language = n
+                            .children()
+                            .find(|c| tag(*c) == Some("code"))
+                            .and_then(|c| attr(c, "class"))
+                            .and_then(|cl| cl.split_whitespace().find_map(|x| x.strip_prefix("language-")))
+                            .map(str::to_string);
+                        let mut text = n_text(n);
+                        if text.ends_with('\n') {
+                            text.pop();
+                        }
+                        out.push(Block::Code { language, text })
+                    }
                 }
             }
             "hr" => out.push(Block::Divider),
@@ -518,6 +555,8 @@ impl Reader<'_> {
                 let css = attr(n, "style").map(parse_css).unwrap_or_default();
                 let indent = css.list_indent.map(|i| i.saturating_sub(1)).unwrap_or(list_depth);
                 let numbered = name == "ol";
+                let task_list = attr(n, "data-type") == Some("taskList")
+                    || attr(n, "class").is_some_and(|c| c.split_whitespace().any(|x| x == "contains-task-list" || x == "checklist"));
                 for li in n.children().filter(|c| tag(*c) == Some("li")) {
                     let mut content = merge(text_only(self.pieces(li, true)));
                     // Qt pretty-prints a newline before a nested list.
@@ -529,10 +568,33 @@ impl Reader<'_> {
                         }
                     }
                     let class = attr(li, "class").unwrap_or("");
-                    out.push(if class.split_whitespace().any(|c| c == "checked") {
-                        Block::Check { indent, checked: true, content }
+                    // A checkbox <input> in the item, not inside a nested list.
+                    let input = li
+                        .descendants()
+                        .filter(|d| !d.ancestors().take_while(|a| a.id() != li.id()).any(|a| matches!(tag(a), Some("ul" | "ol"))))
+                        .find(|d| tag(*d) == Some("input") && attr(*d, "type") == Some("checkbox"));
+                    let checked = if class.split_whitespace().any(|c| c == "checked") {
+                        Some(true)
                     } else if class.split_whitespace().any(|c| c == "unchecked") {
-                        Block::Check { indent, checked: false, content }
+                        Some(false)
+                    } else if let Some(v) = attr(li, "data-checked") {
+                        Some(v == "true")
+                    } else if let Some(i) = input {
+                        Some(attr(i, "checked").is_some())
+                    } else if task_list || class.split_whitespace().any(|c| c == "task-list-item") {
+                        Some(false)
+                    } else {
+                        None
+                    };
+                    if let Some(first) = content.first_mut() {
+                        if checked.is_some() {
+                            // "[ ] " left after the checkbox in some renderers
+                            let t = first.text.trim_start().to_string();
+                            first.text = t;
+                        }
+                    }
+                    out.push(if let Some(checked) = checked {
+                        Block::Check { indent, checked, content }
                     } else if numbered {
                         Block::Numbered { indent, content }
                     } else {
@@ -544,10 +606,12 @@ impl Reader<'_> {
                 }
             }
             "table" => out.push(self.table(n)),
-            "html" | "body" | "section" | "article" | "main" | "tbody" | "thead" | "center" => {
+            "html" | "body" | "section" | "article" | "main" | "tbody" | "thead" | "center" | "figure" | "header"
+            | "footer" | "aside" | "nav" | "details" => {
                 self.children(n, out, list_depth)
             }
-            "head" | "style" | "script" | "meta" | "title" => {}
+            "head" | "style" | "script" | "meta" | "title" | "input" | "template" | "noscript" | "iframe" | "object"
+            | "embed" | "svg" | "canvas" | "form" | "button" | "select" | "textarea" => {}
             _ => self.paragraph(self.pieces(n, false), false, out),
         }
     }
@@ -598,19 +662,16 @@ impl Reader<'_> {
     fn table(&self, n: N) -> Block {
         let mut rows: Vec<Vec<Inline>> = Vec::new();
         let mut header_row = false;
-        let mut stack = vec![n];
+        // Rows in document order, directly in the table or in its
+        // thead/tbody/tfoot, never from a table nested in a cell.
         let mut trs = Vec::new();
-        while let Some(x) = stack.pop() {
-            for c in x.children().rev() {
-                match tag(c) {
-                    Some("tr") => trs.push(c),
-                    Some("tbody" | "thead" | "tfoot") => stack.push(c),
-                    _ => {}
-                }
+        for c in n.children() {
+            match tag(c) {
+                Some("tr") => trs.push(c),
+                Some("thead" | "tbody" | "tfoot") => trs.extend(c.children().filter(|r| tag(*r) == Some("tr"))),
+                _ => {}
             }
         }
-        trs.reverse();
-        // children().rev() + stack reverses order inside nested sections; sort by document position
         for (r, tr) in trs.into_iter().enumerate() {
             let mut row = Vec::new();
             let mut all_th = true;
@@ -928,6 +989,19 @@ mod tests {
         assert_eq!(m.size, Some(18.0));
         assert!(m.underline);
         assert!(matches!(&doc.blocks[1], Block::Table { rows, .. } if rows.len() == 2));
+    }
+
+    #[test]
+    fn table_with_thead_keeps_header_first() {
+        let doc = from_html(
+            "<table><thead><tr><th>A</th><th>B</th></tr></thead><tbody><tr><td>1</td><td>2</td></tr><tr><td>3</td><td>4</td></tr></tbody></table>",
+            &opts(),
+            None,
+        );
+        let Block::Table { header_row, rows, .. } = &doc.blocks[0] else { panic!("{:?}", doc.blocks) };
+        assert!(header_row);
+        let cells: Vec<String> = rows.iter().map(|r| r.iter().map(|c| c.iter().map(|s| s.text.as_str()).collect::<String>()).collect::<Vec<_>>().join(",")).collect();
+        assert_eq!(cells, vec!["A,B", "1,2", "3,4"]);
     }
 
     #[test]

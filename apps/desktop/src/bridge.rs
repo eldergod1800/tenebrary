@@ -7,6 +7,7 @@ use std::pin::Pin;
 use cxx_qt::CxxQtType;
 use cxx_qt_lib::QString;
 use pim_core::export::{self, Format};
+use pim_core::import;
 use pim_core::html::{self, HtmlOptions};
 use pim_core::model::{Block, Fields};
 use pim_core::{Item, Section, Vault};
@@ -81,6 +82,10 @@ pub mod qobject {
         /// failure (see lastError).
         #[qinvokable]
         fn export_to(self: Pin<&mut Backend>, section: &QString, format: &QString, path: &QString) -> QString;
+        /// kind: "anchor" | "notesnook" | "markdown" | "backup"; path: a .zip or
+        /// a folder. Returns a summary, or "" on failure (see lastError).
+        #[qinvokable]
+        fn import_from(self: Pin<&mut Backend>, kind: &QString, path: &QString) -> QString;
     }
 }
 
@@ -115,6 +120,37 @@ impl Drop for BackendRust {
             wipe_image_cache(v);
         }
     }
+}
+
+fn plural(n: usize, one: &str, many: &str) -> String {
+    format!("{n} {}", if n == 1 { one } else { many })
+}
+
+fn import_message(kind: import::Kind, s: &import::Summary) -> String {
+    let (one, many) = match kind {
+        import::Kind::Anchor => ("memo", "memos"),
+        import::Kind::Backup => ("item", "items"),
+        _ => ("note", "notes"),
+    };
+    let mut msg = format!("Imported {}", plural(s.imported, one, many));
+    if s.attachments > 0 {
+        msg.push_str(&format!(" with {}", plural(s.attachments, "attachment", "attachments")));
+    }
+    msg.push('.');
+    if s.skipped > 0 {
+        msg.push_str(&format!(" {} already imported before.", plural(s.skipped, "item was", "items were")));
+    }
+    if s.trashed > 0 {
+        msg.push_str(&format!(" {} in the other app's trash left out.", plural(s.trashed, "item", "items")));
+    }
+    if s.missing > 0 {
+        msg.push_str(&format!(" {} not found in the export.", plural(s.missing, "attachment was", "attachments were")));
+    }
+    for n in &s.notes {
+        msg.push(' ');
+        msg.push_str(n);
+    }
+    msg
 }
 
 /// `$PIM_VAULT_DIR`, else `$XDG_DATA_HOME/pim/vault`, else `~/.local/share/pim/vault`.
@@ -355,7 +391,7 @@ impl qobject::Backend {
             }
         }
         let prefix = image_prefix(v);
-        let opts = HtmlOptions { image_prefix: &prefix };
+        let opts = HtmlOptions { image_prefix: &prefix, ..Default::default() };
         let mut s = summary(&item);
         s["html"] = Value::String(html::to_html(&item.body, &opts));
         json_q(&s)
@@ -374,7 +410,7 @@ impl qobject::Backend {
             let mut this = self.as_mut().rust_mut();
             let Some(v) = this.vault.as_mut() else { return false };
             let prefix = image_prefix(v);
-            let opts = HtmlOptions { image_prefix: &prefix };
+            let opts = HtmlOptions { image_prefix: &prefix, ..Default::default() };
             match v.get(id) {
                 Ok(mut item) => {
                     let body =
@@ -549,6 +585,31 @@ impl qobject::Backend {
             }
             Err(e) => {
                 self.fail(format!("Export failed: {e}"));
+                QString::default()
+            }
+        }
+    }
+
+    pub fn import_from(mut self: Pin<&mut Self>, kind: &QString, path: &QString) -> QString {
+        let Some(k) = import::Kind::parse(&kind.to_string()) else {
+            self.fail("Unknown import type.");
+            return QString::default();
+        };
+        let path = PathBuf::from(path.to_string());
+        let res = match self.as_mut().rust_mut().vault.as_mut() {
+            Some(v) => import::import(v, k, &path),
+            None => {
+                self.fail("Locked.");
+                return QString::default();
+            }
+        };
+        match res {
+            Ok(s) => {
+                self.as_mut().bump();
+                q(&import_message(k, &s))
+            }
+            Err(e) => {
+                self.fail(format!("Import failed: {e}"));
                 QString::default()
             }
         }
