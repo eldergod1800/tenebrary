@@ -2,7 +2,11 @@
 // Development helpers used by `pim --selftest`.
 #pragma once
 
+#include <QCoreApplication>
+#include <QMouseEvent>
 #include <QObject>
+#include <QPointingDevice>
+#include <QThread>
 #include <QQuickWindow>
 #include <QString>
 #include <QtQml/qqmlregistration.h>
@@ -21,5 +25,33 @@ public:
     Q_INVOKABLE bool grabWindow(QQuickWindow *window, const QString &path)
     {
         return window && window->grabWindow().save(path);
+    }
+
+    /// Presses the left button at (x1,y1), moves to (x2,y2) in steps and
+    /// releases: a real drag through the window's event handling.
+    /// Coordinates are window (scene) coordinates.
+    Q_INVOKABLE void drag(QQuickWindow *window, qreal x1, qreal y1, qreal x2, qreal y2)
+    {
+        if (!window)
+            return;
+        // Real input has increasing timestamps; Qt Quick drops moves that
+        // look like repeats of the same event.
+        static quint64 stamp = 1000;
+        auto send = [&](QEvent::Type type, QPointF p, Qt::MouseButton button, Qt::MouseButtons buttons) {
+            QMouseEvent ev(type, p, window->mapToGlobal(p), button, buttons, Qt::NoModifier,
+                           QPointingDevice::primaryPointingDevice());
+            stamp += 16;
+            ev.setTimestamp(stamp);
+            QCoreApplication::sendEvent(window, &ev);
+            QCoreApplication::processEvents();
+        };
+        const QPointF a(x1, y1), b(x2, y2);
+        send(QEvent::MouseButtonPress, a, Qt::LeftButton, Qt::LeftButton);
+        const int steps = 20;
+        for (int i = 1; i <= steps; ++i) {
+            send(QEvent::MouseMove, a + (b - a) * (qreal(i) / steps), Qt::NoButton, Qt::LeftButton);
+            QThread::msleep(5);
+        }
+        send(QEvent::MouseButtonRelease, b, Qt::LeftButton, Qt::NoButton);
     }
 };

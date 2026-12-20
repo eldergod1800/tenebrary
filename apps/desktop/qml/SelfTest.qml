@@ -105,6 +105,37 @@ QtObject {
                 break
             }
             case 6: {
+                // real mouse drags: note → folder, folder → folder, note → "Not in a folder".
+                // drag() runs the event loop between moves: pause this timer so
+                // the next step can't start in the middle of a drag.
+                t.driver.stop()
+                const np = t.app.pageStack.get(0)
+                np.folder = "*"
+                np.refresh()
+                const a = np.notePoint(t.noteId), b = np.folderPoint("Recipes")
+                t.check(!!a && !!b, "rows found on screen")
+                if (a && b) t.devtools.drag(t.app, a.x, a.y, b.x, b.y)
+                t.check(JSON.parse(t.backend.loadItem(t.noteId)).folder === "Recipes", "note dragged onto a folder")
+                const f1 = np.folderPoint("Recipes"), f2 = np.folderPoint("Outdoors")
+                if (f1 && f2) t.devtools.drag(t.app, f1.x, f1.y, f2.x, f2.y)
+                t.check(JSON.parse(t.backend.loadItem(t.noteId)).folder === "Outdoors/Recipes", "folder dragged into a folder, note went with it")
+                np.folder = "Outdoors/Recipes"
+                np.revealFolder("Outdoors/Recipes")
+                np.refresh()
+                const c = np.notePoint(t.noteId), d = np.folderPoint("Outdoors")
+                if (c && d) t.devtools.drag(t.app, c.x, c.y, d.x, d.y)
+                t.check(JSON.parse(t.backend.loadItem(t.noteId)).folder === "Outdoors", "note dragged up a level")
+                const e = np.folderPoint("Outdoors/Recipes"), g = np.folderPoint("Outdoors/Trips")
+                if (e && g) t.devtools.drag(t.app, e.x, e.y, g.x, g.y)
+                t.check(JSON.parse(t.backend.noteFolders()).some(f => f.path === "Outdoors/Trips/Recipes"), "folder nested by drag")
+                const h = np.folderPoint("Outdoors"), k = np.folderPoint("Outdoors/Trips/Recipes")
+                if (h && k) t.devtools.drag(t.app, h.x, h.y, k.x, k.y)
+                t.check(JSON.parse(t.backend.noteFolders()).some(f => f.path === "Outdoors"), "folder can't be dropped into its own subfolder")
+                t.backend.setFolder(t.noteId, "Outdoors/Trips")
+                t.driver.start()
+                break
+            }
+            case 7: {
                 t.check(t.backend.renameFolder("Outdoors", "Outside") === "Outside", "folder renamed")
                 t.check(JSON.parse(t.backend.loadItem(t.noteId)).folder === "Outside/Trips", "note followed the rename")
                 t.check(t.backend.deleteFolder("Outside/Trips"), "folder deleted")
@@ -115,7 +146,7 @@ QtObject {
                 t.app.showSection("memo")
                 break
             }
-            case 7: {
+            case 8: {
                 const p = t.page()
                 const a = t.backend.createItem("memo", "Groceries")
                 const b = t.backend.createItem("memo", "")
@@ -130,7 +161,7 @@ QtObject {
                 t.memoA = a; t.memoB = b
                 break
             }
-            case 8: {
+            case 9: {
                 const p = t.page()
                 t.check(p.memos.length === 3, "3 memos listed (" + p.memos.length + ")")
                 t.check(p.memos.length > 0 && p.memos[0].title === "Gate code", "pinned memo first")
@@ -141,34 +172,34 @@ QtObject {
                 t.backend.setFlag(t.memoA, "archived", "true")
                 break
             }
-            case 9:
+            case 10:
                 t.check(t.page().memos.length === 2, "archived memo hidden")
                 t.page().edit(t.memoB)
                 break
-            case 10:
+            case 11:
                 t.shot("05-memo-dialog")
                 break
-            case 11:
+            case 12:
                 t.backend.deleteItem(t.memoB)
                 t.app.showSection("trash")
                 break
-            case 12:
+            case 13:
                 t.check(t.page().items.length === 1, "one item in trash")
                 t.shot("06-trash")
                 t.app.showSection("note", t.noteId)
                 break
-            case 13:
+            case 14:
                 t.shot("07-note-via-link")
                 t.backend.lock()
                 break
-            case 14:
+            case 15:
                 t.check(!t.backend.unlocked, "locked")
                 t.check(!t.backend.unlock("wrong password"), "wrong password rejected")
                 t.check(t.backend.lastError === "Wrong password.", "wrong password message")
                 t.shot("08-unlock-error")
                 t.check(t.backend.unlock("correct horse battery"), "unlock")
                 break
-            case 15: {
+            case 16: {
                 const notes = JSON.parse(t.backend.listItems("note", "", false))
                 t.check(notes.length === 1 && notes[0].title === "Camping", "data after unlock")
                 const found = JSON.parse(t.backend.listItems("note", "tent", false))
@@ -178,7 +209,7 @@ QtObject {
                 t.check(t.backend.unlock("new password 2"), "unlock with new password")
                 break
             }
-            case 16: {
+            case 17: {
                 const md = t.backend.exportTo("note", "markdown", t.outDir + "/export-notes")
                 t.check(md.indexOf("Exported 1 note") === 0 && md.indexOf("export-notes.zip") > 0, "markdown export: " + md)
                 const html = t.backend.exportTo("memo", "html", t.outDir + "/export-memos.html")
@@ -191,14 +222,14 @@ QtObject {
                 t.app.showSection("note")
                 break
             }
-            case 17:
+            case 18:
                 t.page().openExport()
                 break
-            case 18:
+            case 19:
                 t.check(t.app.globalDrawer.drawerOpen, "sidebar back after lock/unlock")
                 t.shot("09-export-dialog")
                 break
-            case 19: {
+            case 20: {
                 const same = t.backend.importFrom("backup", t.outDir + "/export-all.zip")
                 t.check(same.indexOf("Imported 0 items.") === 0 && same.indexOf("3 items were already imported") > 0,
                         "backup into same vault skips: " + same)
@@ -214,17 +245,17 @@ QtObject {
                 t.page().openImport("anchor")
                 break
             }
-            case 20:
+            case 21:
                 t.shot("10-import-dialog")
                 break
             // --- security key (simulated: PIM_FAKE_FIDO=1, PIN 123456) ---
-            case 21:
+            case 22:
                 t.page().closeImport()
                 // Never talk to real hardware from a test: a wrong PIN costs
                 // one of the key's retries.
                 if (!t.backend.simulatedKey()) {
                     t.log("security-key steps skipped (set PIM_FAKE_FIDO=1 for the simulated key)")
-                    t.step = 28
+                    t.step = 29
                     break
                 }
                 t.check(JSON.parse(t.backend.keySlots()).length === 0, "no security keys at first")
@@ -232,33 +263,33 @@ QtObject {
                 t.app.showSection("settings")
                 t.backend.addKey("Test key", "000000")
                 break
-            case 22:
+            case 23:
                 t.check(t.lastKey.ok === false && t.lastKey.message === "Wrong security-key PIN.",
                         "wrong key PIN on enrol rejected: " + t.lastKey.message)
                 t.backend.addKey("Test key", "123456")
                 break
-            case 23: {
+            case 24: {
                 t.check(t.lastKey.ok === true, "key enrolled: " + t.lastKey.message)
                 const slots = JSON.parse(t.backend.keySlots())
                 t.check(slots.length === 1 && slots[0].label === "Test key", "key listed")
                 t.page().refreshKeys()
                 break
             }
-            case 24:
+            case 25:
                 t.shot("11-settings-keys")
                 t.backend.lock()
                 break
-            case 25:
+            case 26:
                 t.check(t.page().useKey === true, "unlock screen offers the key first")
                 t.shot("12-unlock-key")
                 t.backend.unlockWithKey("999999")
                 break
-            case 26:
+            case 27:
                 t.check(!t.backend.unlocked && t.backend.lastError === "Wrong security-key PIN.",
                         "wrong PIN at unlock: " + t.backend.lastError)
                 t.backend.unlockWithKey("123456")
                 break
-            case 27: {
+            case 28: {
                 t.check(t.backend.unlocked, "unlocked with security key")
                 const notes = JSON.parse(t.backend.listItems("note", "", false))
                 t.check(notes.length === 2, "data readable after key unlock (" + notes.length + ")")
@@ -270,13 +301,13 @@ QtObject {
                 t.backend.lock()
                 break
             }
-            case 28:
+            case 29:
                 if (!t.backend.unlocked) {
                     t.check(t.page().useKey === false, "unlock screen back to password after removal")
                     t.check(t.backend.unlock("new password 2"), "final unlock")
                 }
                 break
-            case 29:
+            case 30:
                 t.check(t.backend.unlocked, "unlocked at the end")
                 t.log("DONE failures=" + t.failures)
                 Qt.exit(t.failures === 0 ? 0 : 1)

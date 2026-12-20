@@ -154,6 +154,7 @@ Kirigami.Page {
             ListView {
                 id: folderList
                 clip: true
+                interactive: Kirigami.Settings.isMobile
                 model: page.visibleFolders()
                 header: ColumnLayout {
                     width: ListView.view.width
@@ -210,6 +211,7 @@ Kirigami.Page {
                 ListView {
                     id: list
                     clip: true
+                    interactive: Kirigami.Settings.isMobile
                     model: page.notes
                     reuseItems: true
                     delegate: ColumnLayout {
@@ -239,7 +241,19 @@ Kirigami.Page {
                         readonly property var modelData: rowBox.modelData
                         Layout.fillWidth: true
                         highlighted: modelData.id === page.currentId
+                        opacity: ghost.active && ghost.kind === "note" && ghost.payload === modelData.id ? 0.4 : 1
                         onClicked: page.open(modelData.id)
+                        DragHandler {
+                            id: noteDrag
+                            target: null
+                            // keep the pointer once dragging (the list and the
+                            // row's own click handling must not take it back)
+                            grabPermissions: PointerHandler.CanTakeOverFromAnything | PointerHandler.TakeOverForbidden
+                            onActiveChanged: active
+                                ? ghost.begin("note", row.modelData.id, row.modelData.title || qsTr("Untitled"), "document-edit", noteDrag)
+                                : ghost.end()
+                            onCentroidChanged: if (active) ghost.follow()
+                        }
                         contentItem: ColumnLayout {
                             spacing: 0
                             RowLayout {
@@ -345,6 +359,147 @@ Kirigami.Page {
             acceptedButtons: Qt.RightButton
             enabled: frow.path !== "*" && frow.path !== ""
             onTapped: folderMenu.popupFor(frow.path)
+        }
+        // Folders can be dragged onto other folders.
+        DragHandler {
+            id: folderDrag
+            target: null
+            grabPermissions: PointerHandler.CanTakeOverFromAnything | PointerHandler.TakeOverForbidden
+            enabled: frow.path !== "*" && frow.path !== ""
+            onActiveChanged: active ? ghost.begin("folder", frow.path, frow.label, "folder", folderDrag) : ghost.end()
+            onCentroidChanged: if (active) ghost.follow()
+        }
+        readonly property bool dropOk: frow.path !== "*"
+            && ghost.active && page.canDrop(ghost.kind, ghost.payload, frow.path)
+        DropArea {
+            anchors.fill: parent
+            keys: ["pim-note", "pim-folder"]
+            onEntered: drag => { if (!frow.dropOk) drag.accepted = false }
+            onDropped: drop => page.dropOn(frow.path)
+        }
+        background: Rectangle {
+            color: frow.highlighted ? Kirigami.Theme.highlightColor
+                 : (ghost.active && ghost.over === frow.path && frow.dropOk) ? Qt.alpha(Kirigami.Theme.highlightColor, 0.35)
+                 : frow.hovered ? Qt.alpha(Kirigami.Theme.highlightColor, 0.15) : "transparent"
+            border.color: ghost.active && ghost.over === frow.path && frow.dropOk ? Kirigami.Theme.highlightColor : "transparent"
+            radius: Kirigami.Units.cornerRadius
+        }
+    }
+
+    // Self-test: scene position of a note row / folder row centre.
+    function notePoint(id) {
+        list.forceLayout()
+        for (let i = 0; i < list.count; i++) {
+            const it = list.itemAtIndex(i)
+            if (it && it.modelData.id === id) {
+                const r = it.children[1]   // the ItemDelegate under the optional heading
+                return r.mapToItem(null, r.width / 2, r.height / 2)
+            }
+        }
+        return null
+    }
+    function folderPoint(path) {
+        folderList.forceLayout()
+        const rows = [folderList.headerItem].concat(Array.from({ length: folderList.count }, (_, i) => folderList.itemAtIndex(i)))
+        const stack = rows.slice()
+        while (stack.length) {
+            const it = stack.pop()
+            if (!it) continue
+            if (it.path !== undefined && it.label !== undefined && it.path === path)
+                return it.mapToItem(null, it.width / 2, it.height / 2)
+            for (const c of it.children) stack.push(c)
+        }
+        return null
+    }
+
+    // ── drag and drop ──
+    function canDrop(kind, payload, target) {
+        if (target === "*") return false
+        if (kind === "note") {
+            const n = notes.find(x => x.id === payload)
+            return !n || n.folder !== target
+        }
+        // a folder can't go into itself, its own subfolder, or where it already is
+        if (target === payload || target.startsWith(payload + "/")) return false
+        return payload.split("/").slice(0, -1).join("/") !== target
+    }
+    function dropOn(target) {
+        if (!canDrop(ghost.kind, ghost.payload, target)) return false
+        if (ghost.kind === "note")
+            return moveNote(ghost.payload, target)
+        return moveFolder(ghost.payload, target)
+    }
+    function moveNote(id, target) {
+        if (!backend.setFolder(id, target)) return false
+        applicationWindow().showPassiveNotification(
+            target ? qsTr("Moved to “%1”").arg(target.split("/").pop()) : qsTr("Moved out of its folder"))
+        refresh()
+        return true
+    }
+    function moveFolder(path, target) {
+        const name = path.split("/").pop()
+        const to = target ? target + "/" + name : name
+        const result = backend.renameFolder(path, to)
+        if (!result) {
+            applicationWindow().showPassiveNotification(backend.lastError)
+            return false
+        }
+        if (folder === path || folder.startsWith(path + "/"))
+            folder = result + folder.slice(path.length)
+        revealFolder(result)
+        refresh()
+        return true
+    }
+
+    // The thing being dragged: a small label that follows the pointer.
+    Rectangle {
+        id: ghost
+        property bool active: false
+        property string kind: ""      // note | folder
+        property string payload: ""   // note id | folder path
+        property string over: ""      // folder path under the pointer
+        property var handler: null
+        property alias label: ghostLabel.text
+        property alias iconName: ghostIcon.source
+        parent: page
+        z: 1000
+        visible: active
+        width: ghostRow.implicitWidth + Kirigami.Units.largeSpacing * 2
+        height: ghostRow.implicitHeight + Kirigami.Units.smallSpacing * 2
+        radius: Kirigami.Units.cornerRadius
+        color: Kirigami.Theme.highlightColor
+        opacity: 0.9
+        Drag.active: active
+        Drag.keys: [kind === "note" ? "pim-note" : "pim-folder"]
+        Drag.hotSpot.x: Kirigami.Units.smallSpacing
+        Drag.hotSpot.y: height / 2
+        RowLayout {
+            id: ghostRow
+            anchors.centerIn: parent
+            Kirigami.Icon { id: ghostIcon; implicitWidth: Kirigami.Units.iconSizes.small; implicitHeight: implicitWidth; color: Kirigami.Theme.highlightedTextColor }
+            Controls.Label { id: ghostLabel; color: Kirigami.Theme.highlightedTextColor; elide: Text.ElideRight; Layout.maximumWidth: Kirigami.Units.gridUnit * 14 }
+        }
+        function begin(k, p, text, icon, h) {
+            kind = k; payload = p; label = text; iconName = icon; handler = h; over = ""
+            follow()
+            active = true
+        }
+        function follow() {
+            if (!handler) return
+            const pt = handler.parent.mapToItem(page, handler.centroid.position.x, handler.centroid.position.y)
+            x = pt.x - Drag.hotSpot.x
+            y = pt.y - Drag.hotSpot.y
+        }
+        function end() {
+            if (!active) return
+            Drag.drop()
+            active = false
+            handler = null
+        }
+        Drag.onTargetChanged: {
+            // which folder row is under the pointer (for the highlight)
+            const t = Drag.target
+            over = t && t.parent && t.parent.path !== undefined ? t.parent.path : ""
         }
     }
 
