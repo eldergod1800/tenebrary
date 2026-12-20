@@ -109,6 +109,14 @@ pub mod qobject {
         /// {date,time}), repeat (null or rule), reminders, status, tags.
         #[qinvokable]
         fn update_task(self: Pin<&mut Backend>, id: &QString, patch: &QString) -> bool;
+        /// How many notes there are (not trashed).
+        #[qinvokable]
+        fn notes_total(self: &Backend) -> i32;
+        /// Calendar: JSON {"YYYY-MM-DD": [{id,title,priority,done,time,
+        /// repeat (true for a future occurrence of a repeating task)}]}
+        /// for top-level tasks due between from and to (inclusive).
+        #[qinvokable]
+        fn tasks_calendar(self: &Backend, from: &QString, to: &QString) -> QString;
         /// Reminders that went off in (since_ms, now_ms]: JSON
         /// [{id,title,body}], oldest first.
         #[qinvokable]
@@ -810,6 +818,17 @@ impl qobject::Backend {
             if t.due.is_none() && (scope == "view:today" || scope == "view:next7") {
                 t.due = Some(Due::on(today));
             }
+            // "date:2026-12-29": a day picked in the calendar
+            if let Some(d) = scope.strip_prefix("date:").and_then(|d| d.parse::<jiff::civil::Date>().ok()) {
+                match &mut t.due {
+                    Some(due) if q_.due.as_ref().is_some_and(|x| x.date == today.to_string()) && due.time.is_some() => {
+                        // only a time was typed ("5pm"): keep it, on the picked day
+                        due.date = d.to_string();
+                    }
+                    None => t.due = Some(Due::on(d)),
+                    _ => {}
+                }
+            }
         }
         let id = item.id.to_string();
         if self.with_vault(move |v| v.put(&mut item)) { q(&id) } else { QString::default() }
@@ -897,6 +916,58 @@ impl qobject::Backend {
             }
             v.put(&mut item)
         })
+    }
+
+    pub fn notes_total(&self) -> i32 {
+        self.vault.as_ref().and_then(|v| v.list(Section::Note, false).ok()).map_or(0, |l| l.len() as i32)
+    }
+
+    pub fn tasks_calendar(&self, from: &QString, to: &QString) -> QString {
+        use jiff::civil::Date;
+        let Some(v) = &self.vault else { return q("{}") };
+        let (Ok(from), Ok(to)) = (from.to_string().parse::<Date>(), to.to_string().parse::<Date>()) else { return q("{}") };
+        let mut days: std::collections::BTreeMap<String, Vec<Value>> = std::collections::BTreeMap::new();
+        for item in v.list(Section::Task, false).unwrap_or_default() {
+            let Fields::Task(t) = &item.fields else { continue };
+            if t.parent.is_some() {
+                continue;
+            }
+            let Some(due) = t.due.as_ref() else { continue };
+            let Some(first) = due.date() else { continue };
+            let entry = |ghost: bool| {
+                json!({
+                    "id": item.id.to_string(), "title": item.title, "priority": t.priority,
+                    "done": !t.is_open(), "time": due.time, "repeat": ghost,
+                })
+            };
+            if first >= from && first <= to {
+                days.entry(first.to_string()).or_default().push(entry(false));
+            }
+            // Later dates of an open repeating task (as TickTick shows them).
+            if let (Some(rep), true) = (&t.repeat, t.is_open()) {
+                if !rep.from_completion {
+                    let mut d = first;
+                    for _ in 0..400 {
+                        match rep.next_after(first, d) {
+                            Some(n) if n <= to => {
+                                if n >= from {
+                                    days.entry(n.to_string()).or_default().push(entry(true));
+                                }
+                                d = n;
+                            }
+                            _ => break,
+                        }
+                    }
+                }
+            }
+        }
+        for list in days.values_mut() {
+            list.sort_by(|a, b| {
+                let k = |x: &Value| (x["done"].as_bool(), x["time"].as_str().unwrap_or("99:99").to_string(), std::cmp::Reverse(x["priority"].as_u64()));
+                k(a).cmp(&k(b))
+            });
+        }
+        json_q(&serde_json::to_value(days).unwrap_or_default())
     }
 
     pub fn due_reminders(&self, since_ms: f64, now_ms: f64) -> QString {

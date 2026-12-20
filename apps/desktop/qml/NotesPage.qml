@@ -29,6 +29,7 @@ Kirigami.Page {
     function refresh() {
         const y = list.contentY
         folders = JSON.parse(backend.noteFolders())
+        notesTotal = backend.notesTotal()
         if (folder !== "*" && folder !== "" && !folders.some(f => f.path === folder))
             folder = "*"
         notes = JSON.parse(backend.listNotes(folder, search.text))
@@ -58,7 +59,9 @@ Kirigami.Page {
         for (let i = 1; i < parts.length; i++) e[parts.slice(0, i).join("/")] = true
         expanded = e
     }
-    function totalCount() { return folders.reduce((n, f) => n + f.count, 0) }
+    property int notesTotal: 0
+    function totalCount() { return notesTotal }
+    function unfiledCount() { return notesTotal - folders.reduce((n, f) => n + f.count, 0) }
 
     function newFolder(parentPath) {
         folderDialog.mode = "new"
@@ -178,7 +181,7 @@ Kirigami.Page {
                         }
                     }
                     FolderRow { path: "*"; label: qsTr("All notes"); iconName: "view-pim-notes"; count: page.totalCount() }
-                    FolderRow { path: ""; label: qsTr("Not in a folder"); iconName: "folder-open-recent"; count: -1 }
+                    FolderRow { path: ""; label: qsTr("Not in a folder"); iconName: "folder-open-recent"; count: page.unfiledCount() }
                     Kirigami.Separator { Layout.fillWidth: true }
                 }
                 delegate: FolderRow {
@@ -296,6 +299,13 @@ Kirigami.Page {
                             }
                         }
                     }
+                      // a thin line between notes
+                      Kirigami.Separator {
+                        Layout.fillWidth: true
+                        Layout.leftMargin: Kirigami.Units.largeSpacing
+                        Layout.rightMargin: Kirigami.Units.largeSpacing
+                        opacity: 0.6
+                      }
                     }
 
                     Kirigami.PlaceholderMessage {

@@ -20,6 +20,7 @@ fn main() {
         "qml/TasksPage.qml",
         "qml/TaskRow.qml",
         "qml/TaskDetailPage.qml",
+        "qml/TaskCalendar.qml",
     ]))
     .qt_module("Widgets")
     .qt_module("Quick")

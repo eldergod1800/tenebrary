@@ -359,6 +359,27 @@ QtObject {
                 break
             }
             case 32: {
+                // calendar: open it, check days, add a task on a picked day
+                const tp = t.app.pageStack.get(0)
+                tp.scope = "view:calendar"
+                const cal = JSON.parse(t.backend.tasksCalendar("2026-12-01", "2027-03-31"))
+                t.check(cal["2026-12-29"] && cal["2026-12-29"].some(x => x.title === "Renew tags"), "calendar shows a task on its day")
+                t.check(cal["2027-02-21"] && cal["2027-02-21"].some(x => x.repeat && x.title.indexOf("Pay rent") === 0)
+                        && cal["2027-03-21"], "repeating task shows on future months")
+                const onDay = t.backend.quickAddTask("Oil change 8am", "date:2027-01-05")
+                const od = JSON.parse(t.backend.taskDetail(onDay))
+                t.check(od.due.date === "2027-01-05" && od.due.time === "08:00", "quick add on a picked day keeps the time")
+                break
+            }
+            case 33: {
+                t.shot("14-calendar")
+                t.app.pageStack.get(0).scope = "view:all"
+                const tp = t.app.pageStack.get(0)
+                const pr = tp.tasks.find(x => x.title === "Pay rent")
+                if (pr) tp.open(pr.id)
+                break
+            }
+            case 34: {
                 const dp = t.page()
                 t.check(dp.itemId !== undefined && dp.title === "Pay rent", "task details open: " + dp.title)
                 // edit the title and notes in the detail page's editor
@@ -373,7 +394,22 @@ QtObject {
                 t.shot("13-tasks")
                 break
             }
-            case 33:
+            case 35:
+                for (const n of ["Grocery list", "Furnace filter sizes", "Wi-Fi passwords to rotate", "Book ideas"]) {
+                    const id = t.backend.createItem("note", n)
+                    t.backend.saveItem(id, n, "<p>Some text for " + n + "</p>", "")
+                }
+                t.app.showSection("note")
+                break
+            case 36: {
+                const np = t.app.pageStack.get(0)
+                const n = JSON.parse(t.backend.listNotes("*", "")).length
+                t.check(np.totalCount() === n && np.unfiledCount() === JSON.parse(t.backend.listNotes("", "")).length,
+                        "note counts: all " + np.totalCount() + "/" + n + ", unfiled " + np.unfiledCount())
+                t.shot("15-notes-list")
+                break
+            }
+            case 37:
                 t.log("DONE failures=" + t.failures)
                 Qt.exit(t.failures === 0 ? 0 : 1)
             }

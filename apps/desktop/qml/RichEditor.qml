@@ -258,6 +258,11 @@ ColumnLayout {
         Layout.fillWidth: true
         Layout.fillHeight: true
         Controls.ScrollBar.horizontal.policy: Controls.ScrollBar.AlwaysOff
+        // never scroll sideways: text wraps to the pane. (While a page slides
+        // in it is briefly narrow; without this the view stayed shifted and
+        // cut off the start of every line.)
+        contentWidth: availableWidth
+        onWidthChanged: if (contentItem) contentItem.contentX = 0
 
         Controls.TextArea {
             id: area

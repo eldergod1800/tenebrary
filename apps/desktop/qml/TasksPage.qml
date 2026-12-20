@@ -22,21 +22,29 @@ Kirigami.Page {
         { key: "today", label: qsTr("Today"), icon: "go-jump-today" },
         { key: "next7", label: qsTr("Next 7 days"), icon: "view-calendar-week" },
         { key: "all", label: qsTr("All"), icon: "view-list-details" },
+        { key: "calendar", label: qsTr("Calendar"), icon: "view-calendar-month" },
         { key: "completed", label: qsTr("Completed"), icon: "checkmark" }
     ]
 
     title: scope.startsWith("list:") ? scope.slice(5) : (views.find(v => "view:" + v.key === scope) || {}).label || qsTr("To-dos")
     padding: 0
-    Kirigami.ColumnView.minimumWidth: Kirigami.Units.gridUnit * 26
-    Kirigami.ColumnView.maximumWidth: Kirigami.Units.gridUnit * 36
-    Kirigami.ColumnView.preferredWidth: Kirigami.Units.gridUnit * 32
+    readonly property bool calendarMode: scope === "view:calendar"
+    // the month needs room: wider while the calendar is showing
+    Kirigami.ColumnView.minimumWidth: Kirigami.Units.gridUnit * (calendarMode ? 40 : 26)
+    Kirigami.ColumnView.maximumWidth: Kirigami.Units.gridUnit * (calendarMode ? 64 : 36)
+    Kirigami.ColumnView.preferredWidth: Kirigami.Units.gridUnit * (calendarMode ? 52 : 32)
 
     function refresh() {
         const y = list.contentY
         overview = JSON.parse(backend.taskOverview())
         if (scope.startsWith("list:") && !overview.lists.some(l => "list:" + l.name === scope))
             scope = "view:today"
-        tasks = JSON.parse(backend.listTasks(scope, search.text))
+        if (calendarMode) {
+            calendarLoader.item && calendarLoader.item.refresh()
+            tasks = []
+        } else {
+            tasks = JSON.parse(backend.listTasks(scope, search.text))
+        }
         list.contentY = y
     }
     onScopeChanged: refresh()
@@ -52,7 +60,7 @@ Kirigami.Page {
     function quickAdd() {
         const line = quick.text.trim()
         if (!line) return
-        const id = backend.quickAddTask(line, scope)
+        const id = backend.quickAddTask(line, calendarMode && calendarLoader.item ? "date:" + calendarLoader.item.selected : scope)
         if (!id) {
             applicationWindow().showPassiveNotification(backend.lastError)
             return
@@ -118,7 +126,7 @@ Kirigami.Page {
                             scopeKey: "view:" + modelData.key
                             label: modelData.label
                             iconName: modelData.icon
-                            count: modelData.key === "completed" ? -1 : (page.overview.views[modelData.key] || 0)
+                            count: modelData.key === "completed" || modelData.key === "calendar" ? -1 : (page.overview.views[modelData.key] || 0)
                         }
                     }
                     RowLayout {
@@ -158,7 +166,9 @@ Kirigami.Page {
                 Layout.fillWidth: true
                 Layout.margins: Kirigami.Units.smallSpacing
                 visible: page.scope !== "view:completed"
-                placeholderText: qsTr("Add a task: “Pay rent tomorrow 5pm !high #home every month”")
+                placeholderText: page.calendarMode && calendarLoader.item
+                    ? qsTr("Add a task on %1…").arg(new Date(calendarLoader.item.selected + "T12:00:00").toLocaleDateString(Qt.locale(), "ddd, MMM d"))
+                    : qsTr("Add a task: “Pay rent tomorrow 5pm !high #home every month”")
                 onAccepted: page.quickAdd()
                 Controls.ToolTip.text: qsTr("Dates: today, tomorrow, fri, next week, in 3 days, dec 29, 1/15 · Times: 5pm, 17:30, noon\nPriority: !1 !2 !3 (or !low !med !high) · Tags: #home · List: ~Bills or ~\"Long name\"\nRepeat: daily, every monday and thursday, every weekday, every 3 days, monthly")
                 Controls.ToolTip.visible: activeFocus && text.length === 0
@@ -166,13 +176,27 @@ Kirigami.Page {
             }
             Kirigami.SearchField {
                 id: search
+                visible: !page.calendarMode
                 Layout.fillWidth: true
                 Layout.leftMargin: Kirigami.Units.smallSpacing
                 Layout.rightMargin: Kirigami.Units.smallSpacing
                 placeholderText: qsTr("Search tasks…")
                 onTextChanged: page.refresh()
             }
+            Loader {
+                id: calendarLoader
+                active: page.calendarMode
+                visible: active
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                sourceComponent: TaskCalendar {
+                    backend: page.backend
+                    currentId: page.currentId
+                    onOpenTask: id => page.open(id)
+                }
+            }
             Controls.ScrollView {
+                visible: !page.calendarMode
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 ListView {
@@ -182,6 +206,15 @@ Kirigami.Page {
                     delegate: TaskRow {
                         required property var modelData
                         width: ListView.view.width
+                        // a thin line between tasks
+                        Kirigami.Separator {
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.bottom: parent.bottom
+                            anchors.leftMargin: Kirigami.Units.largeSpacing
+                            anchors.rightMargin: Kirigami.Units.largeSpacing
+                            opacity: 0.6
+                        }
                         task: modelData
                         selected: modelData.id === page.currentId
                         showList: !page.scope.startsWith("list:")
