@@ -109,6 +109,10 @@ pub mod qobject {
         /// {date,time}), repeat (null or rule), reminders, status, tags.
         #[qinvokable]
         fn update_task(self: Pin<&mut Backend>, id: &QString, patch: &QString) -> bool;
+        /// Reminders that went off in (since_ms, now_ms]: JSON
+        /// [{id,title,body}], oldest first.
+        #[qinvokable]
+        fn due_reminders(self: &Backend, since_ms: f64, now_ms: f64) -> QString;
         /// "fri 5pm" → {"date","time","text"} or null.
         #[qinvokable]
         fn parse_due(self: &Backend, text: &QString) -> QString;
@@ -893,6 +897,25 @@ impl qobject::Backend {
             }
             v.put(&mut item)
         })
+    }
+
+    pub fn due_reminders(&self, since_ms: f64, now_ms: f64) -> QString {
+        let Some(v) = &self.vault else { return q("[]") };
+        let (since, now) = (since_ms as i64, now_ms as i64);
+        let today = today();
+        let mut out: Vec<(i64, Value)> = Vec::new();
+        for item in v.list(Section::Task, false).unwrap_or_default() {
+            let Fields::Task(t) = &item.fields else { continue };
+            for at in t.reminder_times() {
+                if at > since && at <= now {
+                    let when = t.due.as_ref().map(|d| due_text(d, today)).unwrap_or_default();
+                    let body = if t.list.is_empty() { format!("Due {when}") } else { format!("Due {when} · {}", t.list) };
+                    out.push((at, json!({ "id": item.id.to_string(), "title": item.title, "body": body })));
+                }
+            }
+        }
+        out.sort_by_key(|(at, _)| *at);
+        json_q(&Value::Array(out.into_iter().map(|(_, v)| v).collect()))
     }
 
     pub fn parse_due(&self, text: &QString) -> QString {

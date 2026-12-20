@@ -348,6 +348,12 @@ QtObject {
                 const dc2 = JSON.parse(t.backend.taskDetail(c))
                 t.check(dc2.list === "Car" && dc2.due.time === "09:00" && dc2.reminders[0] === 30, "edits saved")
                 t.check(JSON.parse(t.backend.parseRepeat("every monday and thursday")).text === "every Mon, Thu", "repeat text")
+                // reminders: due 12/29 9:00 AM, 30 min before → 8:30 AM local
+                const at = new Date(2026, 11, 29, 8, 30).getTime()
+                const hit = JSON.parse(t.backend.dueReminders(at - 1000, at + 1000))
+                t.check(hit.length === 1 && hit[0].id === c && hit[0].body.indexOf("Due Dec 29 9:00 AM · Car") === 0,
+                        "reminder goes off at 8:30: " + JSON.stringify(hit))
+                t.check(JSON.parse(t.backend.dueReminders(at + 1000, at + 60000)).length === 0, "reminder only once")
                 tp.scope = "view:all"
                 tp.open(a)
                 break

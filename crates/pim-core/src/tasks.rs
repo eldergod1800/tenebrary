@@ -211,6 +211,20 @@ impl TaskFields {
         Completed::Done
     }
 
+    /// When this task's reminders go off (Unix ms, this computer's time
+    /// zone). All-day tasks remind relative to 09:00 on the due day.
+    pub fn reminder_times(&self) -> Vec<i64> {
+        if !self.is_open() || self.reminders.is_empty() {
+            return Vec::new();
+        }
+        let Some(due) = &self.due else { return Vec::new() };
+        let Some(date) = due.date() else { return Vec::new() };
+        let time = due.time().unwrap_or(Time::new(9, 0, 0, 0).expect("valid time"));
+        let Ok(at) = date.to_datetime(time).to_zoned_datetime(jiff::tz::TimeZone::system()) else { return Vec::new() };
+        let base = at.timestamp().as_millisecond();
+        self.reminders.iter().map(|m| base - m * 60_000).collect()
+    }
+
     pub fn reopen(&mut self) {
         self.status = Status::Open;
         self.done_ms = None;
@@ -681,6 +695,20 @@ mod tests {
         let mut t = TaskFields { due: Some(Due::on(today())), repeat: Some(r), ..Default::default() };
         assert_eq!(t.complete(9, today()), Completed::Finished);
         assert_eq!(t.status, Status::Done);
+    }
+
+    #[test]
+    fn reminder_times() {
+        let local = |d: Date, h: i8, m: i8| {
+            d.to_datetime(Time::new(h, m, 0, 0).unwrap()).to_zoned_datetime(jiff::tz::TimeZone::system()).unwrap().timestamp().as_millisecond()
+        };
+        let mut t = TaskFields { due: Some(Due::at(today(), Time::new(17, 0, 0, 0).unwrap())), reminders: vec![0, 30], ..Default::default() };
+        assert_eq!(t.reminder_times(), [local(today(), 17, 0), local(today(), 16, 30)]);
+        t.due = Some(Due::on(today()));
+        t.reminders = vec![1440];
+        assert_eq!(t.reminder_times(), [local(date(2026, 12, 19), 9, 0)]);
+        t.status = Status::Done;
+        assert!(t.reminder_times().is_empty());
     }
 
     #[test]

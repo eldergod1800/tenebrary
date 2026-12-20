@@ -67,6 +67,30 @@ Kirigami.ApplicationWindow {
         }
     }
 
+    // Task reminders: checked every 20 s while the vault is unlocked.
+    // Reminders that fell due while pim was closed or locked are not
+    // replayed (a background service for that comes with packaging).
+    Notifier {
+        id: notifier
+        onActivated: key => { root.raise(); root.requestActivate(); root.showSection("task", key) }
+    }
+    property real remindersSince: 0
+    Timer {
+        interval: 20000
+        repeat: true
+        running: backend.unlocked
+        triggeredOnStart: true
+        onRunningChanged: if (running) root.remindersSince = Date.now() - 60000
+        onTriggered: {
+            const now = Date.now()
+            // the self-test must never pop up notifications on the real desktop
+            if (Qt.application.arguments.indexOf("--selftest") < 0)
+                for (const r of JSON.parse(backend.dueReminders(root.remindersSince, now)))
+                    notifier.notify(r.title, r.body, r.id)
+            root.remindersSince = now
+        }
+    }
+
     Component {
         id: unlockPage
         UnlockPage { backend: root.appBackend }

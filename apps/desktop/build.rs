@@ -24,7 +24,12 @@ fn main() {
     .qt_module("Widgets")
     .qt_module("Quick")
     .qt_module("Gui")
-    .cpp_files(["cpp/documenthandler.h", "cpp/documenthandler.cpp", "cpp/devtools.h"])
+    .qt_module("DBus")
+    .cpp_files(["cpp/documenthandler.h", "cpp/documenthandler.cpp", "cpp/devtools.h", "cpp/notifier.h"])
     .files(["src/bridge.rs"])
     .build();
+    // cxx-qt lists Qt6DBus before its generated static library, so with
+    // --as-needed the D-Bus symbols the notifier uses go missing: link it
+    // again after.
+    println!("cargo:rustc-link-lib=dylib=Qt6DBus");
 }
