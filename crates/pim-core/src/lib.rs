@@ -4,6 +4,7 @@
 pub mod crypto;
 pub mod error;
 pub mod hex;
+pub mod html;
 pub mod links;
 pub mod model;
 pub mod store;

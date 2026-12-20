@@ -18,15 +18,31 @@
           RUST_SRC_PATH = "${pkgs.rustPlatform.rustLibSrc}";
         };
         # Desktop app (Phase 1). `nix develop .#desktop`
-        desktop = pkgs.mkShell {
+        desktop = let
+          kde = pkgs.kdePackages;
+          # cxx-qt asks qmake where Qt's modules are; nixpkgs splits Qt into
+          # one store path per module, so give it a merged view.
+          qtEnv = pkgs.qt6.env "pim-qt-${kde.qtbase.version}" (with kde; [
+            qtdeclarative qtsvg qtwayland
+          ]);
+        in pkgs.mkShell {
+          hardeningDisable = [ "fortify" ];  # silences -O0 _FORTIFY_SOURCE warnings in debug C++ builds
           packages = with pkgs; [
             rustc cargo clippy rustfmt rust-analyzer
             pkg-config openssl perl sqlcipher cmake ninja
-            kdePackages.qtbase kdePackages.qtdeclarative kdePackages.qtsvg
-            kdePackages.kirigami kdePackages.kirigami-addons
-            kdePackages.qqc2-desktop-style kdePackages.ki18n
-            kdePackages.kcoreaddons kdePackages.extra-cmake-modules
+            qtEnv
+            kde.kirigami kde.kirigami-addons kde.qqc2-desktop-style
+            kde.ki18n kde.kcoreaddons kde.extra-cmake-modules
           ];
+          # qtbase's setup hook exports its own QMAKE; override it afterwards.
+          shellHook = ''
+            export QMAKE=${qtEnv}/bin/qmake
+          '';
+          # Run-time QML/plugin search paths for `cargo run` from this shell.
+          QML_IMPORT_PATH = pkgs.lib.makeSearchPath "lib/qt-6/qml" (with kde; [
+            qtdeclarative qtsvg qtwayland kirigami kirigami-addons
+            qqc2-desktop-style
+          ]);
         };
       });
     };

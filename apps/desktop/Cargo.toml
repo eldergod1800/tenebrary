@@ -1,0 +1,20 @@
+[package]
+name = "pim-desktop"
+description = "pim for KDE Plasma (Qt 6 + Kirigami)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "pim"
+path = "src/main.rs"
+
+[dependencies]
+pim-core = { path = "../../crates/pim-core" }
+cxx = "1"
+cxx-qt = "0.10"
+cxx-qt-lib = { version = "0.10", features = ["qt_full"] }
+cxx-qt-lib-extras = "0.10"
+
+[build-dependencies]
+cxx-qt-build = { version = "0.10", features = ["link_qt_object_files"] }
