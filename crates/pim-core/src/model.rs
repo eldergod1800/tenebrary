@@ -251,7 +251,7 @@ pub enum Fields {
         #[serde(default)]
         archived: bool,
     },
-    Task(serde_json::Value),
+    Task(crate::tasks::TaskFields),
     Habit(serde_json::Value),
     Journal(serde_json::Value),
 }
@@ -261,7 +261,7 @@ impl Fields {
         match section {
             Section::Note => Fields::Note { folder: String::new(), notebook: None, pinned: false, favorite: false },
             Section::Memo => Fields::Memo { color: None, pinned: false, archived: false },
-            Section::Task => Fields::Task(serde_json::json!({})),
+            Section::Task => Fields::Task(Default::default()),
             Section::Habit => Fields::Habit(serde_json::json!({})),
             Section::Journal => Fields::Journal(serde_json::json!({})),
         }

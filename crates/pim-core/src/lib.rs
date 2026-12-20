@@ -13,6 +13,7 @@ pub mod markdown;
 pub mod model;
 pub mod password;
 pub mod store;
+pub mod tasks;
 
 pub use error::{Error, Result};
 pub use model::{Block, Fields, Hlc, Item, RichDoc, Section, Span};
