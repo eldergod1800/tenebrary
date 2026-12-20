@@ -4,6 +4,7 @@
 pub mod crypto;
 pub mod error;
 pub mod export;
+pub mod folders;
 pub mod hex;
 pub mod html;
 pub mod import;

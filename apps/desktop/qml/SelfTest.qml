@@ -84,12 +84,37 @@ QtObject {
                 t.check(it.html.indexOf("color:#da4453") >= 0, "text color survived")
                 t.check(it.html.indexOf("<blockquote>") >= 0, "quote survived")
                 t.check(JSON.stringify(it.preview).indexOf("☐ Pack food") >= 0, "checklist preview")
+                // folders
+                const np = t.app.pageStack.get(0)
+                t.check(t.backend.addFolder("Recipes") === "Recipes", "folder created")
+                t.check(t.backend.setFolder(t.noteId, " Outdoors / Trips "), "note moved to a new folder")
+                const fs = JSON.parse(t.backend.noteFolders()).map(f => f.path + ":" + f.count).join(",")
+                t.check(fs === "Outdoors:0,Outdoors/Trips:1,Recipes:0", "folder tree: " + fs)
+                np.folder = "Recipes"
+                t.check(np.notes.length === 0, "empty folder shows no notes")
+                np.folder = "*"
+                t.check(np.notes.length === 1, "All notes shows it")
+                np.folder = "Outdoors/Trips"
+                t.check(np.notes.length === 1 && np.expanded["Outdoors"] === true, "folder selected and its parent expanded")
+                const extra = t.backend.createItem("note", "Packing list")
+                t.backend.setFolder(extra, "Outdoors/Trips")
+                t.backend.setFlag(extra, "pinned", "true")
+                np.refresh()
+                t.check(np.notes.length === 2 && np.notes[0].id === extra && np.hasPinned, "pinned note on top of the folder")
                 t.shot("03-note-editor")
                 break
             }
-            case 6:
+            case 6: {
+                t.check(t.backend.renameFolder("Outdoors", "Outside") === "Outside", "folder renamed")
+                t.check(JSON.parse(t.backend.loadItem(t.noteId)).folder === "Outside/Trips", "note followed the rename")
+                t.check(t.backend.deleteFolder("Outside/Trips"), "folder deleted")
+                const it = JSON.parse(t.backend.loadItem(t.noteId))
+                t.check(it.folder === "Outside" && !it.deleted, "note moved up, not trashed")
+                const pl = JSON.parse(t.backend.listNotes("*", "Packing list"))
+                if (pl.length === 1) t.backend.purgeItem(pl[0].id)
                 t.app.showSection("memo")
                 break
+            }
             case 7: {
                 const p = t.page()
                 const a = t.backend.createItem("memo", "Groceries")
@@ -109,6 +134,7 @@ QtObject {
                 const p = t.page()
                 t.check(p.memos.length === 3, "3 memos listed (" + p.memos.length + ")")
                 t.check(p.memos.length > 0 && p.memos[0].title === "Gate code", "pinned memo first")
+                t.check(p.memos.filter(m => m.pinned).length === 1, "one pinned memo in its own section")
                 const back = JSON.parse(t.backend.backlinks(t.noteId))
                 t.check(back.length === 1 && back[0].section === "memo", "memo → note backlink")
                 t.shot("04-memos")

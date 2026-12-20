@@ -7,7 +7,7 @@
 //! - **Notesnook / Markdown / HTML** (`.zip` or folder): every `.md`,
 //!   `.markdown`, `.html`, `.htm` and `.txt` file becomes a **note**. YAML
 //!   front matter (title, dates, tags, pinned, favorite) is used when present;
-//!   pictures referenced by relative path are brought in; folders become tags.
+//!   pictures referenced by relative path are brought in; folders are kept.
 //!   TextBundles (`*.textbundle/`) are read too, including pim's own Markdown
 //!   export.
 //! - **pim backup** (pim's own `.zip` backup): lossless restore.
@@ -565,9 +565,6 @@ fn files(vault: &mut Vault, src: &mut Source, kind: Kind) -> Result<Summary> {
         let mut item = Item::new(Section::Note, title.trim());
         item.body = doc;
         let mut tags: BTreeSet<String> = front_list(&front, "tags").into_iter().collect();
-        if !folder.is_empty() {
-            tags.insert(folder.clone());
-        }
         if let Some(nb) = front.get("notebook").filter(|s| !s.is_empty()) {
             tags.insert(nb.clone());
         }
@@ -576,8 +573,15 @@ fn files(vault: &mut Vault, src: &mut Source, kind: Kind) -> Result<Summary> {
         }
         item.tags = tags.into_iter().collect();
         item.fields = match pim_fields {
-            Some(f @ Fields::Note { .. }) => f,
+            Some(Fields::Note { folder: kept, notebook, pinned, favorite }) => Fields::Note {
+                // pim's own export: keep the saved folder; else where it sat in the export
+                folder: if kept.is_empty() { crate::folders::clean(&folder) } else { kept },
+                notebook,
+                pinned,
+                favorite,
+            },
             _ => Fields::Note {
+                folder: crate::folders::clean(&folder),
                 notebook: None,
                 pinned: front_bool(&front, "pinned"),
                 favorite: front_bool(&front, "favorite") || front_bool(&front, "favourite"),
@@ -1182,8 +1186,8 @@ mod tests {
 
         let notes = v.list(Section::Note, false).unwrap();
         let plan = notes.iter().find(|n| n.title == "Project plan").unwrap();
-        assert_eq!(plan.tags, vec!["Work", "q4", "work"]);
-        assert_eq!(plan.fields, Fields::Note { notebook: None, pinned: true, favorite: false });
+        assert_eq!(plan.tags, vec!["q4", "work"]);
+        assert_eq!(plan.fields, Fields::Note { folder: "Work".into(), notebook: None, pinned: true, favorite: false });
         assert_eq!(plan.created.millis, parse_iso("2026-10-01T10:00:00Z").unwrap());
         assert_eq!(plan.updated.millis, parse_iso("2026-10-03T08:00:00Z").unwrap());
         let b = &plan.body.blocks;
@@ -1199,7 +1203,8 @@ mod tests {
         assert!(!b.iter().any(|x| matches!(x, Block::Image { alt, .. } if alt == "evil")));
 
         let car = notes.iter().find(|n| n.title == "Checklist page").unwrap();
-        assert_eq!(car.tags, vec!["Home"]);
+        assert!(car.tags.is_empty());
+        assert!(matches!(&car.fields, Fields::Note { folder, .. } if folder == "Home"));
         assert!(matches!(&car.body.blocks[0], Block::Check { checked: true, content, .. } if text(content) == "Wash car"));
         assert!(matches!(&car.body.blocks[1], Block::Check { checked: false, content, .. } if text(content) == "Buy wax"));
 
@@ -1231,7 +1236,7 @@ mod tests {
         v.put(&mut target).unwrap();
         let mut n = Item::new(Section::Note, "Rich");
         n.tags = vec!["t".into()];
-        n.fields = Fields::Note { notebook: None, pinned: true, favorite: true };
+        n.fields = Fields::Note { folder: "Trips/2026".into(), notebook: None, pinned: true, favorite: true };
         n.body = RichDoc {
             blocks: vec![
                 Block::Heading { level: 2, content: vec![Span::plain("Head")] },
@@ -1307,7 +1312,8 @@ mod tests {
         assert_eq!((s.imported, s.attachments, s.missing), (2, 1, 1), "{s:?}");
         let notes = v.list(Section::Note, false).unwrap();
         let trip = notes.iter().find(|n| n.title == "Trip").unwrap();
-        assert_eq!(trip.tags, vec!["Journal/2026", "family", "travel"]);
+        assert_eq!(trip.tags, vec!["family", "travel"]);
+        assert!(matches!(&trip.fields, Fields::Note { folder, .. } if folder == "Journal/2026"));
         assert_eq!(trip.created.millis, parse_local_mdy("10-07-2021 08:00 PM").unwrap());
         assert!(trip.updated.millis > trip.created.millis);
         assert!(trip.body.blocks.iter().any(|b| matches!(b, Block::Image { .. })), "{:?}", trip.body.blocks);
@@ -1317,7 +1323,8 @@ mod tests {
         });
         assert_eq!(web.unwrap().marks.link.as_deref(), Some("https://example.com/a.png?x=1&y=2"));
         let plain = notes.iter().find(|n| n.title == "Plain").unwrap();
-        assert_eq!(plain.tags, vec!["Misc"]);
+        assert!(plain.tags.is_empty());
+        assert!(matches!(&plain.fields, Fields::Note { folder, .. } if folder == "Misc"));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

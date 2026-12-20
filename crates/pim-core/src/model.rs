@@ -233,6 +233,9 @@ impl RichDoc {
 #[serde(tag = "section", rename_all = "lowercase")]
 pub enum Fields {
     Note {
+        /// Folder path, "/"-separated ("Linux/NixOS"); "" = no folder.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        folder: String,
         #[serde(default)]
         notebook: Option<Uuid>,
         #[serde(default)]
@@ -256,7 +259,7 @@ pub enum Fields {
 impl Fields {
     pub fn default_for(section: Section) -> Fields {
         match section {
-            Section::Note => Fields::Note { notebook: None, pinned: false, favorite: false },
+            Section::Note => Fields::Note { folder: String::new(), notebook: None, pinned: false, favorite: false },
             Section::Memo => Fields::Memo { color: None, pinned: false, archived: false },
             Section::Task => Fields::Task(serde_json::json!({})),
             Section::Habit => Fields::Habit(serde_json::json!({})),

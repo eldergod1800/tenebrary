@@ -69,6 +69,23 @@ pub mod qobject {
         /// JSON array of item summaries for a section.
         #[qinvokable]
         fn list_items(self: &Backend, section: &QString, query: &QString, archived: bool) -> QString;
+        /// Notes in a folder. folder: "*" = all notes, "" = not in a folder,
+        /// else that folder (and, while searching, its subfolders).
+        #[qinvokable]
+        fn list_notes(self: &Backend, folder: &QString, query: &QString) -> QString;
+        /// JSON [{path,name,depth,count,hasChildren}] in tree order.
+        #[qinvokable]
+        fn note_folders(self: &Backend) -> QString;
+        /// Returns the new folder's path, or "" on failure (see lastError).
+        #[qinvokable]
+        fn add_folder(self: Pin<&mut Backend>, path: &QString) -> QString;
+        #[qinvokable]
+        fn rename_folder(self: Pin<&mut Backend>, from: &QString, to: &QString) -> QString;
+        /// Notes in it (and subfolders) move to its parent.
+        #[qinvokable]
+        fn delete_folder(self: Pin<&mut Backend>, path: &QString) -> bool;
+        #[qinvokable]
+        fn set_folder(self: Pin<&mut Backend>, id: &QString, path: &QString) -> bool;
         #[qinvokable]
         fn trash_items(self: &Backend) -> QString;
         /// Creates an item; returns its id.
@@ -266,6 +283,10 @@ fn summary(item: &Item) -> Value {
         Fields::Memo { pinned, archived, color } => (*pinned, false, *archived, color.clone()),
         _ => (false, false, false, None),
     };
+    let folder = match &item.fields {
+        Fields::Note { folder, .. } => folder.as_str(),
+        _ => "",
+    };
     json!({
         "id": item.id.to_string(),
         "section": item.section.as_str(),
@@ -277,6 +298,7 @@ fn summary(item: &Item) -> Value {
         "archived": archived,
         "color": color.unwrap_or_default(),
         "deleted": item.deleted,
+        "folder": folder,
     })
 }
 
@@ -472,6 +494,117 @@ impl qobject::Backend {
         // pinned first, then newest
         list.sort_by(|a, b| is_pinned(b).cmp(&is_pinned(a)).then(b.updated.cmp(&a.updated)));
         json_q(&Value::Array(list.into_iter().map(summary).collect()))
+    }
+
+    pub fn list_notes(&self, folder: &QString, query: &QString) -> QString {
+        let Some(v) = &self.vault else { return q("[]") };
+        let (folder, query) = (folder.to_string(), query.to_string());
+        let items = v.search(&query, Some(Section::Note)).unwrap_or_default();
+        let searching = !query.trim().is_empty();
+        let mut list: Vec<&Item> = items
+            .iter()
+            .filter(|i| {
+                let Fields::Note { folder: f, .. } = &i.fields else { return false };
+                match folder.as_str() {
+                    "*" => true,
+                    "" => f.is_empty(),
+                    want if searching => pim_core::folders::is_within(f, want),
+                    want => f == want,
+                }
+            })
+            .collect();
+        list.sort_by(|a, b| is_pinned(b).cmp(&is_pinned(a)).then(b.updated.cmp(&a.updated)));
+        json_q(&Value::Array(list.into_iter().map(summary).collect()))
+    }
+
+    pub fn note_folders(&self) -> QString {
+        let Some(v) = &self.vault else { return q("[]") };
+        let all = v.note_folders().unwrap_or_default();
+        let rows: Vec<Value> = all
+            .iter()
+            .enumerate()
+            .map(|(i, (path, count))| {
+                let has_children = all.get(i + 1).is_some_and(|(next, _)| pim_core::folders::parent(next) == path);
+                json!({
+                    "path": path,
+                    "name": pim_core::folders::name(path),
+                    "depth": path.matches('/').count(),
+                    "count": count,
+                    "hasChildren": has_children,
+                })
+            })
+            .collect();
+        json_q(&Value::Array(rows))
+    }
+
+    pub fn add_folder(mut self: Pin<&mut Self>, path: &QString) -> QString {
+        let res = match self.as_mut().rust_mut().vault.as_mut() {
+            Some(v) => v.add_folder(&path.to_string()),
+            None => return QString::default(),
+        };
+        match res {
+            Ok(p) => {
+                self.bump();
+                q(&p)
+            }
+            Err(e) => {
+                self.fail(e);
+                QString::default()
+            }
+        }
+    }
+
+    pub fn rename_folder(mut self: Pin<&mut Self>, from: &QString, to: &QString) -> QString {
+        let res = match self.as_mut().rust_mut().vault.as_mut() {
+            Some(v) => v.rename_folder(&from.to_string(), &to.to_string()),
+            None => return QString::default(),
+        };
+        match res {
+            Ok(p) => {
+                self.bump();
+                q(&p)
+            }
+            Err(e) => {
+                self.fail(e);
+                QString::default()
+            }
+        }
+    }
+
+    pub fn delete_folder(mut self: Pin<&mut Self>, path: &QString) -> bool {
+        let res = match self.as_mut().rust_mut().vault.as_mut() {
+            Some(v) => v.delete_folder(&path.to_string()),
+            None => return false,
+        };
+        match res {
+            Ok(()) => {
+                self.bump();
+                true
+            }
+            Err(e) => self.fail(e),
+        }
+    }
+
+    pub fn set_folder(mut self: Pin<&mut Self>, id: &QString, path: &QString) -> bool {
+        let Ok(id) = Uuid::parse_str(&id.to_string()) else { return false };
+        let path = pim_core::folders::clean(&path.to_string());
+        let res = match self.as_mut().rust_mut().vault.as_mut() {
+            Some(v) => v.get(id).and_then(|mut item| match &mut item.fields {
+                Fields::Note { folder, .. } => {
+                    *folder = path;
+                    v.put(&mut item)
+                }
+                _ => Ok(()),
+            }),
+            None => return false,
+        };
+        match res {
+            Ok(()) => {
+                self.bump();
+                true
+            }
+            Err(e) => self.fail(e),
+        }
     }
 
     pub fn trash_items(&self) -> QString {

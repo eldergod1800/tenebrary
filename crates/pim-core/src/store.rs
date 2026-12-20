@@ -19,7 +19,7 @@ use crate::password;
 use crate::crypto::{self, KdfParams, Key, WrappedKey};
 use crate::error::{Error, Result};
 use crate::links;
-use crate::model::{BlobRef, Hlc, Item, Section};
+use crate::model::{BlobRef, Fields, Hlc, Item, Section};
 
 const VAULT_FILE: &str = "vault.json";
 const DB_FILE: &str = "pim.db";
@@ -106,6 +106,12 @@ CREATE TABLE IF NOT EXISTS links (
 CREATE INDEX IF NOT EXISTS links_dst ON links(dst);
 -- Items brought in by an importer, so importing the same export twice
 -- doesn't create duplicates. source = 'anchor', 'notesnook', 'markdown', ...
+-- Small settings and lists (e.g. empty note folders). Encrypted with the
+-- rest of the database by SQLCipher.
+CREATE TABLE IF NOT EXISTS meta (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS imports (
     source    TEXT NOT NULL,
     source_id TEXT NOT NULL,
@@ -193,7 +199,156 @@ impl Vault {
             })
             .optional()?
             .unwrap_or_default();
-        Ok(Vault { dir, vault_id, master, db, clock })
+        let mut vault = Vault { dir, vault_id, master, db, clock };
+        vault.migrate_import_folders()?;
+        Ok(vault)
+    }
+
+    /// One-time: notes imported before folders existed got their export
+    /// folder as a tag. Move them into that folder and drop the tag.
+    fn migrate_import_folders(&mut self) -> Result<()> {
+        const KEY: &str = "migrated/import-folders-v1";
+        if self.meta_get(KEY)?.is_some() {
+            return Ok(());
+        }
+        let rows: Vec<(String, String)> = {
+            let mut stmt = self.db.prepare(
+                "SELECT i.item_id, i.source_id FROM imports i
+                 WHERE i.source IN ('notesnook', 'markdown')",
+            )?;
+            let r = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            r.collect::<std::result::Result<_, _>>()?
+        };
+        for (id, source_id) in rows {
+            let Ok(id) = Uuid::parse_str(&id) else { continue };
+            let Ok(mut item) = self.get(id) else { continue };
+            // a/b/Note.md → a/b ; a/b/Note.textbundle/text.markdown → a/b
+            let mut dir = crate::folders::parent(&source_id);
+            if dir.to_lowercase().ends_with(".textbundle") {
+                dir = crate::folders::parent(dir);
+            }
+            let folder = crate::folders::clean(dir);
+            let Fields::Note { folder: f, .. } = &mut item.fields else { continue };
+            if folder.is_empty() || !f.is_empty() {
+                continue;
+            }
+            *f = folder.clone();
+            item.tags.retain(|t| *t != folder);
+            let json = serde_json::to_string(&item)?;
+            // Keep the item's own `updated` time: this is housekeeping, not an edit.
+            self.db.execute("UPDATE items SET json = ?1 WHERE id = ?2", params![json, id.to_string()])?;
+        }
+        self.meta_set(KEY, "1")
+    }
+
+    fn meta_get(&self, key: &str) -> Result<Option<String>> {
+        Ok(self.db.query_row("SELECT value FROM meta WHERE key = ?1", [key], |r| r.get(0)).optional()?)
+    }
+
+    fn meta_set(&self, key: &str, value: &str) -> Result<()> {
+        self.db.execute(
+            "INSERT INTO meta (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            [key, value],
+        )?;
+        Ok(())
+    }
+
+    // ───────────── note folders ─────────────
+
+    fn saved_folders(&self) -> Result<Vec<String>> {
+        Ok(self.meta_get("note-folders")?.and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default())
+    }
+
+    fn save_folders(&self, mut list: Vec<String>) -> Result<()> {
+        list.sort();
+        list.dedup();
+        self.meta_set("note-folders", &serde_json::to_string(&list)?)
+    }
+
+    /// Every note folder (made on purpose, or holding notes, plus their
+    /// parents), sorted, with how many notes (not in the trash) sit directly
+    /// in each.
+    pub fn note_folders(&self) -> Result<Vec<(String, usize)>> {
+        let mut counts: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+        for f in self.saved_folders()? {
+            for a in crate::folders::with_ancestors(&f) {
+                counts.entry(a).or_default();
+            }
+        }
+        for item in self.list(Section::Note, false)? {
+            if let Fields::Note { folder, .. } = &item.fields {
+                for a in crate::folders::with_ancestors(folder) {
+                    counts.entry(a).or_default();
+                }
+                if !folder.is_empty() {
+                    *counts.entry(folder.clone()).or_default() += 1;
+                }
+            }
+        }
+        Ok(counts.into_iter().collect())
+    }
+
+    /// Creates a (possibly empty) folder. Returns its cleaned path.
+    pub fn add_folder(&mut self, path: &str) -> Result<String> {
+        let path = crate::folders::clean(path);
+        if path.is_empty() {
+            return Err(Error::BadFile("Give the folder a name.".into()));
+        }
+        let mut list = self.saved_folders()?;
+        list.push(path.clone());
+        self.save_folders(list)?;
+        Ok(path)
+    }
+
+    /// Renames or moves a folder, with its subfolders and notes.
+    pub fn rename_folder(&mut self, from: &str, to: &str) -> Result<String> {
+        use crate::folders::{clean, is_within, reparent};
+        let (from, to) = (clean(from), clean(to));
+        if from.is_empty() || to.is_empty() {
+            return Err(Error::BadFile("Give the folder a name.".into()));
+        }
+        if is_within(&to, &from) && to != from {
+            return Err(Error::BadFile("A folder can't go inside itself.".into()));
+        }
+        let list = self
+            .saved_folders()?
+            .into_iter()
+            .map(|f| if is_within(&f, &from) { reparent(&f, &from, &to) } else { f })
+            .chain(std::iter::once(to.clone()))
+            .collect();
+        self.save_folders(list)?;
+        self.move_notes(|f| is_within(f, &from).then(|| reparent(f, &from, &to)))?;
+        Ok(to)
+    }
+
+    /// Deletes a folder and its subfolders. Their notes move to the deleted
+    /// folder's parent (nothing goes to the trash).
+    pub fn delete_folder(&mut self, path: &str) -> Result<()> {
+        use crate::folders::{clean, is_within, parent};
+        let path = clean(path);
+        let up = parent(&path).to_string();
+        let list = self.saved_folders()?.into_iter().filter(|f| !is_within(f, &path)).collect();
+        self.save_folders(list)?;
+        self.move_notes(|f| is_within(f, &path).then(|| up.clone()))
+    }
+
+    fn move_notes(&mut self, new_folder: impl Fn(&str) -> Option<String>) -> Result<()> {
+        for mut item in self.list(Section::Note, true)? {
+            let changed = match &mut item.fields {
+                Fields::Note { folder, .. } => match new_folder(folder) {
+                    Some(n) if n != *folder => {
+                        *folder = n;
+                        true
+                    }
+                    _ => false,
+                },
+                _ => false,
+            };
+            if changed {
+                self.put(&mut item)?;
+            }
+        }
+        Ok(())
     }
 
     /// Adds a security key as another way to unlock. `secret` is what the key
@@ -559,6 +714,50 @@ mod tests {
         assert!(v.list(Section::Memo, false).unwrap().is_empty());
         assert!(matches!(Vault::open(&dir, "wrong"), Err(Error::Decrypt)));
         assert!(matches!(Vault::create(&dir, "another-password"), Err(Error::VaultExists(_))));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn note_folders() {
+        let dir = tmpdir("folders");
+        let mut v = new_vault(&dir);
+        let mut a = Item::new(Section::Note, "a");
+        a.fields = Fields::Note { folder: "Linux/NixOS".into(), notebook: None, pinned: false, favorite: false };
+        v.put(&mut a).unwrap();
+        let mut b = Item::new(Section::Note, "b");
+        v.put(&mut b).unwrap();
+        v.add_folder(" Recipes / ").unwrap();
+        let names = |v: &Vault| v.note_folders().unwrap();
+        assert_eq!(names(&v), [("Linux".into(), 0), ("Linux/NixOS".into(), 1), ("Recipes".into(), 0)]);
+        // Rename moves notes and subfolders.
+        v.rename_folder("Linux", "Computers/Linux").unwrap();
+        assert!(matches!(&v.get(a.id).unwrap().fields, Fields::Note { folder, .. } if folder == "Computers/Linux/NixOS"));
+        assert!(v.rename_folder("Computers", "Computers/Linux/x").is_err());
+        // Delete moves notes up to the parent, never to the trash.
+        v.delete_folder("Computers/Linux").unwrap();
+        let a2 = v.get(a.id).unwrap();
+        assert!(!a2.deleted && matches!(&a2.fields, Fields::Note { folder, .. } if folder == "Computers"));
+        assert_eq!(names(&v), [("Computers".into(), 1), ("Recipes".into(), 0)]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn import_folder_tags_migrate_to_folders() {
+        let dir = tmpdir("migrate");
+        let id;
+        {
+            let mut v = new_vault(&dir);
+            // As an older build stored it: folder as a tag, no folder field.
+            let mut n = Item::new(Section::Note, "Trip");
+            n.tags = vec!["Journal/2026".into(), "travel".into()];
+            v.put_imported(&mut n, "notesnook", "Journal/2026/Trip.md").unwrap();
+            id = n.id;
+            v.db.execute("DELETE FROM meta", []).unwrap();
+        }
+        let v = Vault::open(&dir, "test-password").unwrap();
+        let n = v.get(id).unwrap();
+        assert_eq!(n.tags, vec!["travel"]);
+        assert!(matches!(&n.fields, Fields::Note { folder, .. } if folder == "Journal/2026"));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

@@ -121,15 +121,53 @@ Kirigami.ScrollablePage {
     Flickable {
         id: flick
         contentHeight: board.implicitHeight + Kirigami.Units.gridUnit * 2
-
-        // Masonry: N columns, cards dealt out in order.
         readonly property int cardWidth: Kirigami.Units.gridUnit * 15
         readonly property int columns: Math.max(1, Math.floor((width - Kirigami.Units.largeSpacing) / (cardWidth + Kirigami.Units.largeSpacing)))
 
-        RowLayout {
+        readonly property var pinned: page.memos.filter(m => m.pinned)
+        readonly property var others: page.memos.filter(m => !m.pinned)
+
+        ColumnLayout {
             id: board
             x: Math.max(0, (flick.width - implicitWidth) / 2)
             y: Kirigami.Units.largeSpacing
+            spacing: Kirigami.Units.smallSpacing
+
+            // Pinned memos get their own section on top; the headings only
+            // appear when something is pinned.
+            SectionLabel { visible: flick.pinned.length > 0; icon: "pin"; label: qsTr("Pinned"); count: flick.pinned.length }
+            MemoGrid { visible: flick.pinned.length > 0; memos: flick.pinned }
+            Item { visible: flick.pinned.length > 0; implicitHeight: Kirigami.Units.largeSpacing }
+            SectionLabel { visible: flick.pinned.length > 0 && flick.others.length > 0; label: qsTr("Others"); count: flick.others.length }
+            MemoGrid { memos: flick.others }
+        }
+
+        component SectionLabel: RowLayout {
+            property string icon: ""
+            property string label
+            property int count
+            Layout.leftMargin: Kirigami.Units.smallSpacing
+            spacing: Kirigami.Units.smallSpacing
+            Kirigami.Icon {
+                visible: parent.icon !== ""
+                source: parent.icon
+                implicitWidth: Kirigami.Units.iconSizes.small
+                implicitHeight: implicitWidth
+                opacity: 0.7
+            }
+            Controls.Label {
+                text: parent.label.toUpperCase() + "  " + parent.count
+                font.pointSize: Math.max(7, Kirigami.Theme.defaultFont.pointSize * 0.8)
+                font.bold: true
+                font.letterSpacing: 1
+                opacity: 0.7
+            }
+        }
+
+        // Masonry: N columns, cards dealt out in order.
+        component MemoGrid: RowLayout {
+            id: grid
+            property var memos: []
             spacing: Kirigami.Units.largeSpacing
             Repeater {
                 model: flick.columns
@@ -140,7 +178,7 @@ Kirigami.ScrollablePage {
                     Layout.preferredWidth: flick.cardWidth
                     spacing: Kirigami.Units.largeSpacing
                     Repeater {
-                        model: page.memos.filter((m, i) => i % flick.columns === column.index)
+                        model: grid.memos.filter((m, i) => i % flick.columns === column.index)
                         delegate: MemoCard {
                             required property var modelData
                             Layout.fillWidth: true

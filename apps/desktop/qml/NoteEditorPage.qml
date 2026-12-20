@@ -51,6 +51,13 @@ Kirigami.Page {
             onTriggered: { clip.text = "pim://note/" + page.itemId; clip.selectAll(); clip.copy() }
         },
         Kirigami.Action {
+            icon.name: "folder-move"
+            text: page.meta.folder ? qsTr("Folder: %1").arg(page.meta.folder.split("/").pop()) : qsTr("Move to folder…")
+            tooltip: qsTr("Move to folder…")
+            displayHint: Kirigami.DisplayHint.KeepVisible
+            onTriggered: moveDialog.open()
+        },
+        Kirigami.Action {
             icon.name: "edit-delete"
             text: qsTr("Move to trash")
             displayHint: Kirigami.DisplayHint.AlwaysHide
@@ -121,4 +128,28 @@ Kirigami.Page {
     }
 
     Component.onDestruction: editor.save()
+
+    Kirigami.PromptDialog {
+        id: moveDialog
+        title: qsTr("Move to folder")
+        standardButtons: Kirigami.Dialog.Ok | Kirigami.Dialog.Cancel
+        property var choices: []
+        onOpened: {
+            const folders = JSON.parse(page.backend.noteFolders())
+            choices = [{ path: "", label: qsTr("Not in a folder") }].concat(
+                folders.map(f => ({ path: f.path, label: "    ".repeat(f.depth) + f.name })))
+            folderBox.currentIndex = Math.max(0, choices.findIndex(c => c.path === (page.meta.folder || "")))
+        }
+        onAccepted: {
+            const target = choices[folderBox.currentIndex].path
+            if (page.backend.setFolder(page.itemId, target))
+                page.reloadMeta()
+        }
+        Controls.ComboBox {
+            id: folderBox
+            implicitWidth: Kirigami.Units.gridUnit * 18
+            model: moveDialog.choices
+            textRole: "label"
+        }
+    }
 }
