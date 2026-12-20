@@ -1,3 +1,18 @@
+//! The QObject that QML talks to. Everything crosses the bridge as QString
+//! (JSON for structured data) to keep the C++ surface small.
+
+use std::path::PathBuf;
+use std::pin::Pin;
+
+use cxx_qt::CxxQtType;
+use cxx_qt_lib::QString;
+use pim_core::html::{self, HtmlOptions};
+use pim_core::model::{Block, Fields};
+use pim_core::{Item, Section, Vault};
+use serde_json::{json, Value};
+use uuid::Uuid;
+use zeroize::Zeroizing;
+
 #[cxx_qt::bridge]
 pub mod qobject {
     unsafe extern "C++" {
@@ -5,20 +20,497 @@ pub mod qobject {
         type QString = cxx_qt_lib::QString;
     }
 
+    #[auto_cxx_name]
     extern "RustQt" {
         #[qobject]
         #[qml_element]
-        #[qproperty(QString, version)]
-        type AppInfo = super::AppInfoRust;
+        #[qproperty(bool, unlocked)]
+        #[qproperty(bool, vault_exists)]
+        #[qproperty(QString, last_error)]
+        #[qproperty(i32, revision)]
+        #[qproperty(QString, vault_path)]
+        type Backend = super::BackendRust;
+
+        #[qinvokable]
+        fn create_vault(self: Pin<&mut Backend>, password: &QString) -> bool;
+        #[qinvokable]
+        fn unlock(self: Pin<&mut Backend>, password: &QString) -> bool;
+        #[qinvokable]
+        fn lock(self: Pin<&mut Backend>);
+        #[qinvokable]
+        fn change_password(self: Pin<&mut Backend>, current: &QString, new_password: &QString) -> bool;
+
+        /// JSON array of item summaries for a section.
+        #[qinvokable]
+        fn list_items(self: &Backend, section: &QString, query: &QString, archived: bool) -> QString;
+        #[qinvokable]
+        fn trash_items(self: &Backend) -> QString;
+        /// Creates an item; returns its id.
+        #[qinvokable]
+        fn create_item(self: Pin<&mut Backend>, section: &QString, title: &QString) -> QString;
+        /// JSON with the item's fields and its body as editor HTML.
+        #[qinvokable]
+        fn load_item(self: &Backend, id: &QString) -> QString;
+        #[qinvokable]
+        fn save_item(self: Pin<&mut Backend>, id: &QString, title: &QString, html: &QString, default_font: &QString) -> bool;
+        /// key: pinned | favorite | archived (value "true"/"false"), color (name or "").
+        #[qinvokable]
+        fn set_flag(self: Pin<&mut Backend>, id: &QString, key: &QString, value: &QString) -> bool;
+        #[qinvokable]
+        fn delete_item(self: Pin<&mut Backend>, id: &QString) -> bool;
+        #[qinvokable]
+        fn restore_item(self: Pin<&mut Backend>, id: &QString) -> bool;
+        #[qinvokable]
+        fn purge_item(self: Pin<&mut Backend>, id: &QString) -> bool;
+        #[qinvokable]
+        fn empty_trash(self: Pin<&mut Backend>) -> bool;
+        #[qinvokable]
+        fn backlinks(self: &Backend, id: &QString) -> QString;
+        /// Items in every section matching `query`, for the [[ link picker.
+        #[qinvokable]
+        fn link_candidates(self: &Backend, query: &QString, exclude_id: &QString) -> QString;
+        /// Encrypts an image file into the vault; returns the URL the editor shows it with.
+        #[qinvokable]
+        fn add_image(self: Pin<&mut Backend>, file_url: &QString) -> QString;
     }
 }
 
-pub struct AppInfoRust {
-    version: cxx_qt_lib::QString,
+pub struct BackendRust {
+    unlocked: bool,
+    vault_exists: bool,
+    last_error: QString,
+    revision: i32,
+    vault_path: QString,
+    vault: Option<Vault>,
+    dir: PathBuf,
 }
 
-impl Default for AppInfoRust {
+impl Default for BackendRust {
     fn default() -> Self {
-        Self { version: cxx_qt_lib::QString::from(env!("CARGO_PKG_VERSION")) }
+        let dir = vault_dir();
+        BackendRust {
+            unlocked: false,
+            vault_exists: dir.join("vault.json").exists(),
+            last_error: QString::default(),
+            revision: 0,
+            vault_path: QString::from(dir.display().to_string().as_str()),
+            vault: None,
+            dir,
+        }
+    }
+}
+
+impl Drop for BackendRust {
+    fn drop(&mut self) {
+        if let Some(v) = &self.vault {
+            wipe_image_cache(v);
+        }
+    }
+}
+
+/// `$PIM_VAULT_DIR`, else `$XDG_DATA_HOME/pim/vault`, else `~/.local/share/pim/vault`.
+fn vault_dir() -> PathBuf {
+    if let Some(d) = std::env::var_os("PIM_VAULT_DIR") {
+        return PathBuf::from(d);
+    }
+    let data = std::env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".local/share"));
+    data.join("pim/vault")
+}
+
+/// Decrypted images live only in RAM (`$XDG_RUNTIME_DIR` is a per-user tmpfs),
+/// in a 0700 directory removed on lock and exit.
+fn image_cache(v: &Vault) -> PathBuf {
+    let base = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
+    base.join("pim").join(v.vault_id().to_string())
+}
+
+fn wipe_image_cache(v: &Vault) {
+    let _ = std::fs::remove_dir_all(image_cache(v));
+}
+
+fn ensure_private_dir(p: &std::path::Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(p)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o700))?;
+        if let Some(parent) = p.parent() {
+            std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700))?;
+        }
+    }
+    Ok(())
+}
+
+fn image_prefix(v: &Vault) -> String {
+    format!("file://{}/", image_cache(v).display())
+}
+
+fn q(s: &str) -> QString {
+    QString::from(s)
+}
+
+fn parse_id(id: &QString) -> Option<Uuid> {
+    Uuid::parse_str(&id.to_string()).ok()
+}
+
+/// Up to `max` preview lines; check items get ☐/☑ like a Keep card.
+fn preview_lines(item: &Item, max: usize) -> Vec<String> {
+    let mut out = Vec::new();
+    for b in &item.body.blocks {
+        if out.len() >= max {
+            break;
+        }
+        let text = |c: &pim_core::model::Inline| c.iter().map(|s| s.text.as_str()).collect::<String>();
+        let line = match b {
+            Block::Check { checked, content, .. } => format!("{} {}", if *checked { "☑" } else { "☐" }, text(content)),
+            Block::Bullet { content, .. } => format!("• {}", text(content)),
+            Block::Numbered { content, .. } => text(content),
+            Block::Paragraph { content } | Block::Heading { content, .. } | Block::Quote { content } => text(content),
+            Block::Callout { content, .. } => text(content),
+            Block::Code { text, .. } => text.lines().next().unwrap_or("").to_string(),
+            Block::Image { .. } => "🖼".into(),
+            Block::Table { .. } => "▦ table".into(),
+            Block::File { name, .. } => format!("📎 {name}"),
+            _ => continue,
+        };
+        for l in line.split('\n') {
+            if out.len() < max {
+                out.push(l.to_string());
+            }
+        }
+    }
+    while out.last().is_some_and(|l| l.trim().is_empty()) {
+        out.pop();
+    }
+    out
+}
+
+fn summary(item: &Item) -> Value {
+    let (pinned, favorite, archived, color) = match &item.fields {
+        Fields::Note { pinned, favorite, .. } => (*pinned, *favorite, false, None),
+        Fields::Memo { pinned, archived, color } => (*pinned, false, *archived, color.clone()),
+        _ => (false, false, false, None),
+    };
+    json!({
+        "id": item.id.to_string(),
+        "section": item.section.as_str(),
+        "title": item.title,
+        "preview": preview_lines(item, 10),
+        "updated": item.updated.millis,
+        "pinned": pinned,
+        "favorite": favorite,
+        "archived": archived,
+        "color": color.unwrap_or_default(),
+        "deleted": item.deleted,
+    })
+}
+
+fn is_pinned(item: &Item) -> bool {
+    matches!(&item.fields, Fields::Note { pinned: true, .. } | Fields::Memo { pinned: true, .. })
+}
+
+fn json_q(v: &Value) -> QString {
+    q(&v.to_string())
+}
+
+impl qobject::Backend {
+    fn fail(mut self: Pin<&mut Self>, msg: impl std::fmt::Display) -> bool {
+        self.as_mut().set_last_error(q(&msg.to_string()));
+        false
+    }
+
+    fn bump(mut self: Pin<&mut Self>) {
+        let r = *self.revision() + 1;
+        self.as_mut().set_revision(r);
+    }
+
+    fn opened(mut self: Pin<&mut Self>, v: Vault) {
+        let _ = ensure_private_dir(&image_cache(&v));
+        self.as_mut().rust_mut().vault = Some(v);
+        self.as_mut().set_last_error(QString::default());
+        self.as_mut().set_vault_exists(true);
+        self.as_mut().set_unlocked(true);
+        self.bump();
+    }
+
+    pub fn create_vault(self: Pin<&mut Self>, password: &QString) -> bool {
+        let pw = Zeroizing::new(password.to_string());
+        if pw.chars().count() < 8 {
+            return self.fail("Use at least 8 characters.");
+        }
+        let dir = self.dir.clone();
+        match Vault::create(&dir, &pw) {
+            Ok(v) => {
+                self.opened(v);
+                true
+            }
+            Err(e) => self.fail(e),
+        }
+    }
+
+    pub fn unlock(self: Pin<&mut Self>, password: &QString) -> bool {
+        let pw = Zeroizing::new(password.to_string());
+        let dir = self.dir.clone();
+        match Vault::open(&dir, &pw) {
+            Ok(v) => {
+                self.opened(v);
+                true
+            }
+            Err(pim_core::Error::Decrypt) => self.fail("Wrong password."),
+            Err(e) => self.fail(e),
+        }
+    }
+
+    pub fn lock(mut self: Pin<&mut Self>) {
+        if let Some(v) = self.as_mut().rust_mut().vault.take() {
+            wipe_image_cache(&v);
+        }
+        self.as_mut().set_unlocked(false);
+        self.bump();
+    }
+
+    pub fn change_password(mut self: Pin<&mut Self>, current: &QString, new_password: &QString) -> bool {
+        let cur = Zeroizing::new(current.to_string());
+        let new = Zeroizing::new(new_password.to_string());
+        if new.chars().count() < 8 {
+            return self.fail("Use at least 8 characters.");
+        }
+        let dir = self.dir.clone();
+        if Vault::open(&dir, &cur).is_err() {
+            return self.fail("The current password is wrong.");
+        }
+        let res = match self.as_mut().rust_mut().vault.as_mut() {
+            Some(v) => v.change_password(&new),
+            None => return self.fail("Locked."),
+        };
+        match res {
+            Ok(()) => true,
+            Err(e) => self.fail(e),
+        }
+    }
+
+    pub fn list_items(&self, section: &QString, query: &QString, archived: bool) -> QString {
+        let (Some(v), Some(sec)) = (&self.vault, Section::parse(&section.to_string())) else {
+            return q("[]");
+        };
+        let items = v.search(&query.to_string(), Some(sec)).unwrap_or_default();
+        let mut list: Vec<&Item> = items
+            .iter()
+            .filter(|i| match &i.fields {
+                Fields::Memo { archived: a, .. } => *a == archived,
+                _ => !archived,
+            })
+            .collect();
+        // pinned first, then newest
+        list.sort_by(|a, b| is_pinned(b).cmp(&is_pinned(a)).then(b.updated.cmp(&a.updated)));
+        json_q(&Value::Array(list.into_iter().map(summary).collect()))
+    }
+
+    pub fn trash_items(&self) -> QString {
+        let Some(v) = &self.vault else { return q("[]") };
+        json_q(&Value::Array(v.trash().unwrap_or_default().iter().map(summary).collect()))
+    }
+
+    pub fn create_item(mut self: Pin<&mut Self>, section: &QString, title: &QString) -> QString {
+        let Some(sec) = Section::parse(&section.to_string()) else { return QString::default() };
+        let mut item = Item::new(sec, title.to_string());
+        let res = match self.as_mut().rust_mut().vault.as_mut() {
+            Some(v) => v.put(&mut item),
+            None => return QString::default(),
+        };
+        match res {
+            Ok(()) => {
+                self.as_mut().bump();
+                q(&item.id.to_string())
+            }
+            Err(e) => {
+                self.fail(e);
+                QString::default()
+            }
+        }
+    }
+
+    pub fn load_item(&self, id: &QString) -> QString {
+        let (Some(v), Some(id)) = (&self.vault, parse_id(id)) else { return q("{}") };
+        let Ok(item) = v.get(id) else { return q("{}") };
+        // decrypt this item's images into the RAM cache
+        let cache = image_cache(v);
+        let _ = ensure_private_dir(&cache);
+        for b in &item.body.blocks {
+            if let Block::Image { blob, .. } = b {
+                let path = cache.join(&blob.0);
+                if !path.exists() {
+                    if let Ok(bytes) = v.get_blob(blob) {
+                        let _ = std::fs::write(&path, bytes);
+                    }
+                }
+            }
+        }
+        let prefix = image_prefix(v);
+        let opts = HtmlOptions { image_prefix: &prefix };
+        let mut s = summary(&item);
+        s["html"] = Value::String(html::to_html(&item.body, &opts));
+        json_q(&s)
+    }
+
+    pub fn save_item(
+        mut self: Pin<&mut Self>,
+        id: &QString,
+        title: &QString,
+        html_in: &QString,
+        default_font: &QString,
+    ) -> bool {
+        let Some(id) = parse_id(id) else { return false };
+        let font = default_font.to_string();
+        let res = {
+            let mut this = self.as_mut().rust_mut();
+            let Some(v) = this.vault.as_mut() else { return false };
+            let prefix = image_prefix(v);
+            let opts = HtmlOptions { image_prefix: &prefix };
+            match v.get(id) {
+                Ok(mut item) => {
+                    let body =
+                        html::from_html(&html_in.to_string(), &opts, (!font.is_empty()).then_some(font.as_str()));
+                    let new_title = title.to_string();
+                    if body == item.body && new_title == item.title {
+                        return true; // nothing changed; don't bump the clock
+                    }
+                    item.body = body;
+                    item.title = new_title;
+                    v.put(&mut item)
+                }
+                Err(e) => Err(e),
+            }
+        };
+        match res {
+            Ok(()) => {
+                self.bump();
+                true
+            }
+            Err(e) => self.fail(e),
+        }
+    }
+
+    pub fn set_flag(mut self: Pin<&mut Self>, id: &QString, key: &QString, value: &QString) -> bool {
+        let Some(id) = parse_id(id) else { return false };
+        let (key, value) = (key.to_string(), value.to_string());
+        let on = value == "true";
+        let res = {
+            let mut this = self.as_mut().rust_mut();
+            let Some(v) = this.vault.as_mut() else { return false };
+            match v.get(id) {
+                Ok(mut item) => {
+                    match (&mut item.fields, key.as_str()) {
+                        (Fields::Note { pinned, .. } | Fields::Memo { pinned, .. }, "pinned") => *pinned = on,
+                        (Fields::Note { favorite, .. }, "favorite") => *favorite = on,
+                        (Fields::Memo { archived, .. }, "archived") => *archived = on,
+                        (Fields::Memo { color, .. }, "color") => *color = (!value.is_empty()).then_some(value.clone()),
+                        _ => return false,
+                    }
+                    v.put(&mut item)
+                }
+                Err(e) => Err(e),
+            }
+        };
+        match res {
+            Ok(()) => {
+                self.bump();
+                true
+            }
+            Err(e) => self.fail(e),
+        }
+    }
+
+    fn with_vault(mut self: Pin<&mut Self>, f: impl FnOnce(&mut Vault) -> pim_core::Result<()>) -> bool {
+        let res = match self.as_mut().rust_mut().vault.as_mut() {
+            Some(v) => f(v),
+            None => return false,
+        };
+        match res {
+            Ok(()) => {
+                self.bump();
+                true
+            }
+            Err(e) => self.fail(e),
+        }
+    }
+
+    pub fn delete_item(self: Pin<&mut Self>, id: &QString) -> bool {
+        let Some(id) = parse_id(id) else { return false };
+        self.with_vault(|v| v.delete(id))
+    }
+
+    pub fn restore_item(self: Pin<&mut Self>, id: &QString) -> bool {
+        let Some(id) = parse_id(id) else { return false };
+        self.with_vault(|v| {
+            let mut item = v.get(id)?;
+            item.deleted = false;
+            v.put(&mut item)
+        })
+    }
+
+    pub fn purge_item(self: Pin<&mut Self>, id: &QString) -> bool {
+        let Some(id) = parse_id(id) else { return false };
+        self.with_vault(|v| v.purge(id))
+    }
+
+    pub fn empty_trash(self: Pin<&mut Self>) -> bool {
+        self.with_vault(|v| {
+            for item in v.trash()? {
+                v.purge(item.id)?;
+            }
+            Ok(())
+        })
+    }
+
+    pub fn backlinks(&self, id: &QString) -> QString {
+        let (Some(v), Some(id)) = (&self.vault, parse_id(id)) else { return q("[]") };
+        json_q(&Value::Array(v.backlinks(id).unwrap_or_default().iter().map(summary).collect()))
+    }
+
+    pub fn link_candidates(&self, query: &QString, exclude_id: &QString) -> QString {
+        let Some(v) = &self.vault else { return q("[]") };
+        let exclude = parse_id(exclude_id);
+        let items = v.search(&query.to_string(), None).unwrap_or_default();
+        let list: Vec<Value> = items
+            .iter()
+            .filter(|i| Some(i.id) != exclude)
+            .take(30)
+            .map(|i| {
+                let mut s = summary(i);
+                s["link"] = Value::String(i.link());
+                s
+            })
+            .collect();
+        json_q(&Value::Array(list))
+    }
+
+    pub fn add_image(mut self: Pin<&mut Self>, file_url: &QString) -> QString {
+        let url = file_url.to_string();
+        let path = PathBuf::from(url.strip_prefix("file://").unwrap_or(&url));
+        let bytes = match std::fs::read(&path) {
+            Ok(b) => b,
+            Err(e) => {
+                self.fail(format!("Could not read {}: {e}", path.display()));
+                return QString::default();
+            }
+        };
+        let res = match self.as_mut().rust_mut().vault.as_mut() {
+            Some(v) => v.put_blob(&bytes).map(|b| (b, image_cache(v), image_prefix(v))),
+            None => return QString::default(),
+        };
+        match res {
+            Ok((blob, cache, prefix)) => {
+                let _ = ensure_private_dir(&cache);
+                let _ = std::fs::write(cache.join(&blob.0), &bytes);
+                q(&format!("{prefix}{}", blob.0))
+            }
+            Err(e) => {
+                self.fail(e);
+                QString::default()
+            }
+        }
     }
 }

@@ -14,10 +14,10 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::crypto::{KdfParams, Key, WrappedKey};
+use crate::crypto::{self, KdfParams, Key, WrappedKey};
 use crate::error::{Error, Result};
 use crate::links;
-use crate::model::{Hlc, Item, Section};
+use crate::model::{BlobRef, Hlc, Item, Section};
 
 const VAULT_FILE: &str = "vault.json";
 const DB_FILE: &str = "pim.db";
@@ -189,6 +189,82 @@ impl Vault {
         self.put(&mut item)
     }
 
+    /// Stores an attachment (image, file) encrypted, content-addressed by the
+    /// BLAKE3 hash of its plaintext. Storing the same bytes twice is a no-op.
+    pub fn put_blob(&mut self, data: &[u8]) -> Result<BlobRef> {
+        let hash = blake3::hash(data).to_hex().to_string();
+        let path = self.blob_path(&hash);
+        if !path.exists() {
+            std::fs::create_dir_all(path.parent().expect("blob path has a parent"))?;
+            let sealed = crypto::seal(&self.master.subkey("blob"), blob_aad(&hash).as_bytes(), data);
+            write_private(&path, &sealed)?;
+        }
+        Ok(BlobRef(hash))
+    }
+
+    /// Reads and decrypts an attachment. Fails if it was altered.
+    pub fn get_blob(&self, blob: &BlobRef) -> Result<Vec<u8>> {
+        if !is_hash(&blob.0) {
+            return Err(Error::NotFound);
+        }
+        let path = self.blob_path(&blob.0);
+        let sealed = std::fs::read(&path).map_err(|e| match e.kind() {
+            std::io::ErrorKind::NotFound => Error::NotFound,
+            _ => Error::Io(e),
+        })?;
+        let data = crypto::open(&self.master.subkey("blob"), blob_aad(&blob.0).as_bytes(), &sealed)?;
+        if blake3::hash(&data).to_hex().as_str() != blob.0 {
+            return Err(Error::Decrypt);
+        }
+        Ok(data)
+    }
+
+    fn blob_path(&self, hash: &str) -> PathBuf {
+        self.dir.join("blobs").join(&hash[..2]).join(hash)
+    }
+
+    /// Case-insensitive search over titles and text, newest first.
+    /// `section = None` searches every section (used by the link picker).
+    pub fn search(&self, query: &str, section: Option<Section>) -> Result<Vec<Item>> {
+        let q = query.trim().to_lowercase();
+        let sections: Vec<Section> = match section {
+            Some(s) => vec![s],
+            None => Section::ALL.to_vec(),
+        };
+        let mut out = Vec::new();
+        for s in sections {
+            for item in self.list(s, false)? {
+                if q.is_empty()
+                    || item.title.to_lowercase().contains(&q)
+                    || item.body.plain_text().to_lowercase().contains(&q)
+                {
+                    out.push(item);
+                }
+            }
+        }
+        out.sort_by_key(|i| std::cmp::Reverse(i.updated));
+        Ok(out)
+    }
+
+    /// Permanently removes an item (used by "empty trash"). Its attachments are
+    /// left for a later garbage-collection pass.
+    pub fn purge(&mut self, id: Uuid) -> Result<()> {
+        let tx = self.db.transaction()?;
+        tx.execute("DELETE FROM links WHERE src = ?1", [id.to_string()])?;
+        tx.execute("DELETE FROM items WHERE id = ?1", [id.to_string()])?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Every item in the trash, in any section, newest first.
+    pub fn trash(&self) -> Result<Vec<Item>> {
+        let mut stmt = self.db.prepare(
+            "SELECT json FROM items WHERE deleted = 1 ORDER BY updated_ms DESC, updated_c DESC",
+        )?;
+        let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+        rows.map(|j| Ok(serde_json::from_str(&j?)?)).collect()
+    }
+
     /// Items (in any section) whose body links to `id`.
     pub fn backlinks(&self, id: Uuid) -> Result<Vec<Item>> {
         let mut stmt = self.db.prepare(
@@ -198,6 +274,14 @@ impl Vault {
         let rows = stmt.query_map([id.to_string()], |r| r.get::<_, String>(0))?;
         rows.map(|j| Ok(serde_json::from_str(&j?)?)).collect()
     }
+}
+
+fn blob_aad(hash: &str) -> String {
+    format!("pim/v1/blob/{hash}")
+}
+
+fn is_hash(s: &str) -> bool {
+    s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
 }
 
 fn open_db(path: &Path, master: &Key) -> Result<Connection> {
@@ -331,6 +415,40 @@ mod tests {
         assert_eq!(v.backlinks(task.id).unwrap().len(), 1);
         assert!(v.list(Section::Memo, false).unwrap().is_empty());
         assert_eq!(v.list(Section::Memo, true).unwrap().len(), 1);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn blobs_roundtrip_dedupe_and_detect_tampering() {
+        let dir = tmpdir("blobs");
+        let mut v = new_vault(&dir);
+        let data = b"\x89PNG fake image bytes CANARY";
+        let a = v.put_blob(data).unwrap();
+        let b = v.put_blob(data).unwrap();
+        assert_eq!(a, b);
+        assert_eq!(v.get_blob(&a).unwrap(), data);
+        let path = v.blob_path(&a.0);
+        let mut raw = std::fs::read(&path).unwrap();
+        assert!(!raw.windows(6).any(|w| w == b"CANARY"));
+        raw[30] ^= 1;
+        std::fs::write(&path, &raw).unwrap();
+        assert!(matches!(v.get_blob(&a), Err(Error::Decrypt)));
+        assert!(matches!(v.get_blob(&BlobRef("../../etc/passwd".into())), Err(Error::NotFound)));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn search_titles_and_bodies() {
+        let dir = tmpdir("search");
+        let mut v = new_vault(&dir);
+        let mut a = Item::new(Section::Note, "Camping");
+        a.body.blocks.push(Block::Paragraph { content: vec![Span::plain("bring the Tent")] });
+        v.put(&mut a).unwrap();
+        let mut b = Item::new(Section::Memo, "tent pegs");
+        v.put(&mut b).unwrap();
+        assert_eq!(v.search("tent", None).unwrap().len(), 2);
+        assert_eq!(v.search("TENT", Some(Section::Note)).unwrap().len(), 1);
+        assert_eq!(v.search("", Some(Section::Memo)).unwrap().len(), 1);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
