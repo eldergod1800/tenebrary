@@ -15,16 +15,17 @@ use pim_core::{Hlc, Item, Section, Vault};
 use serde_json::{json, Value};
 use uuid::Uuid;
 
+mod blocks;
 pub mod sync;
 
 /// A message for the user.
 pub type Res<T> = Result<T, String>;
 
-fn err(e: impl std::fmt::Display) -> String {
+pub(crate) fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
 
-fn parse_id(id: &str) -> Option<Uuid> {
+pub(crate) fn parse_id(id: &str) -> Option<Uuid> {
     Uuid::parse_str(id.trim()).ok()
 }
 
@@ -53,7 +54,7 @@ pub struct App {
     /// Where decrypted images go while unlocked (a RAM folder on the desktop,
     /// the app's private cache on Android); wiped on lock.
     cache_base: PathBuf,
-    vault: Option<Vault>,
+    pub(crate) vault: Option<Vault>,
 }
 
 impl App {
@@ -176,7 +177,7 @@ impl App {
     }
 
     /// Decrypts an item's images into the cache so the editor can show them.
-    fn cache_images(&self, item: &Item) {
+    pub(crate) fn cache_images(&self, item: &Item) {
         let (Some(v), Some(cache)) = (&self.vault, self.image_cache()) else { return };
         let _ = ensure_private_dir(&cache);
         for b in &item.body.blocks {

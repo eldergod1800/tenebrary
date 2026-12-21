@@ -1,0 +1,24 @@
+[package]
+name = "pim-ffi"
+description = "UniFFI bindings of pim-app for Android (Kotlin) and later iOS (Swift)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["cdylib", "lib"]
+name = "pim_ffi"
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "uniffi-bindgen.rs"
+
+[dependencies]
+pim-app = { path = "../pim-app" }
+pim-core = { path = "../pim-core" }
+uniffi = { version = "0.33", features = ["cli"] }
+thiserror = "2"
+zeroize = "1"
+
+[build-dependencies]
+uniffi = { version = "0.33", features = ["build"] }

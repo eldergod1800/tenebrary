@@ -1,0 +1,221 @@
+//! UniFFI bindings of `pim-app` for the Android app (Kotlin). Every call is
+//! blocking: Kotlin calls them from a background dispatcher. Queries return
+//! JSON strings (same shapes the desktop uses); changes return Result.
+
+use std::sync::{Arc, Mutex, MutexGuard};
+
+use pim_app::{sync, App};
+use zeroize::Zeroizing;
+
+uniffi::setup_scaffolding!();
+
+#[derive(Debug, thiserror::Error, uniffi::Error)]
+pub enum PimError {
+    /// A message for the user.
+    #[error("{message}")]
+    Failed { message: String },
+}
+
+fn fail(message: impl Into<String>) -> PimError {
+    PimError::Failed { message: message.into() }
+}
+
+type R<T> = Result<T, PimError>;
+
+/// What a sync round did.
+#[derive(uniffi::Record)]
+pub struct SyncResult {
+    pub message: String,
+    /// Something on this device changed: refresh the screen.
+    pub changed: bool,
+    pub conflicts: u32,
+}
+
+fn outcome(o: sync::Outcome) -> R<SyncResult> {
+    let (r, message) = o.map_err(fail)?;
+    Ok(SyncResult { message, changed: r.changed > 0 || r.conflicts > 0 || r.header_updated, conflicts: r.conflicts as u32 })
+}
+
+#[derive(uniffi::Object)]
+pub struct PimApp {
+    app: Mutex<App>,
+}
+
+impl PimApp {
+    fn a(&self) -> MutexGuard<'_, App> {
+        self.app.lock().unwrap_or_else(|p| p.into_inner())
+    }
+}
+
+#[uniffi::export]
+impl PimApp {
+    /// `vault_dir`: the app's private files folder; `cache_dir`: its cache
+    /// folder (decrypted pictures, wiped on lock).
+    #[uniffi::constructor]
+    pub fn new(vault_dir: String, cache_dir: String) -> Arc<Self> {
+        Arc::new(PimApp { app: Mutex::new(App::new(std::path::PathBuf::from(vault_dir), std::path::PathBuf::from(cache_dir))) })
+    }
+
+    pub fn vault_exists(&self) -> bool {
+        self.a().vault_exists()
+    }
+    pub fn is_unlocked(&self) -> bool {
+        self.a().is_unlocked()
+    }
+    pub fn create_vault(&self, password: String) -> R<()> {
+        let pw = Zeroizing::new(password);
+        self.a().create_vault(&pw).map_err(fail)
+    }
+    pub fn unlock(&self, password: String) -> R<()> {
+        let pw = Zeroizing::new(password);
+        self.a().unlock(&pw).map_err(fail)
+    }
+    pub fn lock(&self) {
+        self.a().lock()
+    }
+    pub fn change_password(&self, current: String, new_password: String) -> R<()> {
+        let (c, n) = (Zeroizing::new(current), Zeroizing::new(new_password));
+        self.a().change_password(&c, &n).map_err(fail)
+    }
+
+    // ── notes, memos ──
+
+    pub fn list_items(&self, section: String, query: String, archived: bool) -> String {
+        self.a().list_items(&section, &query, archived)
+    }
+    pub fn list_notes(&self, folder: String, query: String) -> String {
+        self.a().list_notes(&folder, &query)
+    }
+    pub fn note_folders(&self) -> String {
+        self.a().note_folders()
+    }
+    pub fn set_folder(&self, id: String, path: String) -> R<()> {
+        self.a().set_folder(&id, &path).map_err(fail)
+    }
+    pub fn add_folder(&self, path: String) -> R<String> {
+        self.a().add_folder(&path).map_err(fail)
+    }
+    pub fn create_item(&self, section: String, title: String) -> R<String> {
+        self.a().create_item(&section, &title).map_err(fail)
+    }
+    pub fn note_blocks(&self, id: String) -> String {
+        self.a().note_blocks(&id)
+    }
+    /// Ok(false): nothing changed.
+    pub fn save_note_blocks(&self, id: String, title: String, blocks: String) -> R<bool> {
+        self.a().save_note_blocks(&id, &title, &blocks).map_err(fail)
+    }
+    pub fn set_flag(&self, id: String, key: String, value: String) -> R<()> {
+        self.a().set_flag(&id, &key, &value).map_err(fail)
+    }
+
+    // ── to-dos ──
+
+    pub fn task_overview(&self) -> String {
+        self.a().task_overview()
+    }
+    pub fn list_tasks(&self, scope: String, query: String) -> String {
+        self.a().list_tasks(&scope, &query)
+    }
+    pub fn task_detail(&self, id: String) -> String {
+        self.a().task_detail(&id)
+    }
+    pub fn quick_add_task(&self, line: String, scope: String) -> R<String> {
+        self.a().quick_add_task(&line, &scope).map_err(fail)
+    }
+    /// Returns e.g. "Next: Sun, Dec 27" for a repeating task, else "".
+    pub fn set_task_done(&self, id: String, done: bool) -> R<String> {
+        self.a().set_task_done(&id, done).map_err(fail)
+    }
+    pub fn update_task(&self, id: String, patch: String) -> R<()> {
+        self.a().update_task(&id, &patch).map_err(fail)
+    }
+    pub fn add_subtask(&self, parent: String, title: String) -> R<String> {
+        self.a().add_subtask(&parent, &title).map_err(fail)
+    }
+    pub fn add_task_list(&self, name: String) -> R<String> {
+        self.a().add_task_list(&name).map_err(fail)
+    }
+    pub fn tasks_calendar(&self, from: String, to: String) -> String {
+        self.a().tasks_calendar(&from, &to)
+    }
+    pub fn parse_due(&self, text: String) -> String {
+        self.a().parse_due(&text)
+    }
+    pub fn parse_repeat(&self, text: String) -> String {
+        self.a().parse_repeat(&text)
+    }
+    pub fn due_reminders(&self, since_ms: i64, now_ms: i64) -> String {
+        self.a().due_reminders(since_ms, now_ms)
+    }
+    /// The next reminder after `after_ms`, or 0.
+    pub fn next_reminder_ms(&self, after_ms: i64) -> i64 {
+        self.a().next_reminder_ms(after_ms)
+    }
+
+    // ── trash ──
+
+    pub fn delete_item(&self, id: String) -> R<()> {
+        self.a().delete_item(&id).map_err(fail)
+    }
+    pub fn restore_item(&self, id: String) -> R<()> {
+        self.a().restore_item(&id).map_err(fail)
+    }
+    pub fn trash_items(&self) -> String {
+        self.a().trash_items()
+    }
+
+    // ── sync (blocking: call off the main thread) ──
+
+    pub fn sync_info(&self) -> String {
+        self.a().sync_info()
+    }
+    pub fn sync_configured(&self) -> bool {
+        self.a().sync_configured()
+    }
+    pub fn sync_has_pending(&self) -> bool {
+        self.a().sync_has_pending()
+    }
+    /// One round. Runs on its own vault handle, so the screens stay usable.
+    pub fn sync_now(&self) -> R<SyncResult> {
+        let mut h = {
+            let a = self.a();
+            if !a.sync_configured() {
+                return Err(fail("Sync isn't set up."));
+            }
+            a.background_handle().map_err(fail)?
+        };
+        outcome(sync::run(&mut h))
+    }
+    pub fn sync_setup(&self, url: String, account: String, password: String, invite: String) -> R<SyncResult> {
+        let pw = Zeroizing::new(password);
+        let (mut h, dir) = {
+            let a = self.a();
+            (a.background_handle().map_err(fail)?, a.dir().to_path_buf())
+        };
+        outcome(sync::setup(&mut h, &dir, &url, &account, &pw, &invite))
+    }
+    pub fn sync_sign_in(&self, password: String) -> R<SyncResult> {
+        let pw = Zeroizing::new(password);
+        let mut h = self.a().background_handle().map_err(fail)?;
+        outcome(sync::sign_in(&mut h, &pw))
+    }
+    pub fn sync_disable(&self) {
+        self.a().sync_disable()
+    }
+    /// A new phone: downloads the vault from the server and opens it.
+    /// Returns the message to show.
+    pub fn join_from_server(&self, url: String, account: String, password: String) -> R<String> {
+        let pw = Zeroizing::new(password);
+        let dir = {
+            let a = self.a();
+            if a.is_unlocked() || a.vault_exists() {
+                return Err(fail("This phone already has a vault."));
+            }
+            a.dir().to_path_buf()
+        };
+        let (vault, msg) = sync::join(&dir, &url, &account, &pw).map_err(fail)?;
+        self.a().set_vault(vault);
+        Ok(msg)
+    }
+}
