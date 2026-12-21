@@ -9,6 +9,7 @@
 //! pim-server invite <name>    create an account invite code (valid 7 days)
 //! pim-server accounts         list accounts with their storage use
 //! pim-server sign-out <name>  revoke every session of an account
+//! pim-server healthcheck      exit 0 if the local server answers (for Docker)
 //! ```
 
 use pim_server::{api, db};
@@ -21,6 +22,9 @@ fn data_dir() -> PathBuf {
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("healthcheck") {
+        std::process::exit(healthcheck());
+    }
     let dir = data_dir();
     let store = match db::Store::open(&dir) {
         Ok(s) => s,
@@ -64,6 +68,23 @@ fn main() {
         }
     };
     std::process::exit(code);
+}
+
+/// GET /healthz on the local listener, without needing curl in the image.
+fn healthcheck() -> i32 {
+    use std::io::{Read, Write};
+    let listen = std::env::var("PIM_LISTEN").unwrap_or_else(|_| "0.0.0.0:8080".into());
+    let port = listen.rsplit(':').next().unwrap_or("8080");
+    let addr = format!("127.0.0.1:{port}");
+    let Ok(sock) = addr.parse() else { return 1 };
+    let Ok(mut s) = std::net::TcpStream::connect_timeout(&sock, std::time::Duration::from_secs(3)) else { return 1 };
+    let _ = s.set_read_timeout(Some(std::time::Duration::from_secs(3)));
+    if s.write_all(b"GET /healthz HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n").is_err() {
+        return 1;
+    }
+    let mut buf = String::new();
+    let _ = s.read_to_string(&mut buf);
+    if buf.starts_with("HTTP/1.1 200") { 0 } else { 1 }
 }
 
 fn fail(e: impl std::fmt::Display) -> i32 {
