@@ -39,7 +39,40 @@ pub mod qobject {
         #[qproperty(QString, vault_path)]
         /// A security-key operation (enrol/unlock) is waiting for a touch.
         #[qproperty(bool, key_busy)]
+        /// A sync round (or sync setup / sign-in) is running.
+        #[qproperty(bool, sync_busy)]
         type Backend = super::BackendRust;
+
+        /// A sync round, setup or sign-in ended. message: what happened.
+        /// conflicts: conflict copies made this round.
+        #[qsignal]
+        fn sync_finished(self: Pin<&mut Backend>, ok: bool, message: QString, conflicts: i32);
+
+        /// JSON {configured, kind ("server"|"folder"), url, account, lastOk
+        /// (ms), lastMessage, lastError, needsSignIn, pending}.
+        #[qinvokable]
+        fn sync_info(self: &Backend) -> QString;
+        /// Starts syncing this vault. url: https://… (then account +
+        /// password; invite non-empty = create the account) or a folder path.
+        /// Result arrives as syncFinished.
+        #[qinvokable]
+        fn sync_setup(self: Pin<&mut Backend>, url: &QString, account: &QString, password: &QString, invite: &QString);
+        /// One sync round in the background (no-op if busy or not set up).
+        #[qinvokable]
+        fn sync_now(self: Pin<&mut Backend>);
+        /// The server signed this device out: sign in again.
+        #[qinvokable]
+        fn sync_sign_in(self: Pin<&mut Backend>, password: &QString);
+        /// Stops syncing on this device (data stays).
+        #[qinvokable]
+        fn sync_disable(self: Pin<&mut Backend>);
+        /// Local changes waiting to upload.
+        #[qinvokable]
+        fn sync_has_pending(self: &Backend) -> bool;
+        /// No vault yet: fetch it from a sync server (or folder) and open it
+        /// with the vault password. Result as syncFinished; unlocked on success.
+        #[qinvokable]
+        fn join_from_server(self: Pin<&mut Backend>, url: &QString, account: &QString, password: &QString);
 
         /// A security-key operation ended. ok=false: message says why.
         #[qsignal]
@@ -246,8 +279,9 @@ pub struct BackendRust {
     revision: i32,
     vault_path: QString,
     key_busy: bool,
-    vault: Option<Vault>,
-    dir: PathBuf,
+    sync_busy: bool,
+    pub(crate) vault: Option<Vault>,
+    pub(crate) dir: PathBuf,
 }
 
 impl Default for BackendRust {
@@ -260,6 +294,7 @@ impl Default for BackendRust {
             revision: 0,
             vault_path: QString::from(dir.display().to_string().as_str()),
             key_busy: false,
+            sync_busy: false,
             vault: None,
             dir,
         }
@@ -349,7 +384,7 @@ fn image_prefix(v: &Vault) -> String {
     format!("file://{}/", image_cache(v).display())
 }
 
-fn q(s: &str) -> QString {
+pub(crate) fn q(s: &str) -> QString {
     QString::from(s)
 }
 
@@ -557,22 +592,22 @@ fn habit_of(item: &Item) -> Option<&pim_core::habits::HabitFields> {
     }
 }
 
-fn json_q(v: &Value) -> QString {
+pub(crate) fn json_q(v: &Value) -> QString {
     q(&v.to_string())
 }
 
 impl qobject::Backend {
-    fn fail(mut self: Pin<&mut Self>, msg: impl std::fmt::Display) -> bool {
+    pub(crate) fn fail(mut self: Pin<&mut Self>, msg: impl std::fmt::Display) -> bool {
         self.as_mut().set_last_error(q(&msg.to_string()));
         false
     }
 
-    fn bump(mut self: Pin<&mut Self>) {
+    pub(crate) fn bump(mut self: Pin<&mut Self>) {
         let r = *self.revision() + 1;
         self.as_mut().set_revision(r);
     }
 
-    fn opened(mut self: Pin<&mut Self>, v: Vault) {
+    pub(crate) fn opened(mut self: Pin<&mut Self>, v: Vault) {
         let _ = ensure_private_dir(&image_cache(&v));
         self.as_mut().rust_mut().vault = Some(v);
         self.as_mut().set_last_error(QString::default());
@@ -721,11 +756,14 @@ impl qobject::Backend {
             return self.fail("The current password is wrong.");
         }
         let res = match self.as_mut().rust_mut().vault.as_mut() {
-            Some(v) => v.change_password(&new),
+            Some(v) => v.change_password(&new).and_then(|()| crate::syncing::password_changed(v, &new)),
             None => return self.fail("Locked."),
         };
         match res {
-            Ok(()) => true,
+            Ok(()) => {
+                self.sync_now();
+                true
+            }
             Err(e) => self.fail(e),
         }
     }

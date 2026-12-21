@@ -10,7 +10,9 @@ Kirigami.Page {
     background: Rectangle { color: Ink.app }
     id: page
     required property var backend
-    title: backend.vaultExists ? qsTr("Unlock") : qsTr("Create your vault")
+    // joining: no vault here yet, fetch it from a sync server instead.
+    property bool joining: false
+    title: backend.vaultExists ? qsTr("Unlock") : joining ? qsTr("Sign in to sync") : qsTr("Create your vault")
     globalToolBarStyle: Kirigami.ApplicationHeaderStyle.None
 
     // Security keys enrolled for this vault: the key is the default way in,
@@ -36,6 +38,17 @@ Kirigami.Page {
         function onKeyFinished(ok, message) {
             if (!ok && page.visible) page.backend.lastError = message
         }
+        function onSyncFinished(ok, message, conflicts) {
+            if (!page.visible || !page.joining) return
+            if (!ok) page.backend.lastError = message
+            else joinPw.text = ""
+        }
+    }
+
+    function submitJoin() {
+        if (backend.syncBusy || joinUrl.text.trim().length === 0) return
+        backend.lastError = ""
+        backend.joinFromServer(joinUrl.text, joinAccount.text, joinPw.text)
     }
 
     function submit() {
@@ -96,7 +109,39 @@ Kirigami.Page {
             wrapMode: Text.Wrap
             horizontalAlignment: Text.AlignHCenter
             color: Ink.textMuted
-            text: qsTr("Everything you write is encrypted with this password. There is no way to recover it if you forget it, so store it in your password manager.")
+            text: page.joining
+                  ? qsTr("Already using pim on another device? Sign in to your sync server with your vault password to bring the vault here.")
+                  : qsTr("Everything you write is encrypted with this password. There is no way to recover it if you forget it, so store it in your password manager.")
+        }
+        // --- join from a sync server ---
+        Controls.TextField {
+            id: joinUrl
+            Layout.fillWidth: true
+            visible: page.joining
+            enabled: !page.backend.syncBusy
+            placeholderText: qsTr("Server (https://…) or folder")
+            onAccepted: joinAccount.visible ? joinAccount.forceActiveFocus() : joinPw.forceActiveFocus()
+        }
+        Controls.TextField {
+            id: joinAccount
+            Layout.fillWidth: true
+            visible: page.joining && !/^(\/|~\/)/.test(joinUrl.text.trim())
+            enabled: !page.backend.syncBusy
+            placeholderText: qsTr("Account")
+            onAccepted: joinPw.forceActiveFocus()
+        }
+        Kirigami.PasswordField {
+            id: joinPw
+            Layout.fillWidth: true
+            visible: page.joining
+            enabled: !page.backend.syncBusy
+            placeholderText: qsTr("Vault password")
+            onAccepted: page.submitJoin()
+        }
+        Controls.BusyIndicator {
+            Layout.alignment: Qt.AlignHCenter
+            visible: page.joining && page.backend.syncBusy
+            running: visible
         }
         // --- security key ---
         Controls.Label {
@@ -127,7 +172,7 @@ Kirigami.Page {
         Kirigami.PasswordField {
             id: pw
             Layout.fillWidth: true
-            visible: !page.useKey
+            visible: !page.useKey && !page.joining
             placeholderText: qsTr("Password")
             focus: true
             onAccepted: backend.vaultExists ? page.submit() : confirm.forceActiveFocus()
@@ -135,7 +180,7 @@ Kirigami.Page {
         Kirigami.PasswordField {
             id: confirm
             Layout.fillWidth: true
-            visible: !backend.vaultExists
+            visible: !backend.vaultExists && !page.joining
             placeholderText: qsTr("Repeat password")
             onAccepted: page.submit()
         }
@@ -159,11 +204,28 @@ Kirigami.Page {
             Layout.fillWidth: true
             Layout.topMargin: 4
             accent: true
-            visible: !page.useKey
+            visible: !page.useKey && !page.joining
             text: backend.vaultExists ? qsTr("Unlock") : qsTr("Create vault")
             icon.name: backend.vaultExists ? "unlock" : "document-new"
             enabled: pw.text.length > 0
             onClicked: page.submit()
+        }
+        InkButton {
+            Layout.fillWidth: true
+            Layout.topMargin: 4
+            accent: true
+            visible: page.joining
+            text: qsTr("Sign in and download")
+            icon.name: "folder-sync"
+            enabled: !page.backend.syncBusy && joinUrl.text.trim().length > 0 && joinPw.text.length > 0
+                     && (!joinAccount.visible || joinAccount.text.trim().length > 0)
+            onClicked: page.submitJoin()
+        }
+        Controls.ToolButton {
+            Layout.alignment: Qt.AlignHCenter
+            visible: !backend.vaultExists && !page.backend.syncBusy
+            text: page.joining ? qsTr("Create a new vault instead") : qsTr("Use pim on another device? Sign in to sync")
+            onClicked: { page.joining = !page.joining; page.backend.lastError = ""; (page.joining ? joinUrl : pw).forceActiveFocus() }
         }
         Controls.ToolButton {
             Layout.alignment: Qt.AlignHCenter

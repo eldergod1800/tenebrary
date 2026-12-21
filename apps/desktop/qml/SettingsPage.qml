@@ -14,9 +14,32 @@ Kirigami.ScrollablePage {
 
     property var keySlots: []
     function refreshKeys() { keySlots = JSON.parse(backend.keySlots()) }
-    Component.onCompleted: refreshKeys()
-    onVisibleChanged: if (visible) refreshKeys()
+    property var sync: ({ configured: false })
+    function refreshSync() { sync = JSON.parse(backend.syncInfo()) }
+    readonly property bool syncToFolder: /^(\/|~\/)/.test(syncUrl.text.trim())
+    Component.onCompleted: { refreshKeys(); refreshSync() }
+    onVisibleChanged: if (visible) { refreshKeys(); refreshSync() }
 
+    function ago(ms) {
+        if (!ms) return qsTr("never")
+        const s = Math.max(0, Math.round((Date.now() - ms) / 1000))
+        if (s < 60) return qsTr("just now")
+        if (s < 3600) return Math.round(s / 60) === 1 ? qsTr("1 minute ago") : qsTr("%1 minutes ago").arg(Math.round(s / 60))
+        return new Date(ms).toLocaleString(Qt.locale(), Locale.ShortFormat)
+    }
+
+    Connections {
+        target: page.backend
+        function onSyncFinished(ok, message, conflicts) {
+            page.refreshSync()
+            // Success shows in "Last synced"; only errors get a message box.
+            syncMsg.type = Kirigami.MessageType.Error
+            syncMsg.text = ok ? "" : message
+            if (ok) { syncPw.text = ""; syncInvite.text = ""; reauthPw.text = "" }
+        }
+        function onRevisionChanged() { page.refreshSync() }
+        function onSyncBusyChanged() { if (!page.backend.syncBusy) page.refreshSync() }
+    }
     Connections {
         target: page.backend
         function onKeyFinished(ok, message) {
@@ -51,6 +74,24 @@ Kirigami.ScrollablePage {
         }
     }
 
+    Kirigami.PromptDialog {
+        id: stopSyncDialog
+        title: qsTr("Stop syncing on this device?")
+        subtitle: qsTr("Everything stays in this vault, and your other devices keep syncing. Changes made here from now on stay on this device until you set up sync again.")
+        standardButtons: Kirigami.Dialog.Cancel
+        customFooterActions: Kirigami.Action {
+            text: qsTr("Stop syncing")
+            icon.name: "process-stop"
+            onTriggered: {
+                page.backend.syncDisable()
+                syncMsg.type = Kirigami.MessageType.Information
+                syncMsg.text = qsTr("Sync is off on this device.")
+                stopSyncDialog.close()
+                page.refreshSync()
+            }
+        }
+    }
+
     Kirigami.FormLayout {
         Kirigami.Separator { Kirigami.FormData.isSection: true; Kirigami.FormData.label: qsTr("Vault") }
         Controls.Label {
@@ -61,6 +102,122 @@ Kirigami.ScrollablePage {
             Kirigami.FormData.label: qsTr("Encryption:")
             text: qsTr("XChaCha20-Poly1305, Argon2id password key, SQLCipher database")
             wrapMode: Text.Wrap
+        }
+
+        Kirigami.Separator { Kirigami.FormData.isSection: true; Kirigami.FormData.label: qsTr("Sync") }
+        Controls.Label {
+            Layout.fillWidth: true
+            Layout.maximumWidth: Kirigami.Units.gridUnit * 30
+            wrapMode: Text.Wrap
+            text: page.sync.configured
+                  ? qsTr("Everything is encrypted on this device before it leaves; the server only stores ciphertext.")
+                  : qsTr("Keep this vault the same on all your devices through your own pim-server, or through a folder (a mounted share or USB drive). Everything is encrypted here first; the server can't read it.")
+        }
+        // ── not set up ──
+        Controls.TextField {
+            id: syncUrl
+            visible: !page.sync.configured
+            Kirigami.FormData.label: qsTr("Server or folder:")
+            Layout.minimumWidth: Kirigami.Units.gridUnit * 18
+            placeholderText: qsTr("https://… or /path/to/folder")
+            enabled: !page.backend.syncBusy
+        }
+        Controls.TextField {
+            id: syncAccount
+            visible: !page.sync.configured && !page.syncToFolder
+            Kirigami.FormData.label: qsTr("Account:")
+            placeholderText: qsTr("Account name on the server")
+            enabled: !page.backend.syncBusy
+        }
+        Kirigami.PasswordField {
+            id: syncPw
+            visible: !page.sync.configured && !page.syncToFolder
+            Kirigami.FormData.label: qsTr("Vault password:")
+            placeholderText: qsTr("The password of this vault")
+            enabled: !page.backend.syncBusy
+        }
+        Controls.TextField {
+            id: syncInvite
+            visible: !page.sync.configured && !page.syncToFolder
+            Kirigami.FormData.label: qsTr("Invite code:")
+            placeholderText: qsTr("First device only (from the server admin)")
+            enabled: !page.backend.syncBusy
+        }
+        RowLayout {
+            visible: !page.sync.configured
+            Controls.Button {
+                id: startSync
+                icon.name: "folder-sync"
+                text: qsTr("Start syncing")
+                enabled: !page.backend.syncBusy && syncUrl.text.trim().length > 0
+                         && (page.syncToFolder || (syncAccount.text.trim().length > 0 && syncPw.text.length > 0))
+                onClicked: {
+                    syncMsg.text = ""
+                    page.backend.syncSetup(syncUrl.text, syncAccount.text, syncPw.text, syncInvite.text)
+                }
+            }
+            Controls.BusyIndicator { visible: page.backend.syncBusy && !page.sync.configured; running: visible; implicitHeight: startSync.height }
+        }
+        // ── set up ──
+        Controls.Label {
+            visible: !!page.sync.configured
+            Kirigami.FormData.label: page.sync.kind === "folder" ? qsTr("Folder:") : qsTr("Server:")
+            text: page.sync.kind === "folder" ? (page.sync.url || "") : (page.sync.account || "") + "  @  " + (page.sync.url || "")
+            elide: Text.ElideMiddle
+            Layout.maximumWidth: Kirigami.Units.gridUnit * 26
+        }
+        Controls.Label {
+            visible: !!page.sync.configured
+            Kirigami.FormData.label: qsTr("Last synced:")
+            text: page.backend.syncBusy ? qsTr("Syncing…")
+                  : page.ago(page.sync.lastOk) + (page.sync.lastMessage ? "  ·  " + page.sync.lastMessage : "")
+            wrapMode: Text.Wrap
+            Layout.maximumWidth: Kirigami.Units.gridUnit * 26
+        }
+        Controls.Label {
+            visible: !!page.sync.configured && page.sync.pending > 0 && !page.backend.syncBusy
+            Kirigami.FormData.label: qsTr("Waiting to send:")
+            text: page.sync.pending === 1 ? qsTr("1 change") : qsTr("%1 changes").arg(page.sync.pending)
+        }
+        Kirigami.InlineMessage {
+            Layout.fillWidth: true
+            visible: !!page.sync.configured && !!page.sync.lastError && !page.backend.syncBusy && syncMsg.text.length === 0
+            type: Kirigami.MessageType.Warning
+            text: page.sync.lastError || ""
+        }
+        Kirigami.PasswordField {
+            id: reauthPw
+            visible: !!page.sync.needsSignIn
+            Kirigami.FormData.label: qsTr("Sign in again:")
+            placeholderText: qsTr("Vault password")
+            onAccepted: if (text.length > 0) page.backend.syncSignIn(text)
+        }
+        RowLayout {
+            visible: !!page.sync.configured
+            Controls.Button {
+                id: syncNowBtn
+                icon.name: "view-refresh"
+                text: page.sync.needsSignIn ? qsTr("Sign in") : qsTr("Sync now")
+                enabled: !page.backend.syncBusy && (!page.sync.needsSignIn || reauthPw.text.length > 0)
+                onClicked: {
+                    syncMsg.text = ""
+                    if (page.sync.needsSignIn) page.backend.syncSignIn(reauthPw.text)
+                    else page.backend.syncNow()
+                }
+            }
+            Controls.Button {
+                icon.name: "process-stop"
+                text: qsTr("Stop syncing here")
+                enabled: !page.backend.syncBusy
+                onClicked: stopSyncDialog.open()
+            }
+            Controls.BusyIndicator { visible: page.backend.syncBusy && !!page.sync.configured; running: visible; implicitHeight: syncNowBtn.height }
+        }
+        Kirigami.InlineMessage {
+            id: syncMsg
+            Layout.fillWidth: true
+            visible: text.length > 0
+            showCloseButton: true
         }
 
         Kirigami.Separator { Kirigami.FormData.isSection: true; Kirigami.FormData.label: qsTr("Security keys") }

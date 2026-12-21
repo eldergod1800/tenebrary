@@ -523,13 +523,34 @@ impl Vault {
         self.master.subkey(purpose)
     }
 
+    fn stored_hlc(&self, id: Uuid) -> Result<Option<Hlc>> {
+        Ok(self
+            .db
+            .query_row("SELECT updated_ms, updated_c FROM items WHERE id = ?1", [id.to_string()], |r| {
+                Ok(Hlc { millis: r.get::<_, i64>(0)? as u64, counter: r.get::<_, i64>(1)? as u32 })
+            })
+            .optional()?)
+    }
+
+    /// A second handle on the same open vault (its own database connection),
+    /// e.g. for a background sync thread. No password needed.
+    pub fn reopen(&self) -> Result<Vault> {
+        Self::open_with_master(self.dir.clone(), self.vault_id, self.master.clone())
+    }
+
     fn next_hlc(&mut self) -> Hlc {
         self.clock = self.clock.tick(Hlc::now_millis());
         self.clock
     }
 
     /// Inserts or replaces an item, stamping `updated` and refreshing its links.
+    /// The new stamp is always later than the item's previous one, even if
+    /// another handle (sync) stored a newer remote version meanwhile.
     pub fn put(&mut self, item: &mut Item) -> Result<()> {
+        if let Some(stored) = self.stored_hlc(item.id)? {
+            self.clock = self.clock.max(stored);
+        }
+        self.clock = self.clock.max(item.updated);
         item.updated = self.next_hlc();
         self.write(item, None, true)
     }
@@ -1165,7 +1186,9 @@ fn open_db(path: &Path, master: &Key) -> Result<Connection> {
     // Fails here (SQLITE_NOTADB) if the key is wrong.
     db.query_row("SELECT count(*) FROM sqlite_master", [], |_| Ok(()))
         .map_err(|_| Error::Decrypt)?;
-    db.execute_batch("PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL;")?;
+    // busy_timeout: the app's sync thread has its own connection; writers wait
+    // for each other instead of failing.
+    db.execute_batch("PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 10000;")?;
     Ok(db)
 }
 

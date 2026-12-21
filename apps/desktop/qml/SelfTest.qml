@@ -40,10 +40,56 @@ QtObject {
         "<table border=\"1\" cellspacing=\"0\" cellpadding=\"4\"><tr><th>Day</th><th>Miles</th></tr><tr><td>Sat</td><td>6</td></tr></table>" +
         "<pre>lat 39.7\nlon -105.0</pre>"
 
+    // `--join <folder>`: a second device. Instead of the main flows, sign in
+    // from the first screen to a folder an earlier self-test synced to.
+    readonly property int joinArg: Qt.application.arguments.indexOf("--join")
+    readonly property string joinFolder: joinArg >= 0 ? Qt.application.arguments[joinArg + 1] : ""
+    property Timer joinDriver: Timer {
+        interval: 600
+        repeat: true
+        running: t.joinFolder !== ""
+        onTriggered: {
+            t.step++
+            switch (t.step) {
+            case 1:
+                t.check(!t.backend.vaultExists, "second device starts without a vault")
+                t.page().joining = true
+                t.shot("j1-sign-in")
+                t.lastSync = null
+                t.backend.joinFromServer(t.joinFolder, "", "not the password")
+                break
+            case 2:
+                if (t.backend.syncBusy || t.lastSync === null) { if (++t.waits < 50) t.step--; break }
+                t.waits = 0
+                t.check(!t.lastSync.ok && !t.backend.unlocked && !t.backend.vaultExists,
+                        "wrong password refused and nothing left behind: " + t.lastSync.message)
+                t.lastSync = null
+                t.backend.joinFromServer(t.joinFolder, "", "new password 2")  // the main self-test changes it to this
+                break
+            case 3: {
+                if (t.backend.syncBusy || t.lastSync === null) { if (++t.waits < 80) t.step--; break }
+                t.waits = 0
+                t.check(t.lastSync.ok && t.backend.unlocked, "joined and unlocked: " + t.lastSync.message)
+                const notes = JSON.parse(t.backend.listItems("note", "", false))
+                t.check(notes.length >= 2, "notes arrived: " + notes.length)
+                const tasks = JSON.parse(t.backend.listTasks("view:all", "Synced task"))
+                t.check(tasks.length === 1, "the to-do made after setup arrived")
+                const info = JSON.parse(t.backend.syncInfo())
+                t.check(info.configured && info.kind === "folder" && info.pending === 0, "this device keeps syncing: " + JSON.stringify(info))
+                t.shot("j2-joined")
+                break
+            }
+            case 4:
+                t.log("DONE failures=" + t.failures)
+                Qt.exit(t.failures === 0 ? 0 : 1)
+            }
+        }
+    }
+
     property Timer driver: Timer {
         interval: 600
         repeat: true
-        running: true
+        running: t.joinFolder === ""
         onTriggered: {
             t.step++
             switch (t.step) {
@@ -650,10 +696,63 @@ QtObject {
                 break
             }
             case 52:
+                // Sync to a folder target (no server needed): setup uploads everything.
+                app.showSection("settings")
+                t.lastSync = null
+                t.backend.syncSetup(t.outDir + "/sync-target", "", "", "")
+                break
+            case 53: {
+                if (t.backend.syncBusy || t.lastSync === null) { if (++t.waits < 50) t.step--; break }
+                t.waits = 0
+                const info = JSON.parse(t.backend.syncInfo())
+                t.check(t.lastSync.ok && info.configured && info.kind === "folder", "folder sync set up: " + JSON.stringify(t.lastSync))
+                t.check(info.pending === 0 && /^Sent \d+ changes/.test(info.lastMessage), "everything sent: " + info.lastMessage)
+                t.check(!t.backend.syncHasPending(), "nothing waiting after setup")
+                t.shot("23-settings-sync")
+                t.backend.quickAddTask("Synced task", "view:inbox")
+                t.check(t.backend.syncHasPending(), "a new to-do waits to be sent")
+                t.lastSync = null
+                t.backend.syncNow()
+                break
+            }
+            case 54: {
+                if (t.backend.syncBusy || t.lastSync === null) { if (++t.waits < 50) t.step--; break }
+                t.waits = 0
+                t.check(t.lastSync.ok && t.lastSync.message === "Sent 1 change", "second round sends just the change: " + t.lastSync.message)
+                t.check(!t.backend.syncHasPending(), "nothing waiting after the round")
+                t.lastSync = null
+                t.backend.syncNow()
+                break
+            }
+            case 55: {
+                if (t.backend.syncBusy || t.lastSync === null) { if (++t.waits < 50) t.step--; break }
+                t.waits = 0
+                t.check(t.lastSync.ok && t.lastSync.message === "Up to date", "third round has nothing to do: " + t.lastSync.message)
+                // Setting up again on another vault's target is refused.
+                t.backend.syncDisable()
+                t.check(!JSON.parse(t.backend.syncInfo()).configured, "sync can be turned off")
+                t.lastSync = null
+                t.backend.syncSetup(t.outDir + "/sync-target", "", "", "")
+                break
+            }
+            case 56: {
+                if (t.backend.syncBusy || t.lastSync === null) { if (++t.waits < 50) t.step--; break }
+                t.waits = 0
+                t.check(t.lastSync.ok, "same vault can set up the same folder again: " + t.lastSync.message)
+                t.check(!t.backend.syncHasPending(), "re-setup sent everything again")
+                break
+            }
+            case 57:
                 t.log("DONE failures=" + t.failures)
                 Qt.exit(t.failures === 0 ? 0 : 1)
             }
         }
+    }
+    property var lastSync: null
+    property int waits: 0
+    property Connections syncWatch: Connections {
+        target: t.backend
+        function onSyncFinished(ok, message, conflicts) { t.lastSync = { ok: ok, message: message, conflicts: conflicts } }
     }
     property var lastKey: ({ ok: null, message: "" })
     property Connections keyWatch: Connections {

@@ -73,6 +73,7 @@ Kirigami.ApplicationWindow {
             root.globalDrawer.drawerOpen = backend.unlocked
             if (backend.unlocked) {
                 root.showSection("note")
+                Qt.callLater(root.autoSync, true)
             } else {
                 root.pageStack.clear()
                 root.pageStack.push(unlockPage)
@@ -105,6 +106,43 @@ Kirigami.ApplicationWindow {
                 for (const r of JSON.parse(backend.dueReminders(root.remindersSince, now)))
                     notifier.notify(r.title, r.body, r.id)
             root.remindersSince = now
+        }
+    }
+
+    // Background sync: every 20 s send local changes if there are any, and
+    // pull at least every 5 minutes. Only conflict copies and new errors are
+    // announced; the rest shows in Settings → Sync.
+    readonly property bool selfTesting: Qt.application.arguments.indexOf("--selftest") >= 0
+    property real lastSyncStart: 0
+    property string lastSyncError: ""
+    function autoSync(force) {
+        if (selfTesting || !backend.unlocked || backend.syncBusy) return
+        const info = JSON.parse(backend.syncInfo())
+        if (!info.configured || info.needsSignIn) return
+        const now = Date.now()
+        if (force === true || backend.syncHasPending() || now - lastSyncStart > 300000) {
+            lastSyncStart = now
+            backend.syncNow()
+        }
+    }
+    Timer {
+        interval: 20000
+        repeat: true
+        running: backend.unlocked && !root.selfTesting
+        onTriggered: root.autoSync(false)
+    }
+    Connections {
+        target: backend
+        function onSyncFinished(ok, message, conflicts) {
+            if (!backend.unlocked || root.section === "settings") return
+            if (ok) {
+                root.lastSyncError = ""
+                if (conflicts > 0)
+                    root.showPassiveNotification(qsTr("Sync: %1. Both versions are kept; search for “conflict copy”.").arg(message), "long")
+            } else if (message !== root.lastSyncError) {
+                root.lastSyncError = message
+                root.showPassiveNotification(qsTr("Sync: %1").arg(message), "long")
+            }
         }
     }
 

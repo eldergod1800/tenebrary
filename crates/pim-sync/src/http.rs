@@ -100,9 +100,20 @@ impl HttpTarget {
 
     /// After changing the vault password: the server account follows.
     pub fn change_password(&self, new_password: &str) -> Result<()> {
+        let (kdf, key) = Self::new_auth(new_password)?;
+        self.set_auth(&kdf, &key)
+    }
+
+    /// New sign-in settings for a password, computed now (while the password
+    /// is at hand) so they can be sent later if the server is unreachable.
+    pub fn new_auth(password: &str) -> Result<(KdfParams, [u8; 32])> {
         let kdf = KdfParams::new_random();
-        let key = server_auth_key(new_password, &kdf)?;
-        let body = json!({ "kdf": kdf, "auth_key": hex(&key) });
+        let key = server_auth_key(password, &kdf)?;
+        Ok((kdf, key))
+    }
+
+    pub fn set_auth(&self, kdf: &KdfParams, key: &[u8; 32]) -> Result<()> {
+        let body = json!({ "kdf": kdf, "auth_key": hex(key) });
         let mut res = self.agent.post(&self.url("/v1/auth")).header("Authorization", &self.bearer()?).send_json(&body).map_err(net)?;
         self.expect_ok(&mut res)
     }
