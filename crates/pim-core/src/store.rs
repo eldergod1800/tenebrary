@@ -847,6 +847,49 @@ impl Vault {
         Ok(h.vault_id)
     }
 
+    /// The password or security keys were changed on another device: take
+    /// its header (same vault only). Ignored while this device has its own
+    /// header change waiting to upload.
+    pub fn adopt_remote_header(&self, bytes: &[u8]) -> Result<bool> {
+        if Self::header_vault_id(bytes)? != self.vault_id {
+            return Err(Error::BadFile("sync target holds a different vault".into()));
+        }
+        if self.header_dirty()? || self.header_bytes()? == bytes {
+            return Ok(false);
+        }
+        write_private(&self.dir.join(VAULT_FILE), bytes)?;
+        Ok(true)
+    }
+
+    /// Gives this copy of the vault a new device id. Used when the sync
+    /// target already has records under the old id that this copy didn't
+    /// write (it was restored from a backup or copied to another machine).
+    pub fn new_device_id(&self) -> Result<Uuid> {
+        let id = Uuid::now_v7();
+        self.meta_set("device-id", &id.to_string())?;
+        Ok(id)
+    }
+
+    /// Clears sync engine state (cursors), e.g. after switching targets.
+    pub fn reset_sync_state(&self) -> Result<()> {
+        self.db.execute("DELETE FROM meta WHERE key LIKE 'sync/state/%'", [])?;
+        Ok(())
+    }
+
+    /// Marks every item and synced setting as still to upload (a new or
+    /// emptied sync target).
+    pub fn mark_all_unsynced(&self) -> Result<()> {
+        self.db.execute("INSERT OR IGNORE INTO sync_items (item_id, dirty) SELECT id, 1 FROM items", [])?;
+        self.db.execute("UPDATE sync_items SET dirty = 1", [])?;
+        self.db.execute("DELETE FROM sync_blobs", [])?;
+        for key in SYNCED_META {
+            if self.meta_get(key)?.is_some() {
+                self.meta_set(&format!("sync/meta-dirty/{key}"), "1")?;
+            }
+        }
+        self.meta_set(HEADER_DIRTY, "1")
+    }
+
     /// Joining from another device: writes the header fetched from the sync
     /// target into an empty `dir`. Then [`Vault::open`] (or a security key)
     /// unlocks it and creates the local database, which sync fills.

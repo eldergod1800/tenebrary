@@ -1,0 +1,16 @@
+[package]
+name = "pim-sync"
+description = "Sync engine for pim: moves encrypted records between a vault and a sync target"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+pim-core = { path = "../pim-core" }
+uuid = { version = "1", features = ["v7", "serde"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+
+[dev-dependencies]
+pim-core = { path = "../pim-core", features = ["insecure-test-kdf"] }

@@ -29,3 +29,7 @@ thiserror = "2"
 rusqlite = { version = "0.44", features = ["bundled-sqlcipher-vendored-openssl"] }
 scraper = "0.29"
 ego-tree = "0.11"
+
+[features]
+# Cheap password hashing for other crates' tests. Never enable in builds.
+insecure-test-kdf = []

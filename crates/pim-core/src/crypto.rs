@@ -135,7 +135,7 @@ impl KdfParams {
     }
 
     /// Cheap settings for unit tests only.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "insecure-test-kdf"))]
     pub fn insecure_for_tests() -> Self {
         KdfParams { m_kib: 64, t: 1, p: 1, salt: vec![7u8; 16] }
     }
