@@ -24,6 +24,16 @@ git-ignored. Every release must be signed with the same key, or phones
 refuse the update: keep a copy of both (they are in a nightly
 backup with ~/Projects).
 
+## Publishing (Obtainium)
+
+Releases go to owner/pim-releases on Forgejo (readable without sign-in,
+tailnet only; APKs only, no code). Raise `versionCode` and `versionName`
+in `app/build.gradle.kts`, commit, then inside `nix develop .#android`:
+
+    ./publish.sh "What changed"
+
+The token is in `~/.config/pim/forgejo-token` (mode 600).
+
 ## Notes
 
 - The vault is in the app's private storage; Android cloud backup and
