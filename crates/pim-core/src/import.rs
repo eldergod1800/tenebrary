@@ -14,14 +14,15 @@
 //! - **OpenTodo** (Settings → Data → "Download export (JSON)", or the ZIP
 //!   with files): projects become lists, tasks become **to-dos** with their
 //!   subtasks, dates, repeats, priorities, labels (as tags), reminders and
-//!   notes. Habits, comments and attachments are left for later.
+//!   notes. Habits become pim habits (their done/skipped days and amount
+//!   tallies become check-ins). Comments and attachments are left for later.
 //!
 //! Importing the same export again skips what was already imported (tracked
 //! per source in the vault), so an interrupted or repeated import is safe.
 //! Nothing is ever extracted to disk; entries are read into memory with size
 //! limits.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
@@ -29,6 +30,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use crate::export::sniff;
+use crate::habits::HabitFields;
 use crate::html::{self, HtmlOptions};
 use crate::model::{BlobRef, Block, Fields, Hlc, Inline, Item, Marks, RichDoc, Section, Span};
 use crate::store::Vault;
@@ -399,6 +401,10 @@ struct OtExport {
     comments: Vec<Value>,
     #[serde(default)]
     attachments: Vec<Value>,
+    /// Amount check-ins of count habits. Not documented in OpenTodo's API
+    /// spec, so read loosely (see `ot_tallies`).
+    #[serde(default)]
+    habit_tallies: Vec<Value>,
 }
 
 #[derive(Deserialize)]
@@ -451,6 +457,25 @@ struct OtTask {
     skipped: bool,
     #[serde(default)]
     position: Option<f64>,
+    // Habit fields (OpenTodo 1.22 openapi.json, Task schema).
+    #[serde(default)]
+    habit_amount: Option<f64>,
+    #[serde(default)]
+    habit_unit: Option<String>,
+    #[serde(default)]
+    habit_step: Option<f64>,
+    #[serde(default)]
+    habit_target: Option<f64>,
+    #[serde(default)]
+    habit_period: Option<String>,
+    #[serde(default)]
+    habit_color: Option<String>,
+    #[serde(default)]
+    habit_graduated_at: Option<f64>,
+    #[serde(default)]
+    habit_tiny: Option<String>,
+    #[serde(default)]
+    habit_anchor: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -518,9 +543,19 @@ fn opentodo(vault: &mut Vault, data: &[u8]) -> Result<Summary> {
     // Occurrence records (done or skipped dates of a repeating series)
     // become the series' completion history; they're not tasks of their own.
     let is_record = |t: &OtTask| t.series_id.as_deref().is_some_and(|s| s != t.id) && t.occurrence_date.is_some();
+    let habit_ids: std::collections::HashSet<&str> = ex.tasks.iter().filter(|t| t.habit && !is_record(t)).map(|t| t.id.as_str()).collect();
     let mut history: HashMap<&str, Vec<u64>> = HashMap::new();
+    // Habit series: date → (done, skipped).
+    let mut habit_days: HashMap<&str, BTreeMap<String, (bool, bool)>> = HashMap::new();
     let mut records = 0;
     for t in ex.tasks.iter().filter(|t| is_record(t) && t.deleted_at.is_none()) {
+        if let (Some(sid), Some(day)) = (t.series_id.as_deref(), t.occurrence_date.as_deref()) {
+            if habit_ids.contains(sid) {
+                let day = day.get(..10).unwrap_or(day).to_string();
+                habit_days.entry(sid).or_default().insert(day, (t.completed_at.is_some() && !t.skipped, t.skipped));
+                continue;
+            }
+        }
         records += 1;
         if let (Some(sid), Some(done), false) = (t.series_id.as_deref(), t.completed_at, t.skipped) {
             history.entry(sid).or_default().push(done as u64);
@@ -543,19 +578,57 @@ fn opentodo(vault: &mut Vault, data: &[u8]) -> Result<Summary> {
     let mut order: Vec<&OtTask> = ex.tasks.iter().filter(|t| !is_record(t)).collect();
     order.sort_by_key(|t| depth(t));
 
-    let (mut habits, mut unread_rules) = (0, 0);
+    let mut unread_rules = 0;
+    let tallies = ot_tallies(&ex.habit_tallies);
+    let tags_of = |t: &OtTask| -> Vec<String> {
+        t.labels
+            .iter()
+            .filter_map(|l| match labels.get(l.as_str()) {
+                Some(name) => Some(name.trim().to_string()),
+                // a label id we don't know: skip it; a plain name: keep it
+                None if l.len() == 36 && l.matches('-').count() == 4 => None,
+                None => Some(l.trim().to_string()),
+            })
+            .filter(|l| !l.is_empty())
+            .collect()
+    };
     let today = jiff::ZonedDateTime::now().date();
     for t in order {
         if t.deleted_at.is_some() {
             sum.trashed += 1;
             continue;
         }
-        if t.habit {
-            habits += 1;
-            continue;
-        }
         if vault.imported_item("opentodo", &t.id)?.is_some() {
             sum.skipped += 1;
+            continue;
+        }
+        if t.habit {
+            let (hf, unread) = ot_habit(t, habit_days.get(t.id.as_str()), tallies.get(t.id.as_str()));
+            unread_rules += unread as usize;
+            let mut item = Item::new(Section::Habit, t.title.trim());
+            let mut md = String::new();
+            if let Some(tiny) = t.habit_tiny.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                md.push_str(&format!("**Tiny version:** {tiny}\n\n"));
+            }
+            if let Some(anchor) = t.habit_anchor.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                md.push_str(&format!("**After:** {anchor}\n\n"));
+            }
+            if unread {
+                md.push_str(&format!("**Repeated in OpenTodo:** {}\n\n", t.recurrence.as_deref().unwrap_or("").trim()));
+            }
+            md.push_str(t.description.trim());
+            if !md.trim().is_empty() {
+                item.body = html::from_html(&markdown_to_html(&md), &HtmlOptions::default(), None);
+            }
+            item.tags = tags_of(t);
+            item.fields = Fields::Habit(hf);
+            let created = t.created_at.map(|c| c as u64);
+            set_times(&mut item, created, created);
+            if vault.put_imported(&mut item, "opentodo", &t.id)? {
+                sum.imported += 1;
+            } else {
+                sum.skipped += 1;
+            }
             continue;
         }
         let mut f = TaskFields {
@@ -624,17 +697,7 @@ fn opentodo(vault: &mut Vault, data: &[u8]) -> Result<Summary> {
         if !notes_md.trim().is_empty() {
             item.body = html::from_html(&markdown_to_html(&notes_md), &HtmlOptions::default(), None);
         }
-        item.tags = t
-            .labels
-            .iter()
-            .filter_map(|l| match labels.get(l.as_str()) {
-                Some(name) => Some(name.trim().to_string()),
-                // a label id we don't know: skip it; a plain name: keep it
-                None if l.len() == 36 && l.matches('-').count() == 4 => None,
-                None => Some(l.trim().to_string()),
-            })
-            .filter(|l| !l.is_empty())
-            .collect();
+        item.tags = tags_of(t);
         item.fields = Fields::Task(f);
         let created = t.created_at.map(|c| c as u64);
         set_times(&mut item, created, t.completed_at.map(|c| c as u64).or(created));
@@ -658,9 +721,6 @@ fn opentodo(vault: &mut Vault, data: &[u8]) -> Result<Summary> {
     empty.dedup();
     for name in empty {
         vault.add_task_list(&name)?;
-    }
-    if habits > 0 {
-        sum.notes.push(plural_note(habits, "habit was", "habits were", "left out (they come with Habits)."));
     }
     if unread_rules > 0 {
         sum.notes.push(plural_note(
@@ -1315,6 +1375,88 @@ fn backup(vault: &mut Vault, src: &mut Source) -> Result<Summary> {
 
 // ───────────────────────────── time ─────────────────────────────
 
+/// OpenTodo habit tallies → series id → date → summed amount. The row
+/// shape isn't documented, so accept the likely names for each field.
+fn ot_tallies(rows: &[Value]) -> HashMap<String, BTreeMap<String, f64>> {
+    let pick_str = |v: &Value, keys: &[&str]| keys.iter().find_map(|k| v.get(*k).and_then(Value::as_str).map(str::to_string));
+    let mut out: HashMap<String, BTreeMap<String, f64>> = HashMap::new();
+    for r in rows {
+        if r.get("deleted_at").is_some_and(|d| !d.is_null()) {
+            continue;
+        }
+        let (Some(id), Some(day)) = (
+            pick_str(r, &["series_id", "task_id", "habit_id"]),
+            pick_str(r, &["date", "day", "occurrence_date"]),
+        ) else {
+            continue;
+        };
+        let amount = ["amount", "value", "count"].iter().find_map(|k| r.get(*k).and_then(Value::as_f64)).unwrap_or(0.0);
+        let day = day.get(..10).unwrap_or(&day).to_string();
+        *out.entry(id).or_default().entry(day).or_default() += amount;
+    }
+    out
+}
+
+/// An OpenTodo habit series → pim habit fields; true if its repeat rule
+/// couldn't be read (it then runs daily and the rule goes in the notes).
+fn ot_habit(t: &OtTask, days: Option<&BTreeMap<String, (bool, bool)>>, tallies: Option<&BTreeMap<String, f64>>) -> (HabitFields, bool) {
+    use crate::habits::{Goal, Schedule};
+    let mut h = HabitFields::default();
+    let amount = t.habit_amount.unwrap_or(0.0);
+    if amount > 0.0 {
+        let unit = t.habit_unit.as_deref().unwrap_or("").trim().to_string();
+        h.goal = if unit.to_lowercase().starts_with("min") { Goal::Minutes } else { Goal::Count };
+        h.unit = if h.goal == Goal::Minutes { String::new() } else { unit };
+        h.target = amount;
+        h.step = t.habit_step.filter(|s| *s > 0.0).unwrap_or(1.0);
+    }
+    let times = t.habit_target.unwrap_or(0.0).clamp(0.0, 31.0) as u32;
+    let rule = t.recurrence.as_deref().map(str::trim).filter(|r| !r.is_empty());
+    let mut unread = false;
+    h.schedule = match (times, t.habit_period.as_deref().unwrap_or("").trim()) {
+        (1.., "week") => Schedule::PerWeek { times },
+        (1.., "month") => Schedule::PerMonth { times },
+        _ => match rule.map(Schedule::from_rule) {
+            Some(Some(s)) => s,
+            Some(None) => {
+                unread = true;
+                Schedule::Daily
+            }
+            None => Schedule::Daily,
+        },
+    };
+    h.archived = t.habit_graduated_at.is_some();
+    h.color = t.habit_color.as_deref().map(str::trim).filter(|c| !c.is_empty()).map(str::to_string);
+    h.order = t.position.unwrap_or(0.0);
+    let target = h.day_target();
+    for (day, (done, skipped)) in days.into_iter().flatten() {
+        let e = h.log.entry(day.clone()).or_default();
+        if *done {
+            e.value = target;
+        }
+        e.skipped = *skipped && !*done;
+    }
+    for (day, amount) in tallies.into_iter().flatten() {
+        if *amount > 0.0 {
+            let e = h.log.entry(day.clone()).or_default();
+            e.value = *amount;
+            e.skipped = false;
+        }
+    }
+    h.log.retain(|_, e| e.value > 0.0 || e.skipped);
+    let created = t
+        .created_at
+        .and_then(|c| jiff::Timestamp::from_millisecond(c as i64).ok())
+        .map(|ts| ts.to_zoned_datetime(jiff::tz::TimeZone::system()).date());
+    let first_log = h.log.keys().next().and_then(|k| k.parse::<jiff::civil::Date>().ok());
+    h.start = match (created, first_log) {
+        (Some(c), Some(f)) => Some(c.min(f)),
+        (c, f) => c.or(f),
+    }
+    .map(|d| d.to_string());
+    (h, unread)
+}
+
 fn set_times(item: &mut Item, created: Option<u64>, updated: Option<u64>) {
     if let Some(c) = created {
         item.created = Hlc { millis: c, counter: 0 };
@@ -1750,7 +1892,14 @@ mod tests {
                   "due": { "date": "2026-12-21", "time": "17:30" }, "deadline": "2026-12-22" },
                 { "id": "t3", "title": "Odd rule", "recurrence": "every 2 weeks on the moon", "due": { "date": "2026-12-21" } },
                 { "id": "t4", "title": "Deleted one", "deleted_at": 1766000000000u64 },
-                { "id": "t5", "title": "Drink water", "habit": true, "recurrence": "every day" },
+                { "id": "t5", "title": "Stretch", "habit": true, "recurrence": "every monday, thursday",
+                  "created_at": 1797422400000u64, "habit_tiny": "One stretch", "habit_color": "#22c55e" },
+                { "id": "h5a", "title": "Stretch", "series_id": "t5", "occurrence_date": "2026-12-14", "completed_at": 1765720000000u64, "habit": true },
+                { "id": "h5b", "title": "Stretch", "series_id": "t5", "occurrence_date": "2026-12-17", "skipped": true, "habit": true },
+                { "id": "t7", "title": "Drink water", "habit": true, "recurrence": "every day", "habit_amount": 8, "habit_unit": "glasses",
+                  "habit_step": 1, "habit_graduated_at": null },
+                { "id": "t8", "title": "Run", "habit": true, "habit_target": 3, "habit_period": "week", "recurrence": "every day",
+                  "habit_graduated_at": 1766000000000u64 },
                 { "id": "r1", "title": "Homelab updates", "series_id": "t1", "occurrence_date": "2026-12-05",
                   "completed_at": 1764950000000u64 },
                 { "id": "t6", "title": "Only a deadline", "deadline": "2027-02-10", "priority": 1 }
@@ -1760,7 +1909,13 @@ mod tests {
                 { "id": "m2", "task_id": "t2", "kind": "absolute", "fire_at": 1766000000000u64 }
             ],
             "comments": [ {} ],
-            "attachments": []
+            "attachments": [],
+            "habit_tallies": [
+                { "id": "x1", "task_id": "t7", "date": "2026-12-20", "amount": 5 },
+                { "id": "x2", "task_id": "t7", "date": "2026-12-20", "amount": 3 },
+                { "id": "x3", "task_id": "t7", "date": "2026-12-21", "amount": 2 },
+                { "id": "x4", "task_id": "t7", "date": "2026-12-19", "amount": 9, "deleted_at": 1766000000000u64 }
+            ]
         })
         .to_string()
     }
@@ -1772,9 +1927,9 @@ mod tests {
         let file = dir.join("opentodo-export.json");
         std::fs::write(&file, opentodo_export()).unwrap();
         let s = import(&mut v, Kind::OpenTodo, &file).unwrap();
-        assert_eq!((s.imported, s.trashed, s.skipped), (6, 1, 0), "{s:?}");
+        assert_eq!((s.imported, s.trashed, s.skipped), (9, 1, 0), "{s:?}");
         let joined = s.notes.join(" | ");
-        for want in ["1 habit was", "1 repeat rule", "1 reminder at a fixed", "1 past occurrence", "1 comment and 0 attachments"] {
+        for want in ["1 repeat rule", "1 reminder at a fixed", "1 past occurrence", "1 comment and 0 attachments"] {
             assert!(joined.contains(want), "{want:?} in {joined:?}");
         }
 
@@ -1822,12 +1977,39 @@ mod tests {
         assert_eq!(dl.priority, 3);
         assert!(v.imported_item("opentodo", "r1").unwrap().is_none(), "occurrence records aren't tasks");
 
+        // Habits
+        use crate::habits::{Goal, Schedule};
+        let habit = |id: &str| -> (Item, HabitFields) {
+            let it = v.get(v.imported_item("opentodo", id).unwrap().unwrap()).unwrap();
+            let Fields::Habit(h) = it.fields.clone() else { panic!("not a habit: {id}") };
+            (it, h)
+        };
+        let (st_item, st) = habit("t5");
+        assert_eq!(st_item.section, Section::Habit);
+        assert_eq!(st.schedule, Schedule::Weekdays { days: vec![1, 4] });
+        assert_eq!(st.goal, Goal::Check);
+        assert_eq!(st.color.as_deref(), Some("#22c55e"));
+        assert_eq!(st.log.len(), 2);
+        assert!(st.log["2026-12-14"].value == 1.0 && st.log["2026-12-17"].skipped);
+        assert_eq!(st.start.as_deref(), Some("2026-12-14"), "starts at its first check-in when that's before created");
+        assert!(crate::html::to_html(&st_item.body, &Default::default()).contains("One stretch"));
+        assert!(v.imported_item("opentodo", "h5a").unwrap().is_none(), "habit records aren't items");
+        let (_, water) = habit("t7");
+        assert_eq!((water.goal, water.target, water.unit.as_str()), (Goal::Count, 8.0, "glasses"));
+        assert_eq!(water.log["2026-12-20"].value, 8.0, "tallies add up");
+        assert_eq!(water.log["2026-12-21"].value, 2.0);
+        assert!(!water.log.contains_key("2026-12-19"), "deleted tally ignored");
+        assert!(!water.archived);
+        let (_, run) = habit("t8");
+        assert_eq!(run.schedule, Schedule::PerWeek { times: 3 });
+        assert!(run.archived, "graduated = archived");
+
         // again: nothing new; and the ZIP form reads the same
         let again = import(&mut v, Kind::OpenTodo, &file).unwrap();
-        assert_eq!((again.imported, again.skipped), (0, 6));
+        assert_eq!((again.imported, again.skipped), (0, 9));
         let zip = dir.join("export.zip");
         make_zip(&zip, &[("export/opentodo-export.json", opentodo_export().as_bytes()), ("files/a.bin", b"x")]);
-        assert_eq!(import(&mut v, Kind::OpenTodo, &zip).unwrap().skipped, 6);
+        assert_eq!(import(&mut v, Kind::OpenTodo, &zip).unwrap().skipped, 9);
         // not an export
         std::fs::write(&file, "{\"hello\": 1}").unwrap();
         assert!(matches!(import(&mut v, Kind::OpenTodo, &file), Err(Error::BadFile(_))));
