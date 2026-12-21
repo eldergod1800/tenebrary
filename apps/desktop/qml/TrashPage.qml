@@ -33,7 +33,7 @@ Kirigami.ScrollablePage {
     Kirigami.PromptDialog {
         id: confirm
         title: qsTr("Empty trash?")
-        subtitle: qsTr("%n item(s) will be deleted for good.", "", page.items.length)
+        subtitle: (page.items.length === 1 ? qsTr("1 item will be deleted for good.") : qsTr("%1 items will be deleted for good.").arg(page.items.length))
         standardButtons: Kirigami.Dialog.Ok | Kirigami.Dialog.Cancel
         onAccepted: page.backend.emptyTrash()
     }

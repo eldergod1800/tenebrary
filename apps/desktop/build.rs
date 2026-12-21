@@ -24,6 +24,8 @@ fn main() {
         "qml/HabitsPage.qml",
         "qml/HabitRow.qml",
         "qml/HabitDetailPage.qml",
+        "qml/JournalPage.qml",
+        "qml/JournalEntryPage.qml",
         "qml/NavItem.qml",
         "qml/SectionLabel.qml",
         "qml/Sidebar.qml",

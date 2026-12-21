@@ -209,6 +209,31 @@ pub mod qobject {
         /// ({kind,…}), reminders (["HH:MM"]), start, end, archived, color.
         #[qinvokable]
         fn update_habit(self: Pin<&mut Backend>, id: &QString, patch: &QString) -> bool;
+
+        // ── Journal ──
+        /// {"all","onThisDay","starred","thisMonth","streak","best","wroteToday"}
+        #[qinvokable]
+        fn journal_overview(self: &Backend) -> QString;
+        /// scope: "all" | "onthisday" | "starred" | "day:YYYY-MM-DD" |
+        /// "month:YYYY-MM". Entries newest first.
+        #[qinvokable]
+        fn list_journal(self: &Backend, scope: &QString, query: &QString) -> QString;
+        /// month "YYYY-MM" → {"YYYY-MM-DD": {"count", "mood"}} (mood: the day's best, or 0)
+        #[qinvokable]
+        fn journal_days(self: &Backend, month: &QString) -> QString;
+        /// New entry on `date` ("" = today) at the current time; returns its id.
+        #[qinvokable]
+        fn create_journal_entry(self: Pin<&mut Backend>, date: &QString) -> QString;
+        /// One entry's journal fields (same shape as a list row).
+        #[qinvokable]
+        fn journal_entry(self: &Backend, id: &QString) -> QString;
+        /// patch keys: date, time ("" = none), mood (0 = none), location,
+        /// weather, starred, tags.
+        #[qinvokable]
+        fn update_journal(self: Pin<&mut Backend>, id: &QString, patch: &QString) -> bool;
+        /// "yesterday", "dec 20", "12/20"… → "YYYY-MM-DD", or "".
+        #[qinvokable]
+        fn parse_journal_date(self: &Backend, text: &QString) -> QString;
     }
 
     impl cxx_qt::Threading for Backend {}
@@ -480,6 +505,48 @@ fn habit_row(item: &Item, h: &pim_core::habits::HabitFields, today: jiff::civil:
         "reminders": h.reminders,
         "tags": item.tags,
         "week": week,
+    })
+}
+
+fn local_date(ms: u64) -> jiff::civil::Date {
+    jiff::Timestamp::from_millisecond(ms as i64)
+        .map(|t| t.to_zoned_datetime(jiff::tz::TimeZone::system()).date())
+        .unwrap_or_else(|_| today())
+}
+
+fn journal_of(item: &Item) -> Option<&pim_core::journal::JournalFields> {
+    match &item.fields {
+        Fields::Journal(j) => Some(j),
+        _ => None,
+    }
+}
+
+fn journal_day(item: &Item) -> jiff::civil::Date {
+    journal_of(item).map(|j| j.day(local_date(item.created.millis))).unwrap_or_else(|| local_date(item.created.millis))
+}
+
+fn journal_row(item: &Item, today: jiff::civil::Date) -> Value {
+    let j = journal_of(item).cloned().unwrap_or_default();
+    let day = journal_day(item);
+    let text = item.body.plain_text();
+    let words = text.split_whitespace().count();
+    let has_images = item.body.blocks.iter().any(|b| matches!(b, Block::Image { .. }));
+    json!({
+        "id": item.id.to_string(),
+        "title": item.title,
+        "date": day.to_string(),
+        "time": j.time.unwrap_or_default(),
+        "mood": j.mood.unwrap_or(0),
+        "moodLabel": j.mood.map(pim_core::journal::mood_label).unwrap_or(""),
+        "location": j.location.unwrap_or_default(),
+        "weather": j.weather.unwrap_or_default(),
+        "starred": j.starred,
+        "tags": item.tags,
+        "preview": preview_lines(item, 3),
+        "words": words,
+        "images": has_images,
+        "yearsAgo": (today.year() - day.year()) as i32,
+        "updated": item.updated.millis,
     })
 }
 
@@ -1456,6 +1523,152 @@ impl qobject::Backend {
                 }
                 if let Some(o) = p.get("order").and_then(Value::as_f64) {
                     h.order = o;
+                }
+            }
+            v.put(&mut item)
+        })
+    }
+
+    pub fn journal_overview(&self) -> QString {
+        use pim_core::journal::{is_on_this_day, writing_streak};
+        let Some(v) = &self.vault else { return q("{}") };
+        let today = today();
+        let items = v.list(Section::Journal, false).unwrap_or_default();
+        let days: std::collections::BTreeSet<_> = items.iter().map(journal_day).collect();
+        let (streak, best) = writing_streak(&days, today);
+        let month = &today.to_string()[..7];
+        json_q(&json!({
+            "all": items.len(),
+            "onThisDay": items.iter().filter(|i| is_on_this_day(journal_day(i), today)).count(),
+            "starred": items.iter().filter(|i| journal_of(i).is_some_and(|j| j.starred)).count(),
+            "thisMonth": items.iter().filter(|i| journal_day(i).to_string().starts_with(month)).count(),
+            "streak": streak,
+            "best": best,
+            "wroteToday": days.contains(&today),
+        }))
+    }
+
+    pub fn list_journal(&self, scope: &QString, query: &QString) -> QString {
+        use pim_core::journal::is_on_this_day;
+        let Some(v) = &self.vault else { return q("[]") };
+        let (scope, query) = (scope.to_string(), query.to_string().to_lowercase());
+        let today = today();
+        let mut items: Vec<Item> = v
+            .list(Section::Journal, false)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|i| {
+                let day = journal_day(i).to_string();
+                let keep = match scope.as_str() {
+                    "onthisday" => is_on_this_day(journal_day(i), today),
+                    "starred" => journal_of(i).is_some_and(|j| j.starred),
+                    s if s.starts_with("day:") => day == s[4..],
+                    s if s.starts_with("month:") => day.starts_with(&s[6..]),
+                    _ => true,
+                };
+                keep && (query.is_empty()
+                    || i.title.to_lowercase().contains(&query)
+                    || i.body.plain_text().to_lowercase().contains(&query)
+                    || i.tags.iter().any(|t| t.to_lowercase().contains(&query))
+                    || journal_of(i).is_some_and(|j| j.location.as_deref().unwrap_or("").to_lowercase().contains(&query)))
+            })
+            .collect();
+        let key = |i: &Item| (journal_day(i), journal_of(i).and_then(|j| j.time.clone()).unwrap_or_default(), i.created.millis);
+        items.sort_by_key(|i| std::cmp::Reverse(key(i)));
+        json_q(&Value::Array(items.iter().map(|i| journal_row(i, today)).collect()))
+    }
+
+    pub fn journal_days(&self, month: &QString) -> QString {
+        let Some(v) = &self.vault else { return q("{}") };
+        let month = month.to_string();
+        let mut out = serde_json::Map::new();
+        for i in v.list(Section::Journal, false).unwrap_or_default() {
+            let day = journal_day(&i).to_string();
+            if !day.starts_with(&month) {
+                continue;
+            }
+            let mood = journal_of(&i).and_then(|j| j.mood).unwrap_or(0) as u64;
+            let e = out.entry(day).or_insert_with(|| json!({ "count": 0, "mood": 0 }));
+            e["count"] = json!(e["count"].as_u64().unwrap_or(0) + 1);
+            e["mood"] = json!(e["mood"].as_u64().unwrap_or(0).max(mood));
+        }
+        json_q(&Value::Object(out))
+    }
+
+    pub fn create_journal_entry(mut self: Pin<&mut Self>, date: &QString) -> QString {
+        use pim_core::journal::JournalFields;
+        let date = date.to_string();
+        let day: jiff::civil::Date = if date.trim().is_empty() { today() } else {
+            match date.trim().parse() {
+                Ok(d) => d,
+                Err(_) => {
+                    self.fail("That isn't a date.");
+                    return QString::default();
+                }
+            }
+        };
+        let mut item = Item::new(Section::Journal, "");
+        let mut j = JournalFields::on(day);
+        if day == today() {
+            let now = jiff::ZonedDateTime::now();
+            j.time = Some(format!("{:02}:{:02}", now.hour(), now.minute()));
+        }
+        item.fields = Fields::Journal(j);
+        let id = item.id.to_string();
+        if self.as_mut().with_vault(move |v| v.put(&mut item)) { q(&id) } else { QString::default() }
+    }
+
+    pub fn journal_entry(&self, id: &QString) -> QString {
+        let (Some(v), Some(id)) = (&self.vault, parse_id(id)) else { return q("{}") };
+        match v.get(id) {
+            Ok(item) if journal_of(&item).is_some() => json_q(&journal_row(&item, today())),
+            _ => q("{}"),
+        }
+    }
+
+    pub fn parse_journal_date(&self, text: &QString) -> QString {
+        pim_core::journal::parse_day(&text.to_string(), today()).map(|d| q(&d.to_string())).unwrap_or_default()
+    }
+
+    pub fn update_journal(self: Pin<&mut Self>, id: &QString, patch: &QString) -> bool {
+        let Some(id) = parse_id(id) else { return false };
+        let Ok(p) = serde_json::from_str::<Value>(&patch.to_string()) else { return false };
+        let text = |v: &Value| v.as_str().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
+        self.with_vault(move |v| {
+            let mut item = v.get(id)?;
+            if let Some(tags) = p.get("tags").and_then(Value::as_array) {
+                item.tags = tags.iter().filter_map(Value::as_str).map(|s| s.trim().trim_start_matches('#').to_string()).filter(|s| !s.is_empty()).collect();
+            }
+            if let Fields::Journal(j) = &mut item.fields {
+                if let Some(d) = p.get("date").and_then(Value::as_str) {
+                    match d.trim().parse::<jiff::civil::Date>() {
+                        Ok(d) => j.date = d.to_string(),
+                        Err(_) => return Err(pim_core::Error::BadFile("That isn't a date.".into())),
+                    }
+                }
+                if let Some(t) = p.get("time") {
+                    j.time = match text(t) {
+                        None => None,
+                        Some(t) => {
+                            let ok = t.split_once(':').and_then(|(h, m)| Some((h.parse::<u8>().ok()?, m.parse::<u8>().ok()?)));
+                            match ok {
+                                Some((h, m)) if h < 24 && m < 60 => Some(format!("{h:02}:{m:02}")),
+                                _ => return Err(pim_core::Error::BadFile("Use a 24-hour time like 08:30 or 21:15.".into())),
+                            }
+                        }
+                    };
+                }
+                if let Some(m) = p.get("mood").and_then(Value::as_u64) {
+                    j.set_mood(m.min(255) as u8);
+                }
+                if let Some(l) = p.get("location") {
+                    j.location = text(l);
+                }
+                if let Some(w) = p.get("weather") {
+                    j.weather = text(w);
+                }
+                if let Some(s) = p.get("starred").and_then(Value::as_bool) {
+                    j.starred = s;
                 }
             }
             v.put(&mut item)

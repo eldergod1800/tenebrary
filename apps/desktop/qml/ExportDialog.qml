@@ -18,6 +18,7 @@ Kirigami.Dialog {
 
     title: section === "note" ? qsTr("Export notes")
          : section === "memo" ? qsTr("Export memos")
+         : section === "journal" ? qsTr("Export journal")
          : qsTr("Back up everything")
     padding: Kirigami.Units.largeSpacing
     preferredWidth: Kirigami.Units.gridUnit * 26

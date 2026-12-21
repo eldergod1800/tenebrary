@@ -597,6 +597,59 @@ QtObject {
             }
             case 48:
                 t.shot("21-habits-today")
+                // ── Journal ──
+                t.app.showSection("journal")
+                break
+            case 49: {
+                const jp = t.app.pageStack.get(0)
+                t.check(!!jp && jp.title === "Timeline" && jp.entries.length === 0, "journal opens on an empty timeline")
+                jp.write()
+                t.check(jp.entries.length === 1 && jp.overview.wroteToday && jp.overview.streak === 1, "write today: 1 entry, streak 1")
+                t.journalId = jp.currentId
+                break
+            }
+            case 50: {
+                const ep = t.page()
+                t.check(!!ep && ep.itemId === t.journalId && ep.e.date === t.isoDay(0), "entry pane opens on today")
+                t.check(/^\d\d:\d\d$/.test(ep.e.time), "new entry gets the current time: " + ep.e.time)
+                t.check(ep.setDay("yesterday") && ep.e.date === t.isoDay(-1), "type “yesterday” to move it: " + ep.e.date)
+                t.check(!ep.setDay("someday"), "nonsense dates are refused")
+                ep.patch({ mood: 4, location: "Denver", weather: "Snow, 28°F", time: "21:15", tags: ["winter"] })
+                t.check(ep.e.mood === 4 && ep.e.moodLabel === "Good" && ep.e.location === "Denver" && ep.e.time === "21:15",
+                        "mood, place, weather, time saved")
+                t.check(!t.backend.updateJournal(t.journalId, JSON.stringify({ time: "25:00" })), "bad time refused")
+                ep.editor_title_for_test = "Snow day"
+                break
+            }
+            case 51: {
+                const ep = t.page()
+                const jp = t.app.pageStack.get(0)
+                jp.refresh()
+                const row = jp.entries.find(x => x.id === t.journalId)
+                t.check(!!row && row.title === "Snow day" && row.words === 4 && row.preview[0].indexOf("Shoveled") === 0,
+                        "title and text saved: " + JSON.stringify(row && { title: row.title, words: row.words }))
+                t.check(jp.overview.streak === 1 && !jp.overview.wroteToday, "moved to yesterday: streak still 1 (today can still be written)")
+                // a year ago today → On this day
+                const lastYear = new Date(); lastYear.setFullYear(lastYear.getFullYear() - 1)
+                const old = t.backend.createJournalEntry(jp.isoDay(lastYear))
+                t.check(old !== "", "entry on a past day")
+                jp.scope = "onthisday"
+                t.check(jp.entries.length === 1 && jp.entries[0].id === old && jp.entries[0].yearsAgo === 1, "On this day shows last year's entry")
+                jp.scope = "all"
+                t.check(jp.entries.length === 2 && jp.entries[0].id === t.journalId, "timeline is newest first")
+                const days = JSON.parse(t.backend.journalDays(t.isoDay(-1).slice(0, 7)))
+                t.check(days[t.isoDay(-1)] && days[t.isoDay(-1)].mood === 4, "calendar dot carries the mood")
+                ep.patch({ starred: true })
+                jp.scope = "starred"
+                t.check(jp.entries.length === 1 && jp.entries[0].id === t.journalId, "starred view")
+                jp.scope = "all"
+                t.searchJournal("driveway")
+                t.check(jp.entries.length === 1, "search finds the entry by its text")
+                t.searchJournal("")
+                t.shot("22-journal")
+                break
+            }
+            case 52:
                 t.log("DONE failures=" + t.failures)
                 Qt.exit(t.failures === 0 ? 0 : 1)
             }
@@ -609,6 +662,16 @@ QtObject {
     }
     property string memoA: ""
     property string habitId: ""
+    property string journalId: ""
+    function isoDay(offset) {
+        const d = new Date(Date.now() + offset * 86400000)
+        return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0")
+    }
+    function searchJournal(q) {
+        const jp = app.pageStack.get(0)
+        // the page's search field is reachable through its refresh(): set via the backend directly
+        jp.entries = JSON.parse(backend.listJournal(jp.scope, q))
+    }
     property string memoB: ""
 
     function findEditor(item) {

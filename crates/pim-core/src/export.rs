@@ -403,6 +403,15 @@ fn item_meta(item: &Item) -> serde_json::Value {
 }
 
 fn display_title(it: &Item) -> String {
+    // Journal entries lead with their day, so an export sorts by date.
+    if let Fields::Journal(j) = &it.fields {
+        let created = jiff::Timestamp::from_millisecond(it.created.millis as i64)
+            .map(|t| t.to_zoned_datetime(jiff::tz::TimeZone::system()).date())
+            .unwrap_or_default();
+        let day = j.day(created).to_string();
+        let t = it.title.trim();
+        return if t.is_empty() { day } else { format!("{day} {t}") };
+    }
     let t = it.title.trim();
     if !t.is_empty() {
         return t.to_string();
@@ -613,6 +622,24 @@ mod tests {
             out.insert(f.name().unwrap().to_string(), data);
         }
         out
+    }
+
+    #[test]
+    fn journal_files_lead_with_the_day() {
+        let (dir, mut v) = vault("journal");
+        let mut a = Item::new(Section::Journal, "Snow day");
+        a.fields = Fields::Journal(crate::journal::JournalFields { date: "2026-12-20".into(), ..Default::default() });
+        a.body = RichDoc { blocks: vec![Block::Paragraph { content: vec![Span::plain("Shoveled twice.")] }] };
+        v.put(&mut a).unwrap();
+        let mut b = Item::new(Section::Journal, "");
+        b.fields = Fields::Journal(crate::journal::JournalFields { date: "2026-12-21".into(), ..Default::default() });
+        b.body = RichDoc { blocks: vec![Block::Paragraph { content: vec![Span::plain("Quiet.")] }] };
+        v.put(&mut b).unwrap();
+        let dest = dir.join("journal.zip");
+        export(&v, Some(Section::Journal), Format::Markdown, &dest).unwrap();
+        let mut names: Vec<_> = unzip(&dest).keys().filter(|n| n.ends_with("text.markdown")).cloned().collect();
+        names.sort();
+        assert_eq!(names, ["2026-12-20 Snow day.textbundle/text.markdown", "2026-12-21.textbundle/text.markdown"]);
     }
 
     #[test]

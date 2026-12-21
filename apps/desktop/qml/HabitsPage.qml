@@ -33,6 +33,8 @@ Kirigami.Page {
         return swatches[n % swatches.length]
     }
 
+    // n with the right word (no translation catalog is loaded, so qsTr's %n plurals don't resolve)
+    function plural(n, one, many) { return n + " " + (n === 1 ? one : many) }
     title: (views.find(v => v.key === scope) || {}).label || qsTr("Habits")
     padding: 0
     Kirigami.ColumnView.minimumWidth: 420
@@ -134,8 +136,8 @@ Kirigami.Page {
                     Layout.fillWidth: true
                     text: page.scope === "today"
                         ? new Date().toLocaleDateString(Qt.locale(), "dddd, MMMM d")
-                          + (page.overview.today > 0 ? " · " + qsTr("%n to do", "", page.overview.today) : page.habits.length > 0 ? " · " + qsTr("all done") : "")
-                        : qsTr("%n habit(s)", "", page.habits.length)
+                          + (page.overview.today > 0 ? " · " + qsTr("%1 to do").arg(page.overview.today) : page.habits.length > 0 ? " · " + qsTr("all done") : "")
+                        : page.plural(page.habits.length, qsTr("habit"), qsTr("habits"))
                     color: Ink.textFaint
                     elide: Text.ElideRight
                 }

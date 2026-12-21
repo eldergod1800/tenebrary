@@ -9,6 +9,7 @@ pub mod habits;
 pub mod hex;
 pub mod html;
 pub mod import;
+pub mod journal;
 pub mod links;
 pub mod markdown;
 pub mod model;

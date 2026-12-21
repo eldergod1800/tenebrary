@@ -51,6 +51,9 @@ Kirigami.ApplicationWindow {
         case "habit":
             sectionPage = pageStack.push(Qt.resolvedUrl("HabitsPage.qml"), { backend: backend, window: root, openId: openId || "" })
             break
+        case "journal":
+            sectionPage = pageStack.push(Qt.resolvedUrl("JournalPage.qml"), { backend: backend, window: root, openId: openId || "" })
+            break
         case "trash":
             sectionPage = pageStack.push(Qt.resolvedUrl("TrashPage.qml"), { backend: backend })
             break
@@ -135,6 +138,7 @@ Kirigami.ApplicationWindow {
     Shortcut { sequence: "Ctrl+2"; enabled: backend.unlocked; onActivated: root.showSection("memo") }
     Shortcut { sequence: "Ctrl+3"; enabled: backend.unlocked; onActivated: root.showSection("task") }
     Shortcut { sequence: "Ctrl+4"; enabled: backend.unlocked; onActivated: root.showSection("habit") }
+    Shortcut { sequence: "Ctrl+5"; enabled: backend.unlocked; onActivated: root.showSection("journal") }
     Shortcut { sequence: "Ctrl+L"; enabled: backend.unlocked; onActivated: backend.lock() }
 
     // `pim --selftest <dir>` (development / CI only)
