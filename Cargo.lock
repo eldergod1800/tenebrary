@@ -2264,6 +2264,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "pim-app"
+version = "0.0.1"
+dependencies = [
+ "jiff",
+ "pim-core",
+ "pim-sync",
+ "serde_json",
+ "uuid",
+ "zeroize",
+]
+
+[[package]]
 name = "pim-core"
 version = "0.0.1"
 dependencies = [
@@ -2303,6 +2315,7 @@ dependencies = [
  "cxx-qt-lib-extras",
  "fido2-rs",
  "jiff",
+ "pim-app",
  "pim-core",
  "pim-sync",
  "rand_core 0.6.4",

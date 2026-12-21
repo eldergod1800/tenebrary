@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/pim-core", "crates/pim-sync", "crates/pim-server", "apps/desktop"]
+members = ["crates/pim-core", "crates/pim-sync", "crates/pim-app", "crates/pim-server", "apps/desktop"]
 
 [workspace.package]
 version = "0.0.1"
