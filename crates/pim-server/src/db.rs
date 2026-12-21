@@ -144,6 +144,17 @@ impl Store {
         self.db.lock().unwrap_or_else(|p| p.into_inner())
     }
 
+    /// A consistent copy of the database while the server runs, for
+    /// backups (attachments are plain files next to it and copy as they are).
+    pub fn snapshot(&self) -> DbResult<PathBuf> {
+        let tmp = self.dir.join("snapshot.db.tmp");
+        let out = self.dir.join("snapshot.db");
+        let _ = std::fs::remove_file(&tmp);
+        self.conn().execute("VACUUM INTO ?1", [tmp.to_string_lossy().as_ref()])?;
+        std::fs::rename(&tmp, &out)?;
+        Ok(out)
+    }
+
     // ── accounts ──
 
     /// A one-time code that lets someone create account `name`.

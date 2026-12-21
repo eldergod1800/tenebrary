@@ -10,6 +10,7 @@
 //! pim-server accounts         list accounts with their storage use
 //! pim-server sign-out <name>  revoke every session of an account
 //! pim-server healthcheck      exit 0 if the local server answers (for Docker)
+//! pim-server snapshot         consistent copy of the database → $PIM_DATA/snapshot.db (for backups)
 //! ```
 
 use pim_server::{api, db};
@@ -55,6 +56,13 @@ fn main() {
             }
             Err(e) => fail(e),
         },
+        ["snapshot"] => match store.snapshot() {
+            Ok(p) => {
+                println!("Wrote {}", p.display());
+                0
+            }
+            Err(e) => fail(e),
+        },
         ["sign-out", name] => match store.revoke_sessions(name) {
             Ok(n) => {
                 println!("Signed out {n} session(s) of \"{name}\".");
@@ -63,7 +71,7 @@ fn main() {
             Err(e) => fail(e),
         },
         _ => {
-            eprintln!("usage: pim-server [serve | invite <name> | accounts | sign-out <name>]");
+            eprintln!("usage: pim-server [serve | invite <name> | accounts | sign-out <name> | snapshot | healthcheck]");
             2
         }
     };
