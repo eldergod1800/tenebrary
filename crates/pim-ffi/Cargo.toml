@@ -20,5 +20,3 @@ uniffi = { version = "0.33", features = ["cli"] }
 thiserror = "2"
 zeroize = "1"
 
-[build-dependencies]
-uniffi = { version = "0.33", features = ["build"] }

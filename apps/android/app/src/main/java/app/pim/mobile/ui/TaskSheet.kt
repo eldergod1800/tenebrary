@@ -1,0 +1,239 @@
+package app.pim.mobile.ui
+
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.unit.dp
+import app.pim.mobile.Pim
+import app.pim.mobile.io
+import app.pim.mobile.obj
+import app.pim.mobile.objects
+import app.pim.mobile.reason
+import app.pim.mobile.str
+import kotlinx.coroutines.launch
+import org.json.JSONObject
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun TaskSheet(id: String, onDismiss: () -> Unit) {
+    val rev by Pim.revision.collectAsState()
+    val t by produceState<JSONObject?>(null, rev, id) { value = io { Pim.core.taskDetail(id) }.obj() }
+    val lists by produceState(emptyList<String>(), rev) {
+        value = io { Pim.core.taskOverview() }.obj().optJSONArray("lists")?.let { a -> List(a.length()) { a.getJSONObject(it).str("name") } } ?: emptyList()
+    }
+    val co = rememberCoroutineScope()
+    var title by remember(id) { mutableStateOf<String?>(null) }
+    var dueText by remember { mutableStateOf("") }
+    var repeatText by remember { mutableStateOf("") }
+    var subtask by remember { mutableStateOf("") }
+
+    fun patch(p: JSONObject, after: () -> Unit = {}) = co.launch {
+        try {
+            io { Pim.core.updateTask(id, p.toString()) }
+            Pim.changed()
+            after()
+        } catch (e: Exception) {
+            Pim.notices.value = e.reason()
+        }
+    }
+
+    fun saveTitle() {
+        val cur = t ?: return
+        val new = title?.trim() ?: return
+        if (new.isNotEmpty() && new != cur.str("title")) patch(JSONObject().put("title", new))
+    }
+
+    val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(onDismissRequest = { saveTitle(); onDismiss() }, sheetState = sheet) {
+        val task = t
+        if (task == null || !task.has("id")) {
+            Text("Loading…", Modifier.padding(24.dp))
+            return@ModalBottomSheet
+        }
+        LaunchedEffect(task.str("id")) { if (title == null) title = task.str("title") }
+        Column(
+            Modifier.fillMaxWidth().imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                TaskCheck(task.optBoolean("done"), task.optInt("priority")) { done ->
+                    co.launch {
+                        try {
+                            val msg = io { Pim.core.setTaskDone(id, done) }
+                            if (msg.isNotEmpty()) Pim.notices.value = msg
+                            Pim.changed()
+                        } catch (e: Exception) {
+                            Pim.notices.value = e.reason()
+                        }
+                    }
+                }
+                Spacer(Modifier.width(12.dp))
+                OutlinedTextField(
+                    title ?: "", { title = it }, Modifier.weight(1f), label = { Text("Task") },
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { saveTitle() }),
+                )
+            }
+            if (task.str("parentTitle").isNotEmpty()) {
+                Text("Subtask of “${task.str("parentTitle")}”", style = MaterialTheme.typography.bodySmall)
+            }
+
+            // Due date
+            Text("Due", style = MaterialTheme.typography.titleSmall)
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (task.str("dueText").isNotEmpty()) {
+                    AssistChip(onClick = {}, label = { Text(task.str("dueText")) })
+                    TextButton(onClick = { patch(JSONObject().put("due", JSONObject.NULL)) }) { Text("Clear") }
+                }
+                for (q in listOf("today", "tomorrow", "next week")) {
+                    TextButton(onClick = {
+                        co.launch {
+                            val d = io { Pim.core.parseDue(q) }.obj()
+                            if (d.has("date")) patch(JSONObject().put("due", JSONObject().put("date", d.str("date")).put("time", d.opt("time"))))
+                        }
+                    }) { Text(q.replaceFirstChar { it.uppercase() }) }
+                }
+            }
+            val duePreview by produceState(JSONObject(), dueText) { value = if (dueText.isBlank()) JSONObject() else io { Pim.core.parseDue(dueText) }.obj() }
+            OutlinedTextField(
+                dueText, { dueText = it }, Modifier.fillMaxWidth(),
+                placeholder = { Text("Type a date: “fri 5pm”, “dec 29”, “in 3 days”") },
+                supportingText = { if (duePreview.has("text")) Text("→ ${duePreview.str("text")}") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = {
+                    if (duePreview.has("date")) patch(JSONObject().put("due", JSONObject().put("date", duePreview.str("date")).put("time", duePreview.opt("time")))) { dueText = "" }
+                }),
+            )
+
+            // Reminders (minutes before the due time)
+            if (task.optJSONObject("due") != null) {
+                Text("Remind me", style = MaterialTheme.typography.titleSmall)
+                val current = task.optJSONArray("reminders")?.let { a -> List(a.length()) { a.optLong(it) } } ?: emptyList()
+                val hasTime = task.optJSONObject("due")?.let { !it.isNull("time") && it.optString("time").isNotEmpty() } ?: false
+                val options = if (hasTime) listOf(0L to "On time", 15L to "15 min before", 60L to "1 hour before", 1440L to "1 day before")
+                else listOf(0L to "9 AM that day", 1440L to "9 AM the day before")
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for ((m, label) in options) {
+                        val on = m in current
+                        FilterChip(on, {
+                            val next = if (on) current - m else (current + m).sorted()
+                            patch(JSONObject().put("reminders", org.json.JSONArray(next)))
+                        }, { Text(label) })
+                    }
+                }
+            }
+
+            // Repeat
+            Text("Repeat", style = MaterialTheme.typography.titleSmall)
+            if (task.str("repeat").isNotEmpty()) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    AssistChip(onClick = {}, label = { Text(task.str("repeat")) })
+                    TextButton(onClick = { patch(JSONObject().put("repeat", JSONObject.NULL)) }) { Text("Don't repeat") }
+                }
+            }
+            val repPreview by produceState(JSONObject(), repeatText) { value = if (repeatText.isBlank()) JSONObject() else io { Pim.core.parseRepeat(repeatText) }.obj() }
+            OutlinedTextField(
+                repeatText, { repeatText = it }, Modifier.fillMaxWidth(),
+                placeholder = { Text("“every week”, “every 2 days”, “every month”") },
+                supportingText = { if (repPreview.has("text")) Text("→ ${repPreview.str("text")}") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = {
+                    repPreview.optJSONObject("rule")?.let { rule -> patch(JSONObject().put("repeat", rule)) { repeatText = "" } }
+                }),
+            )
+
+            // Priority and list
+            Text("Priority", style = MaterialTheme.typography.titleSmall)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for ((p, label) in listOf(0 to "None", 1 to "Low", 2 to "Medium", 3 to "High")) {
+                    FilterChip(task.optInt("priority") == p, { patch(JSONObject().put("priority", p)) }, { Text(label) })
+                }
+            }
+            Text("List", style = MaterialTheme.typography.titleSmall)
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(task.str("list").isEmpty(), { patch(JSONObject().put("list", "")) }, { Text("Inbox") })
+                for (l in lists) FilterChip(task.str("list") == l, { patch(JSONObject().put("list", l)) }, { Text(l) })
+            }
+
+            // Subtasks
+            if (task.str("parent").isEmpty()) {
+                Text("Subtasks", style = MaterialTheme.typography.titleSmall)
+                val subs = task.optJSONArray("subtaskItems")?.toString()?.objects() ?: emptyList()
+                for (s in subs) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 4.dp)) {
+                        TaskCheck(s.optBoolean("done"), s.optInt("priority")) { done ->
+                            co.launch {
+                                io { Pim.core.setTaskDone(s.str("id"), done) }
+                                Pim.changed()
+                            }
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Text(s.str("title"))
+                    }
+                }
+                OutlinedTextField(
+                    subtask, { subtask = it }, Modifier.fillMaxWidth(), placeholder = { Text("Add a subtask") }, singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = {
+                        val text = subtask.trim()
+                        if (text.isNotEmpty()) co.launch {
+                            io { Pim.core.addSubtask(id, text) }
+                            subtask = ""
+                            Pim.changed()
+                        }
+                    }),
+                )
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (task.str("status") == "wontdo") {
+                    OutlinedButton(onClick = { patch(JSONObject().put("status", "open")) }) { Text("Reopen") }
+                } else if (!task.optBoolean("done")) {
+                    OutlinedButton(onClick = { patch(JSONObject().put("status", "wontdo")) }) { Text("Won't do") }
+                }
+                OutlinedButton(onClick = {
+                    co.launch {
+                        io { Pim.core.deleteItem(id) }
+                        Pim.changed()
+                        Pim.notices.value = "Moved to the trash."
+                        onDismiss()
+                    }
+                }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+            }
+        }
+    }
+}

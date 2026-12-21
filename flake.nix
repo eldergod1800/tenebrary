@@ -2,13 +2,18 @@
   description = "pim — private, local-first personal information manager";
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+  # Rust with Android targets (nixpkgs' rustc ships no Android std).
+  inputs.rust-overlay = {
+    url = "github:oxalica/rust-overlay";
+    inputs.nixpkgs.follows = "nixpkgs";
+  };
 
-  outputs = { self, nixpkgs }:
+  outputs = { self, nixpkgs, rust-overlay }:
     let
       systems = [ "x86_64-linux" "aarch64-linux" ];
       forAll = f: nixpkgs.lib.genAttrs systems (s: f nixpkgs.legacyPackages.${s});
     in {
-      devShells = forAll (pkgs: {
+      devShells = nixpkgs.lib.recursiveUpdate (forAll (pkgs: {
         # Rust core + server. `nix develop`
         default = pkgs.mkShell {
           packages = with pkgs; [
@@ -47,6 +52,46 @@
             qqc2-desktop-style
           ]);
         };
-      });
+      })) {
+        # Android app. `nix develop .#android`, then from apps/android:
+        # `./gradlew assembleDebug` (builds the Rust core with cargo-ndk first).
+        x86_64-linux.android = let
+          pkgs = import nixpkgs {
+            system = "x86_64-linux";
+            overlays = [ rust-overlay.overlays.default ];
+            config = { allowUnfree = true; android_sdk.accept_license = true; };
+          };
+          buildTools = "35.0.0";
+          ndk = "28.2.13676358";
+          android = pkgs.androidenv.composeAndroidPackages {
+            platformVersions = [ "35" ];
+            buildToolsVersions = [ buildTools ];
+            includeNDK = true;
+            ndkVersions = [ ndk ];
+            # Emulator for testing on the desktop (KVM).
+            includeEmulator = true;
+            includeSystemImages = true;
+            systemImageTypes = [ "google_apis" ];
+            abiVersions = [ "x86_64" ];
+          };
+          sdk = "${android.androidsdk}/libexec/android-sdk";
+          rust = pkgs.rust-bin.stable.latest.default.override {
+            targets = [ "aarch64-linux-android" "x86_64-linux-android" ];
+          };
+        in pkgs.mkShell {
+          packages = with pkgs; [ rust cargo-ndk jdk17 android.platform-tools perl cmake ninja pkg-config ];
+          ANDROID_HOME = sdk;
+          ANDROID_SDK_ROOT = sdk;
+          ANDROID_NDK_HOME = "${sdk}/ndk/${ndk}";
+          JAVA_HOME = pkgs.jdk17.home;
+          # Gradle's downloaded aapt2 can't run on NixOS; use the SDK's.
+          GRADLE_OPTS = "-Dorg.gradle.project.android.aapt2FromMavenOverride=${sdk}/build-tools/${buildTools}/aapt2";
+          shellHook = ''
+            [ -d apps/android ] && echo "sdk.dir=${sdk}" > apps/android/local.properties
+            [ -f settings.gradle.kts ] && echo "sdk.dir=${sdk}" > local.properties
+            true
+          '';
+        };
+      };
     };
 }

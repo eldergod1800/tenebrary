@@ -1,0 +1,129 @@
+package app.pim.mobile.ui
+
+import android.text.format.DateUtils
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import app.pim.mobile.BuildConfigInfo
+import app.pim.mobile.Pim
+import app.pim.mobile.io
+import app.pim.mobile.obj
+import app.pim.mobile.reason
+import app.pim.mobile.str
+import kotlinx.coroutines.launch
+import org.json.JSONObject
+
+@Composable
+fun SettingsScreen(modifier: Modifier) {
+    val rev by Pim.revision.collectAsState()
+    val busy by Pim.syncBusy.collectAsState()
+    val info by produceState(JSONObject(), rev, busy) { value = io { Pim.core.syncInfo() }.obj() }
+    val co = rememberCoroutineScope()
+    var server by remember { mutableStateOf("https://") }
+    var account by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var invite by remember { mutableStateOf("") }
+    var working by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf("") }
+
+    fun run(block: () -> String) {
+        if (working) return
+        working = true
+        message = ""
+        co.launch {
+            message = try { io(block) } catch (e: Exception) { e.reason() }
+            password = ""
+            working = false
+            Pim.changed()
+        }
+    }
+
+    Column(modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Text("Settings", style = MaterialTheme.typography.headlineSmall)
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Sync", style = MaterialTheme.typography.titleMedium)
+                if (info.optBoolean("configured")) {
+                    val where = if (info.str("kind") == "server") "${info.str("account")} on ${info.str("url")}" else info.str("url")
+                    Text(where, style = MaterialTheme.typography.bodyMedium)
+                    val last = info.optLong("lastOk", 0)
+                    val status = when {
+                        busy -> "Syncing…"
+                        last > 0 -> "Last synced " + (if (System.currentTimeMillis() - last < 60_000) "just now" else DateUtils.getRelativeTimeSpanString(last, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS)) +
+                            (info.str("lastMessage").takeIf { it.isNotEmpty() }?.let { " · $it" } ?: "")
+                        else -> "Not synced yet"
+                    }
+                    Text(status, style = MaterialTheme.typography.bodySmall)
+                    val pending = info.optInt("pending")
+                    if (pending > 0) Text("$pending change${if (pending == 1) "" else "s"} waiting to upload", style = MaterialTheme.typography.bodySmall)
+                    if (info.str("lastError").isNotEmpty()) Text(info.str("lastError"), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                    if (info.optBoolean("needsSignIn")) {
+                        Text("The server ended this phone's session. Sign in again with your vault password.")
+                        OutlinedTextField(
+                            password, { password = it }, Modifier.fillMaxWidth(), label = { Text("Vault password") }, singleLine = true,
+                            visualTransformation = PasswordVisualTransformation(),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        )
+                        Button(onClick = { val pw = password; run { Pim.core.syncSignIn(pw).message } }, enabled = password.isNotEmpty() && !working) { Text("Sign in") }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = { co.launch { Pim.syncNow() } }, enabled = !busy) { Text("Sync now") }
+                        TextButton(onClick = { co.launch { io { Pim.core.syncDisable() }; Pim.changed() } }) { Text("Stop syncing") }
+                    }
+                } else {
+                    Text("Keep this phone and your other devices in step through your own server. Everything is encrypted before it leaves the phone.", style = MaterialTheme.typography.bodySmall)
+                    OutlinedTextField(server, { server = it }, Modifier.fillMaxWidth(), label = { Text("Server") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri))
+                    OutlinedTextField(account, { account = it }, Modifier.fillMaxWidth(), label = { Text("Account") }, singleLine = true)
+                    OutlinedTextField(
+                        password, { password = it }, Modifier.fillMaxWidth(), label = { Text("Vault password") }, singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    )
+                    OutlinedTextField(invite, { invite = it }, Modifier.fillMaxWidth(), label = { Text("Invite code (new account only)") }, singleLine = true)
+                    Button(
+                        onClick = {
+                            val (s, a, p, i) = listOf(server.trim(), account.trim(), password, invite.trim())
+                            run { Pim.core.syncSetup(s, a, p, i).message }
+                        },
+                        enabled = password.isNotEmpty() && account.isNotBlank() && !working,
+                    ) { Text("Start syncing") }
+                }
+                if (message.isNotEmpty()) Text(message, style = MaterialTheme.typography.bodySmall)
+            }
+        }
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Security", style = MaterialTheme.typography.titleMedium)
+                Text("pim locks itself 5 minutes after you leave it. Reminders still arrive while it's locked.", style = MaterialTheme.typography.bodySmall)
+                OutlinedButton(onClick = { Pim.lock() }) { Text("Lock now") }
+            }
+        }
+        Text("pim ${BuildConfigInfo.VERSION} · Habits, Journal and rich formatting are on the desktop for now.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}

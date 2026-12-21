@@ -10,3 +10,4 @@ rust-version = "1.80"
 
 [profile.release]
 lto = "thin"
+strip = true  # the Android library shrinks from ~15 MB; exported symbols stay

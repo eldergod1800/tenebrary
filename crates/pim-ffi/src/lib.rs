@@ -12,12 +12,12 @@ uniffi::setup_scaffolding!();
 #[derive(Debug, thiserror::Error, uniffi::Error)]
 pub enum PimError {
     /// A message for the user.
-    #[error("{message}")]
-    Failed { message: String },
+    #[error("{reason}")]
+    Failed { reason: String },
 }
 
-fn fail(message: impl Into<String>) -> PimError {
-    PimError::Failed { message: message.into() }
+fn fail(reason: impl Into<String>) -> PimError {
+    PimError::Failed { reason: reason.into() }
 }
 
 type R<T> = Result<T, PimError>;
