@@ -186,6 +186,29 @@ pub mod qobject {
         /// password: for an encrypted file ("" otherwise). When one is
         /// needed and missing, lastError is "needs-password".
         fn import_from(self: Pin<&mut Backend>, kind: &QString, path: &QString, password: &QString) -> QString;
+
+        // ── Habits ──
+        /// {"today": due today, "all": active, "archived": n}
+        #[qinvokable]
+        fn habit_overview(self: &Backend) -> QString;
+        /// scope: "today" | "all" | "archived". JSON array of habit rows,
+        /// each with its last 7 days.
+        #[qinvokable]
+        fn list_habits(self: &Backend, scope: &QString, query: &QString) -> QString;
+        /// A row plus fields, stats and `weeks` of history ending this week.
+        #[qinvokable]
+        fn habit_detail(self: &Backend, id: &QString, weeks: i32) -> QString;
+        /// New yes/no daily habit starting today; returns its id.
+        #[qinvokable]
+        fn create_habit(self: Pin<&mut Backend>, title: &QString) -> QString;
+        /// date "YYYY-MM-DD" ("" = today); action: toggle | add | set | skip |
+        /// unskip | clear | note; value: the amount (add/set) or the note text.
+        #[qinvokable]
+        fn habit_check(self: Pin<&mut Backend>, id: &QString, date: &QString, action: &QString, value: &QString) -> bool;
+        /// patch keys: title, notes, goal, target, step, unit, schedule
+        /// ({kind,…}), reminders (["HH:MM"]), start, end, archived, color.
+        #[qinvokable]
+        fn update_habit(self: Pin<&mut Backend>, id: &QString, patch: &QString) -> bool;
     }
 
     impl cxx_qt::Threading for Backend {}
@@ -237,7 +260,11 @@ fn import_message(kind: import::Kind, s: &import::Summary) -> String {
         import::Kind::OpenTodo => ("to-do", "to-dos"),
         _ => ("note", "notes"),
     };
-    let mut msg = format!("Imported {}", plural(s.imported, one, many));
+    let mut msg = if s.habits > 0 {
+        format!("Imported {} and {}", plural(s.imported - s.habits, one, many), plural(s.habits, "habit", "habits"))
+    } else {
+        format!("Imported {}", plural(s.imported, one, many))
+    };
     if s.attachments > 0 {
         msg.push_str(&format!(" with {}", plural(s.attachments, "attachment", "attachments")));
     }
@@ -423,6 +450,44 @@ fn repeat_text(r: &pim_core::tasks::Repeat) -> String {
 
 fn is_pinned(item: &Item) -> bool {
     matches!(&item.fields, Fields::Note { pinned: true, .. } | Fields::Memo { pinned: true, .. })
+}
+
+fn habit_row(item: &Item, h: &pim_core::habits::HabitFields, today: jiff::civil::Date) -> Value {
+    let st = h.stats(today);
+    let week: Vec<Value> = (0..7)
+        .rev()
+        .filter_map(|back| today.checked_sub(jiff::Span::new().days(back)).ok())
+        .map(|d| json!({ "date": d.to_string(), "state": h.state_on(d, today), "value": h.value(d), "scheduled": h.scheduled_on(d) }))
+        .collect();
+    json!({
+        "id": item.id.to_string(),
+        "title": item.title,
+        "color": h.color.clone().unwrap_or_default(),
+        "goal": h.goal,
+        "target": h.day_target(),
+        "step": if h.step > 0.0 { h.step } else { 1.0 },
+        "unit": h.unit_label(),
+        "scheduleText": h.schedule.describe(),
+        "progressText": h.progress_text(today),
+        "valueToday": h.value(today),
+        "doneToday": h.done_on(today),
+        "skippedToday": h.skipped_on(today),
+        "dueToday": h.due_on(today),
+        "archived": h.archived,
+        "streak": st.current,
+        "best": st.best,
+        "streakUnit": st.unit,
+        "reminders": h.reminders,
+        "tags": item.tags,
+        "week": week,
+    })
+}
+
+fn habit_of(item: &Item) -> Option<&pim_core::habits::HabitFields> {
+    match &item.fields {
+        Fields::Habit(h) => Some(h),
+        _ => None,
+    }
 }
 
 fn json_q(v: &Value) -> QString {
@@ -980,6 +1045,22 @@ impl qobject::Backend {
                 }
             }
         }
+        // Habits still to do today (and yesterday, for a reminder just before midnight).
+        for item in v.list(Section::Habit, false).unwrap_or_default() {
+            let Some(h) = habit_of(&item) else { continue };
+            for day in [today.yesterday().unwrap_or(today), today] {
+                for at in h.reminder_times(day) {
+                    if at > since && at <= now {
+                        let mut body = h.schedule.describe();
+                        let prog = h.progress_text(day);
+                        if !prog.is_empty() {
+                            body = format!("{prog} · {body}");
+                        }
+                        out.push((at, json!({ "id": format!("habit:{}", item.id), "title": item.title, "body": body })));
+                    }
+                }
+            }
+        }
         out.sort_by_key(|(at, _)| *at);
         json_q(&Value::Array(out.into_iter().map(|(_, v)| v).collect()))
     }
@@ -1166,6 +1247,219 @@ impl qobject::Backend {
             }
             Err(e) => self.fail(e),
         }
+    }
+
+    pub fn habit_overview(&self) -> QString {
+        let Some(v) = &self.vault else { return q("{}") };
+        let today = today();
+        let items = v.list(Section::Habit, false).unwrap_or_default();
+        let hs: Vec<_> = items.iter().filter_map(habit_of).collect();
+        json_q(&json!({
+            "today": hs.iter().filter(|h| h.due_on(today)).count(),
+            "all": hs.iter().filter(|h| !h.archived).count(),
+            "archived": hs.iter().filter(|h| h.archived).count(),
+        }))
+    }
+
+    pub fn list_habits(&self, scope: &QString, query: &QString) -> QString {
+        let Some(v) = &self.vault else { return q("[]") };
+        let (scope, query) = (scope.to_string(), query.to_string().to_lowercase());
+        let today = today();
+        let mut rows: Vec<(bool, f64, i64, Value)> = Vec::new();
+        for item in v.list(Section::Habit, false).unwrap_or_default() {
+            let Some(h) = habit_of(&item) else { continue };
+            let keep = match scope.as_str() {
+                "archived" => h.archived,
+                "today" => !h.archived && h.active_on(today) && (h.due_on(today) || h.scheduled_on(today) || h.entry(today).is_some()),
+                _ => !h.archived,
+            };
+            if !keep || (!query.is_empty() && !item.title.to_lowercase().contains(&query)) {
+                continue;
+            }
+            // still-to-do first, then manual order, then oldest first
+            rows.push((!h.due_on(today), h.order, item.created.millis as i64, habit_row(&item, h, today)));
+        }
+        rows.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)).then(a.2.cmp(&b.2)));
+        json_q(&Value::Array(rows.into_iter().map(|r| r.3).collect()))
+    }
+
+    pub fn habit_detail(&self, id: &QString, weeks: i32) -> QString {
+        let (Some(v), Some(id)) = (&self.vault, parse_id(id)) else { return q("{}") };
+        let Ok(item) = v.get(id) else { return q("{}") };
+        let Some(h) = habit_of(&item) else { return q("{}") };
+        let today = today();
+        let mut j = habit_row(&item, h, today);
+        let st = h.stats(today);
+        j["stats"] = json!({
+            "current": st.current, "best": st.best, "unit": st.unit, "rate30": st.rate_30,
+            "total": st.total, "periodDone": st.period_done, "periodTarget": st.period_target,
+        });
+        j["schedule"] = serde_json::to_value(&h.schedule).unwrap_or(Value::Null);
+        j["rawUnit"] = json!(h.unit);
+        j["rawTarget"] = json!(h.target);
+        j["start"] = json!(h.start.clone().unwrap_or_default());
+        j["end"] = json!(h.end.clone().unwrap_or_default());
+        j["notes"] = json!(item.body.plain_text().trim());
+        j["noteToday"] = json!(h.entry(today).map(|e| e.note.clone()).unwrap_or_default());
+        // History grid: whole weeks (Mon–Sun) ending with this week.
+        let weeks = weeks.clamp(1, 60) as i64;
+        let back = today.weekday().to_monday_one_offset() as i64 - 1 + (weeks - 1) * 7;
+        let mut d = today.checked_sub(jiff::Span::new().days(back)).unwrap_or(today);
+        let mut days = Vec::new();
+        for _ in 0..weeks * 7 {
+            let e = h.entry(d);
+            days.push(json!({
+                "date": d.to_string(), "state": h.state_on(d, today), "value": h.value(d),
+                "note": e.map(|e| e.note.as_str()).unwrap_or(""),
+            }));
+            d = match d.tomorrow() { Ok(n) => n, Err(_) => break };
+        }
+        j["history"] = Value::Array(days);
+        // Recent check-ins with notes, newest first.
+        j["notesLog"] = Value::Array(
+            h.log.iter().rev().filter(|(_, e)| !e.note.is_empty()).take(20).map(|(k, e)| json!({ "date": k, "note": e.note })).collect(),
+        );
+        json_q(&j)
+    }
+
+    pub fn create_habit(mut self: Pin<&mut Self>, title: &QString) -> QString {
+        use pim_core::habits::{Goal, HabitFields, Schedule};
+        let title = title.to_string();
+        let title = title.trim();
+        if title.is_empty() {
+            self.fail("Give the habit a name.");
+            return QString::default();
+        }
+        let mut item = Item::new(Section::Habit, title);
+        let mut h = HabitFields::new(Goal::Check, Schedule::Daily, today());
+        // new habits go to the end
+        let last = self.vault.as_ref().and_then(|v| v.list(Section::Habit, false).ok()).unwrap_or_default().iter().filter_map(habit_of).map(|h| h.order).fold(0.0, f64::max);
+        h.order = last + 1.0;
+        item.fields = Fields::Habit(h);
+        let id = item.id.to_string();
+        if self.as_mut().with_vault(move |v| v.put(&mut item)) { q(&id) } else { QString::default() }
+    }
+
+    pub fn habit_check(self: Pin<&mut Self>, id: &QString, date: &QString, action: &QString, value: &QString) -> bool {
+        let Some(id) = parse_id(id) else { return false };
+        let date = date.to_string();
+        let day: jiff::civil::Date = if date.trim().is_empty() { today() } else {
+            match date.trim().parse() { Ok(d) => d, Err(_) => return false }
+        };
+        if day > today() {
+            return self.fail("That day hasn't happened yet.");
+        }
+        let (action, value) = (action.to_string(), value.to_string());
+        self.with_vault(move |v| {
+            let mut item = v.get(id)?;
+            let Fields::Habit(h) = &mut item.fields else { return Ok(()) };
+            let num = value.trim().parse::<f64>().ok().filter(|n| n.is_finite());
+            match action.as_str() {
+                "toggle" => h.toggle(day),
+                "add" => h.add(day, num.unwrap_or(h.step)),
+                "set" => h.set_value(day, num.unwrap_or(0.0)),
+                "skip" => h.set_skipped(day, true),
+                "unskip" => h.set_skipped(day, false),
+                "clear" => {
+                    h.set_value(day, 0.0);
+                    h.set_skipped(day, false);
+                }
+                "note" => h.set_note(day, &value),
+                _ => return Ok(()),
+            }
+            v.put(&mut item)
+        })
+    }
+
+    pub fn update_habit(self: Pin<&mut Self>, id: &QString, patch: &QString) -> bool {
+        use pim_core::habits::{Goal, Schedule};
+        let Some(id) = parse_id(id) else { return false };
+        let Ok(p) = serde_json::from_str::<Value>(&patch.to_string()) else { return false };
+        let date_or_none = |v: &Value| -> Option<Option<String>> {
+            if v.is_null() { return Some(None) }
+            let s = v.as_str()?.trim();
+            if s.is_empty() { return Some(None) }
+            s.parse::<jiff::civil::Date>().ok().map(|d| Some(d.to_string()))
+        };
+        self.with_vault(move |v| {
+            let mut item = v.get(id)?;
+            if let Some(t) = p.get("title").and_then(Value::as_str) {
+                item.title = t.trim().to_string();
+            }
+            if let Some(n) = p.get("notes").and_then(Value::as_str) {
+                item.body.blocks = n
+                    .trim()
+                    .lines()
+                    .map(|l| Block::Paragraph { content: vec![pim_core::Span::plain(l)] })
+                    .collect();
+            }
+            if let Some(tags) = p.get("tags").and_then(Value::as_array) {
+                item.tags = tags.iter().filter_map(Value::as_str).map(|s| s.trim().trim_start_matches('#').to_string()).filter(|s| !s.is_empty()).collect();
+            }
+            if let Fields::Habit(h) = &mut item.fields {
+                if let Some(g) = p.get("goal").and_then(|g| serde_json::from_value::<Goal>(g.clone()).ok()) {
+                    if g != h.goal {
+                        h.goal = g;
+                        let (t, st) = match g { Goal::Check => (1.0, 1.0), Goal::Count => (h.target.max(1.0), 1.0), Goal::Minutes => (if h.target > 1.0 { h.target } else { 10.0 }, 5.0) };
+                        h.target = t;
+                        h.step = st;
+                    }
+                }
+                if let Some(n) = p.get("target").and_then(Value::as_f64).filter(|n| *n > 0.0 && n.is_finite()) {
+                    h.target = n;
+                }
+                if let Some(n) = p.get("step").and_then(Value::as_f64).filter(|n| *n > 0.0 && n.is_finite()) {
+                    h.step = n;
+                }
+                if let Some(u) = p.get("unit").and_then(Value::as_str) {
+                    h.unit = u.trim().to_string();
+                }
+                if let Some(s) = p.get("schedule").and_then(|s| serde_json::from_value::<Schedule>(s.clone()).ok()) {
+                    h.schedule = match s {
+                        Schedule::EveryNDays { n } => Schedule::EveryNDays { n: n.clamp(1, 365) },
+                        Schedule::PerWeek { times } => Schedule::PerWeek { times: times.clamp(1, 7) },
+                        Schedule::PerMonth { times } => Schedule::PerMonth { times: times.clamp(1, 31) },
+                        Schedule::Weekdays { mut days } => {
+                            days.retain(|d| (1..=7).contains(d));
+                            days.sort();
+                            days.dedup();
+                            if days.is_empty() || days.len() == 7 { Schedule::Daily } else { Schedule::Weekdays { days } }
+                        }
+                        s => s,
+                    };
+                }
+                if let Some(r) = p.get("reminders").and_then(Value::as_array) {
+                    let mut times: Vec<String> = r
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .filter_map(|t| {
+                            let (hh, mm) = t.trim().split_once(':')?;
+                            let (hh, mm): (u8, u8) = (hh.parse().ok()?, mm.parse().ok()?);
+                            (hh < 24 && mm < 60).then(|| format!("{hh:02}:{mm:02}"))
+                        })
+                        .collect();
+                    times.sort();
+                    times.dedup();
+                    h.reminders = times;
+                }
+                if let Some(d) = p.get("start").and_then(date_or_none) {
+                    h.start = d;
+                }
+                if let Some(d) = p.get("end").and_then(date_or_none) {
+                    h.end = d;
+                }
+                if let Some(a) = p.get("archived").and_then(Value::as_bool) {
+                    h.archived = a;
+                }
+                if let Some(c) = p.get("color") {
+                    h.color = c.as_str().map(str::trim).filter(|c| !c.is_empty()).map(str::to_string);
+                }
+                if let Some(o) = p.get("order").and_then(Value::as_f64) {
+                    h.order = o;
+                }
+            }
+            v.put(&mut item)
+        })
     }
 
     fn with_vault(mut self: Pin<&mut Self>, f: impl FnOnce(&mut Vault) -> pim_core::Result<()>) -> bool {

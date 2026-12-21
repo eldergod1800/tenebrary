@@ -48,6 +48,9 @@ Kirigami.ApplicationWindow {
         case "task":
             sectionPage = pageStack.push(Qt.resolvedUrl("TasksPage.qml"), { backend: backend, window: root, openId: openId || "" })
             break
+        case "habit":
+            sectionPage = pageStack.push(Qt.resolvedUrl("HabitsPage.qml"), { backend: backend, window: root, openId: openId || "" })
+            break
         case "trash":
             sectionPage = pageStack.push(Qt.resolvedUrl("TrashPage.qml"), { backend: backend })
             break
@@ -74,12 +77,16 @@ Kirigami.ApplicationWindow {
         }
     }
 
-    // Task reminders: checked every 20 s while the vault is unlocked.
+    // Task and habit reminders: checked every 20 s while the vault is unlocked.
     // Reminders that fell due while pim was closed or locked are not
     // replayed (a background service for that comes with packaging).
     Notifier {
         id: notifier
-        onActivated: key => { root.raise(); root.requestActivate(); root.showSection("task", key) }
+        onActivated: key => {
+            root.raise(); root.requestActivate()
+            if (key.startsWith("habit:")) root.showSection("habit", key.slice(6))
+            else root.showSection("task", key)
+        }
     }
     property real remindersSince: 0
     Timer {
@@ -127,6 +134,7 @@ Kirigami.ApplicationWindow {
     Shortcut { sequence: "Ctrl+1"; enabled: backend.unlocked; onActivated: root.showSection("note") }
     Shortcut { sequence: "Ctrl+2"; enabled: backend.unlocked; onActivated: root.showSection("memo") }
     Shortcut { sequence: "Ctrl+3"; enabled: backend.unlocked; onActivated: root.showSection("task") }
+    Shortcut { sequence: "Ctrl+4"; enabled: backend.unlocked; onActivated: root.showSection("habit") }
     Shortcut { sequence: "Ctrl+L"; enabled: backend.unlocked; onActivated: backend.lock() }
 
     // `pim --selftest <dir>` (development / CI only)

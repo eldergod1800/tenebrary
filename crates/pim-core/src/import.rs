@@ -75,6 +75,8 @@ impl Kind {
 pub struct Summary {
     /// Items added.
     pub imported: usize,
+    /// Of `imported`, how many are habits (OpenTodo).
+    pub habits: usize,
     /// Already imported earlier (left alone).
     pub skipped: usize,
     /// In the other app's trash; not imported.
@@ -626,6 +628,7 @@ fn opentodo(vault: &mut Vault, data: &[u8]) -> Result<Summary> {
             set_times(&mut item, created, created);
             if vault.put_imported(&mut item, "opentodo", &t.id)? {
                 sum.imported += 1;
+                sum.habits += 1;
             } else {
                 sum.skipped += 1;
             }
@@ -1927,7 +1930,7 @@ mod tests {
         let file = dir.join("opentodo-export.json");
         std::fs::write(&file, opentodo_export()).unwrap();
         let s = import(&mut v, Kind::OpenTodo, &file).unwrap();
-        assert_eq!((s.imported, s.trashed, s.skipped), (9, 1, 0), "{s:?}");
+        assert_eq!((s.imported, s.habits, s.trashed, s.skipped), (9, 3, 1, 0), "{s:?}");
         let joined = s.notes.join(" | ");
         for want in ["1 repeat rule", "1 reminder at a fixed", "1 past occurrence", "1 comment and 0 attachments"] {
             assert!(joined.contains(want), "{want:?} in {joined:?}");

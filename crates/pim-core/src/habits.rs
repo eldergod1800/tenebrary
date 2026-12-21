@@ -334,7 +334,7 @@ impl HabitFields {
     }
 
     pub fn state_on(&self, d: Date, today: Date) -> DayState {
-        if d > today || !self.active_on(d) {
+        if d > today || !self.active_on(d) || (d < self.first_day(today) && self.entry(d).is_none()) {
             return DayState::Out;
         }
         if self.done_on(d) {
@@ -456,6 +456,10 @@ impl HabitFields {
     }
 
     fn put(&mut self, d: Date, e: Entry) {
+        // Checking off a day before the start means it started then.
+        if e.value > 0.0 && self.start_date().is_some_and(|s| d < s) {
+            self.start = Some(d.to_string());
+        }
         if e.value <= 0.0 && !e.skipped && e.note.is_empty() {
             self.log.remove(&d.to_string());
         } else {
@@ -656,12 +660,32 @@ mod tests {
     #[test]
     fn start_end_and_archive() {
         let mut h = daily_from(date(2026, 12, 18));
+        // a check-in before the start moves the start back; a skip doesn't
+        h.set_skipped(date(2026, 12, 15), true);
+        assert_eq!(h.start.as_deref(), Some("2026-12-18"));
+        h.toggle(date(2026, 12, 17));
+        assert_eq!(h.start.as_deref(), Some("2026-12-17"));
+        h.toggle(date(2026, 12, 17));
+        h.start = Some("2026-12-18".into());
         h.end = Some("2026-12-20".into());
         assert!(!h.due_on(today()), "past its end");
         assert_eq!(h.state_on(date(2026, 12, 17), today()), DayState::Out);
         h.end = None;
         h.archived = true;
         assert!(!h.due_on(today()));
+    }
+
+    #[test]
+    fn no_start_date_counts_from_first_check_in() {
+        // e.g. imported with no creation date: days before it existed aren't "missed"
+        let mut h = HabitFields { start: None, ..Default::default() };
+        assert_eq!(h.state_on(date(2026, 12, 20), today()), DayState::Out);
+        assert_eq!(h.state_on(today(), today()), DayState::Pending);
+        h.toggle(date(2026, 12, 18));
+        assert_eq!(h.state_on(date(2026, 12, 18), today()), DayState::Done);
+        assert_eq!(h.state_on(date(2026, 12, 17), today()), DayState::Out);
+        assert_eq!(h.state_on(date(2026, 12, 19), today()), DayState::Missed);
+        assert_eq!(h.stats(today()).current, 0);
     }
 
     #[test]

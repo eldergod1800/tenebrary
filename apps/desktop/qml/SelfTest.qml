@@ -374,8 +374,11 @@ QtObject {
                 tp.scope = "view:calendar"
                 const cal = JSON.parse(t.backend.tasksCalendar("2026-12-01", "2027-03-31"))
                 t.check(cal["2026-12-29"] && cal["2026-12-29"].some(x => x.title === "Renew tags"), "calendar shows a task on its day")
-                t.check(cal["2027-02-21"] && cal["2027-02-21"].some(x => x.repeat && x.title.indexOf("Pay rent") === 0)
-                        && cal["2027-03-21"], "repeating task shows on future months")
+                // (created "tomorrow": which day that is depends on the run date)
+                const rentMonths = Object.keys(cal).filter(k => k >= "2027-02" && cal[k].some(x => x.repeat && x.title.indexOf("Pay rent") === 0))
+                                                   .map(k => k.slice(0, 7))
+                t.check(rentMonths.indexOf("2027-02") >= 0 && rentMonths.indexOf("2027-03") >= 0,
+                        "repeating task shows on future months: " + JSON.stringify(rentMonths))
                 const onDay = t.backend.quickAddTask("Oil change 8am", "date:2027-01-05")
                 const od = JSON.parse(t.backend.taskDetail(onDay))
                 t.check(od.due.date === "2027-01-05" && od.due.time === "08:00", "quick add on a picked day keeps the time")
@@ -519,7 +522,7 @@ QtObject {
                 const file = t.outDir + "/opentodo-export.json"
                 t.check(t.devtools.writeText(file, JSON.stringify(ex)), "sample OpenTodo export written")
                 const msg = t.backend.importFrom("opentodo", file, "")
-                t.check(msg.indexOf("Imported 2 to-dos") === 0 && msg.indexOf("1 habit") > 0, "OpenTodo import: " + msg)
+                t.check(msg.indexOf("Imported 2 to-dos and 1 habit.") === 0, "OpenTodo import: " + msg)
                 const tp = t.app.pageStack.get(0)
                 tp.scope = "list:Tech/Computer"
                 tp.refresh()
@@ -532,6 +535,68 @@ QtObject {
             }
             case 44:
                 t.shot("19-opentodo-import")
+                // ── Habits ──
+                t.app.showSection("habit")
+                break
+            case 45: {
+                const hp = t.app.pageStack.get(0)
+                t.check(!!hp && hp.title === "Today", "habits page opens on Today")
+                hp.scope = "all"
+                const water = hp.habits.find(x => x.title === "Drink water")
+                t.check(!!water && water.scheduleText === "every day" && water.goal === "check", "imported OpenTodo habit is listed")
+                t.habitId = t.backend.createHabit("Stretch")
+                t.check(t.habitId !== "", "create a habit")
+                t.check(t.backend.createHabit("   ") === "", "a blank habit is refused")
+                hp.refresh()
+                const st = hp.habits.find(x => x.id === t.habitId)
+                t.check(!!st && st.dueToday && !st.doneToday && st.week.length === 7 && st.week[6].state === "pending",
+                        "new habit is due today with a 7-day strip")
+                hp.check(t.habitId, "", "toggle", "")
+                const st2 = hp.habits.find(x => x.id === t.habitId)
+                t.check(st2 && st2.doneToday && st2.streak === 1 && st2.week[6].state === "done", "check off today: streak 1")
+                t.check(!t.backend.habitCheck(t.habitId, "2999-01-01", "toggle", ""), "future days can't be checked")
+                hp.scope = "today"
+                hp.open(t.habitId)
+                break
+            }
+            case 46: {
+                const dp = t.page()
+                t.check(!!dp && dp.itemId === t.habitId && dp.h.title === "Stretch", "habit pane opens")
+                t.check(dp.h.history.length === 18 * 7, "history grid has 18 weeks")
+                // a yesterday check-in makes it a 2-day streak
+                const y = new Date(Date.now() - 86400000)
+                const ys = y.getFullYear() + "-" + String(y.getMonth() + 1).padStart(2, "0") + "-" + String(y.getDate()).padStart(2, "0")
+                dp.check(ys, "toggle", "")
+                t.check(dp.h.stats.current === 2, "yesterday + today = streak 2 (got " + dp.h.stats.current + ")")
+                // count goal with a unit, 3 times a week, a reminder
+                dp.patch({ goal: "count", target: 8, unit: "glasses", schedule: { kind: "per_week", times: 3 }, reminders: ["8:00", "25:00", "20:30"] })
+                t.check(dp.h.goal === "count" && dp.h.target === 8 && dp.h.unit === "glasses", "goal becomes 8 glasses a day")
+                t.check(dp.h.scheduleText === "3 times a week" && dp.h.stats.unit === "weeks", "schedule: 3 times a week, streak in weeks")
+                t.check(JSON.stringify(dp.h.reminders) === JSON.stringify(["08:00", "20:30"]), "reminder times cleaned up: " + JSON.stringify(dp.h.reminders))
+                dp.check("", "set", "3")
+                t.check(dp.h.progressText === "3 / 8 glasses" && !dp.h.doneToday, "partial count today: " + dp.h.progressText)
+                dp.check("", "note", "after lunch")
+                t.check(dp.h.noteToday === "after lunch" && dp.h.notesLog.length === 1, "check-in note saved")
+                dp.patch({ schedule: { kind: "weekdays", days: [1, 3, 5] } })
+                t.check(dp.h.scheduleText === "Mon, Wed, Fri", "weekday schedule: " + dp.h.scheduleText)
+                t.shot("20-habit-detail")
+                break
+            }
+            case 47: {
+                const dp = t.page()
+                dp.patch({ archived: true })
+                const hp = t.app.pageStack.get(0)
+                hp.scope = "archived"
+                t.check(hp.habits.some(x => x.id === t.habitId), "archived habit shows under Archived")
+                hp.scope = "all"
+                t.check(!hp.habits.some(x => x.id === t.habitId), "and not under All habits")
+                dp.patch({ archived: false, schedule: { kind: "daily" }, goal: "check" })
+                hp.scope = "today"
+                hp.open("")
+                break
+            }
+            case 48:
+                t.shot("21-habits-today")
                 t.log("DONE failures=" + t.failures)
                 Qt.exit(t.failures === 0 ? 0 : 1)
             }
@@ -543,6 +608,7 @@ QtObject {
         function onKeyFinished(ok, message) { t.lastKey = { ok: ok, message: message } }
     }
     property string memoA: ""
+    property string habitId: ""
     property string memoB: ""
 
     function findEditor(item) {

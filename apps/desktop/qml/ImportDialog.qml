@@ -24,7 +24,7 @@ Kirigami.Dialog {
         { key: "notesnook", label: qsTr("Notesnook"), folder: false,
           hint: qsTr("In Notesnook: Settings → Backup & export → “Export all notes”, format “Markdown + Frontmatter” (or HTML). Choose the .zip. Unlock locked notes first, or they're left out.") },
         { key: "opentodo", label: qsTr("OpenTodo"), folder: false,
-          hint: qsTr("In OpenTodo: Settings → Data → Export → “Download export (JSON)”. Projects become lists; tasks keep their subtasks, dates, repeats, priorities, labels, reminders and notes. Habits come later.") },
+          hint: qsTr("In OpenTodo: Settings → Data → Export → “Download export (JSON)”. Projects become lists; tasks keep their subtasks, dates, repeats, priorities, labels, reminders and notes. Habits come across with their check-ins.") },
         { key: "markdown", label: qsTr("Markdown or HTML files"), folder: true,
           hint: qsTr("A .zip or a folder of .md, .html or .txt files (Obsidian, Joplin, Bear TextBundles, pim's own Markdown export). Folders become tags.") },
         { key: "backup", label: qsTr("pim backup"), folder: false,
