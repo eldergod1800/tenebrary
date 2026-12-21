@@ -19,9 +19,13 @@ use crate::password;
 use crate::crypto::{self, KdfParams, Key, WrappedKey};
 use crate::error::{Error, Result};
 use crate::links;
-use crate::model::{BlobRef, Fields, Hlc, Item, Section};
+use crate::model::{BlobRef, Block, Fields, Hlc, Item, Section};
+use crate::sync::{merge_items, merge_set, Envelope, Record, ENVELOPE_VERSION};
 
 const VAULT_FILE: &str = "vault.json";
+const HEADER_DIRTY: &str = "sync/header-dirty";
+/// Settings that sync (as string sets).
+const SYNCED_META: [&str; 2] = ["task-lists", "note-folders"];
 const DB_FILE: &str = "pim.db";
 const FORMAT: u32 = 1;
 
@@ -118,6 +122,17 @@ CREATE TABLE IF NOT EXISTS imports (
     item_id   TEXT NOT NULL,
     PRIMARY KEY (source, source_id)
 );
+-- Sync: per item, whether it has changes not yet uploaded, and the last
+-- version both this device and the sync target agreed on (the merge base).
+CREATE TABLE IF NOT EXISTS sync_items (
+    item_id TEXT PRIMARY KEY,
+    dirty   INTEGER NOT NULL DEFAULT 1,
+    base    TEXT
+);
+-- Items deleted for good here that other devices still need to hear about.
+CREATE TABLE IF NOT EXISTS sync_purges (item_id TEXT PRIMARY KEY);
+-- Attachments already on the sync target.
+CREATE TABLE IF NOT EXISTS sync_blobs (hash TEXT PRIMARY KEY);
 ";
 
 impl Vault {
@@ -146,7 +161,9 @@ impl Vault {
         let db = open_db(&dir.join(DB_FILE), &master)?;
         db.execute_batch(SCHEMA)?;
         restrict_db_files(&dir)?;
-        Ok(Vault { dir, vault_id: header.vault_id, master, db, clock: Hlc::default() })
+        let vault = Vault { dir, vault_id: header.vault_id, master, db, clock: Hlc::default() };
+        vault.init_sync()?;
+        Ok(vault)
     }
 
     /// Opens an existing vault. A wrong password gives [`Error::Decrypt`].
@@ -201,6 +218,7 @@ impl Vault {
             .unwrap_or_default();
         let mut vault = Vault { dir, vault_id, master, db, clock };
         vault.migrate_import_folders()?;
+        vault.init_sync()?;
         Ok(vault)
     }
 
@@ -262,7 +280,7 @@ impl Vault {
     fn save_folders(&self, mut list: Vec<String>) -> Result<()> {
         list.sort();
         list.dedup();
-        self.meta_set("note-folders", &serde_json::to_string(&list)?)
+        self.meta_set_synced("note-folders", &serde_json::to_string(&list)?)
     }
 
     /// Every note folder (made on purpose, or holding notes, plus their
@@ -341,7 +359,7 @@ impl Vault {
     fn save_task_lists(&self, mut list: Vec<String>) -> Result<()> {
         list.sort_by_key(|s| s.to_lowercase());
         list.dedup();
-        self.meta_set("task-lists", &serde_json::to_string(&list)?)
+        self.meta_set_synced("task-lists", &serde_json::to_string(&list)?)
     }
 
     /// Every task list (made on purpose, or holding tasks), sorted by name,
@@ -455,6 +473,7 @@ impl Vault {
         };
         header.slots.push(slot.clone());
         write_private(&self.dir.join(VAULT_FILE), serde_json::to_vec_pretty(&header)?.as_slice())?;
+        self.meta_set(HEADER_DIRTY, "1")?;
         Ok(slot)
     }
 
@@ -469,7 +488,8 @@ impl Vault {
         if header.slots.len() == before {
             return Err(Error::NotFound);
         }
-        write_private(&self.dir.join(VAULT_FILE), serde_json::to_vec_pretty(&header)?.as_slice())
+        write_private(&self.dir.join(VAULT_FILE), serde_json::to_vec_pretty(&header)?.as_slice())?;
+        self.meta_set(HEADER_DIRTY, "1")
     }
 
     /// Re-wraps the master key under a new password. Data is not re-encrypted
@@ -490,7 +510,8 @@ impl Vault {
             master: WrappedKey::wrap(&self.master, normalized.as_bytes(), KdfParams::new_random())?,
             slots,
         };
-        write_private(&self.dir.join(VAULT_FILE), serde_json::to_vec_pretty(&header)?.as_slice())
+        write_private(&self.dir.join(VAULT_FILE), serde_json::to_vec_pretty(&header)?.as_slice())?;
+        self.meta_set(HEADER_DIRTY, "1")
     }
 
     pub fn vault_id(&self) -> Uuid {
@@ -510,7 +531,7 @@ impl Vault {
     /// Inserts or replaces an item, stamping `updated` and refreshing its links.
     pub fn put(&mut self, item: &mut Item) -> Result<()> {
         item.updated = self.next_hlc();
-        self.write(item, None)
+        self.write(item, None, true)
     }
 
     /// Stores an item from an importer, keeping its original `created` and
@@ -523,7 +544,7 @@ impl Vault {
         if item.updated.millis == 0 {
             item.updated = self.next_hlc();
         }
-        self.write(item, Some((source, source_id)))?;
+        self.write(item, Some((source, source_id)), true)?;
         Ok(true)
     }
 
@@ -542,7 +563,8 @@ impl Vault {
         Ok(id.and_then(|s| Uuid::parse_str(&s).ok()))
     }
 
-    fn write(&mut self, item: &Item, import: Option<(&str, &str)>) -> Result<()> {
+    /// `dirty`: a local change to upload (false when storing what sync brought in).
+    fn write(&mut self, item: &Item, import: Option<(&str, &str)>, dirty: bool) -> Result<()> {
         let json = serde_json::to_string(item)?;
         let tx = self.db.transaction()?;
         tx.execute(
@@ -559,6 +581,15 @@ impl Vault {
                 json
             ],
         )?;
+        if dirty {
+            tx.execute(
+                "INSERT INTO sync_items (item_id, dirty) VALUES (?1, 1)
+                 ON CONFLICT(item_id) DO UPDATE SET dirty = 1",
+                [item.id.to_string()],
+            )?;
+        } else {
+            tx.execute("INSERT OR IGNORE INTO sync_items (item_id, dirty) VALUES (?1, 0)", [item.id.to_string()])?;
+        }
         if let Some((source, source_id)) = import {
             tx.execute(
                 "INSERT OR REPLACE INTO imports (source, source_id, item_id) VALUES (?1, ?2, ?3)",
@@ -711,15 +742,20 @@ impl Vault {
     /// left for a later garbage-collection pass.
     pub fn purge(&mut self, id: Uuid) -> Result<()> {
         for s in self.task_descendants(id)? {
-            self.purge_one(s.id)?;
+            self.purge_one(s.id, true)?;
         }
-        self.purge_one(id)
+        self.purge_one(id, true)
     }
 
-    fn purge_one(&mut self, id: Uuid) -> Result<()> {
+    /// `tell_others`: record it so sync deletes it on other devices too.
+    fn purge_one(&mut self, id: Uuid, tell_others: bool) -> Result<()> {
         let tx = self.db.transaction()?;
         tx.execute("DELETE FROM links WHERE src = ?1", [id.to_string()])?;
         tx.execute("DELETE FROM items WHERE id = ?1", [id.to_string()])?;
+        tx.execute("DELETE FROM sync_items WHERE item_id = ?1", [id.to_string()])?;
+        if tell_others {
+            tx.execute("INSERT OR IGNORE INTO sync_purges (item_id) VALUES (?1)", [id.to_string()])?;
+        }
         tx.commit()?;
         Ok(())
     }
@@ -741,6 +777,331 @@ impl Vault {
         )?;
         let rows = stmt.query_map([id.to_string()], |r| r.get::<_, String>(0))?;
         rows.map(|j| Ok(serde_json::from_str(&j?)?)).collect()
+    }
+}
+
+// ───────────────────────────── sync ─────────────────────────────
+
+/// What applying one remote record did.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Applied {
+    /// Something visible changed here.
+    pub changed: bool,
+    /// A conflict copy was made.
+    pub conflict: bool,
+}
+
+impl Vault {
+    fn init_sync(&self) -> Result<()> {
+        if self.meta_get("device-id")?.is_none() {
+            self.meta_set("device-id", &Uuid::now_v7().to_string())?;
+        }
+        // Items from before sync existed: all still to upload.
+        self.db.execute("INSERT OR IGNORE INTO sync_items (item_id, dirty) SELECT id, 1 FROM items", [])?;
+        Ok(())
+    }
+
+    /// This device's id (each copy of the vault has its own).
+    pub fn device_id(&self) -> Uuid {
+        self.meta_get("device-id").ok().flatten().and_then(|s| Uuid::parse_str(&s).ok()).unwrap_or_default()
+    }
+
+    /// Sync engine state (cursors, settings), kept encrypted with the vault.
+    pub fn sync_state(&self, key: &str) -> Result<Option<String>> {
+        self.meta_get(&format!("sync/state/{key}"))
+    }
+
+    pub fn set_sync_state(&self, key: &str, value: &str) -> Result<()> {
+        self.meta_set(&format!("sync/state/{key}"), value)
+    }
+
+    fn meta_set_synced(&self, key: &str, value: &str) -> Result<()> {
+        self.meta_set(key, value)?;
+        let prev: Hlc = self.meta_get(&format!("sync/meta-hlc/{key}"))?.and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default();
+        self.meta_set(&format!("sync/meta-hlc/{key}"), &serde_json::to_string(&prev.tick(Hlc::now_millis()))?)?;
+        self.meta_set(&format!("sync/meta-dirty/{key}"), "1")
+    }
+
+    /// The vault header (wrapped master key + key slots). The sync target
+    /// keeps a copy so a new device can sign in with the password.
+    pub fn header_bytes(&self) -> Result<Vec<u8>> {
+        Ok(std::fs::read(self.dir.join(VAULT_FILE))?)
+    }
+
+    /// True when the password or security keys changed since the header was
+    /// last uploaded (or it never was).
+    pub fn header_dirty(&self) -> Result<bool> {
+        Ok(self.meta_get(HEADER_DIRTY)?.as_deref() != Some("0"))
+    }
+
+    pub fn header_uploaded(&self) -> Result<()> {
+        self.meta_set(HEADER_DIRTY, "0")
+    }
+
+    /// The vault id inside a header, or an error if it isn't one.
+    pub fn header_vault_id(bytes: &[u8]) -> Result<Uuid> {
+        let h: VaultHeader = serde_json::from_slice(bytes)?;
+        if h.format != FORMAT {
+            return Err(Error::UnsupportedVersion(h.format as u8));
+        }
+        Ok(h.vault_id)
+    }
+
+    /// Joining from another device: writes the header fetched from the sync
+    /// target into an empty `dir`. Then [`Vault::open`] (or a security key)
+    /// unlocks it and creates the local database, which sync fills.
+    pub fn adopt_header(dir: impl AsRef<Path>, bytes: &[u8]) -> Result<Uuid> {
+        let dir = dir.as_ref();
+        let id = Self::header_vault_id(bytes)?;
+        std::fs::create_dir_all(dir)?;
+        if dir.join(VAULT_FILE).exists() || dir.join(DB_FILE).exists() {
+            return Err(Error::VaultExists(dir.display().to_string()));
+        }
+        restrict_dir(dir)?;
+        write_private(&dir.join(VAULT_FILE), bytes)?;
+        Ok(id)
+    }
+
+    /// Everything waiting to be uploaded: changed items, changed synced
+    /// settings, and purges.
+    pub fn sync_pending(&self) -> Result<Vec<Record>> {
+        let mut out = Vec::new();
+        {
+            let mut stmt = self.db.prepare(
+                "SELECT i.json FROM sync_items s JOIN items i ON i.id = s.item_id
+                 WHERE s.dirty = 1 ORDER BY i.updated_ms, i.updated_c",
+            )?;
+            let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+            for j in rows {
+                out.push(Record::Item { item: Box::new(serde_json::from_str(&j?)?) });
+            }
+        }
+        for key in SYNCED_META {
+            if self.meta_get(&format!("sync/meta-dirty/{key}"))?.as_deref() == Some("1") {
+                let value = self.meta_get(key)?.and_then(|j| serde_json::from_str(&j).ok()).unwrap_or(serde_json::json!([]));
+                let hlc = self.meta_get(&format!("sync/meta-hlc/{key}"))?.and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default();
+                out.push(Record::Meta { key: key.to_string(), value, hlc });
+            }
+        }
+        let mut stmt = self.db.prepare("SELECT item_id FROM sync_purges")?;
+        let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+        for id in rows {
+            if let Ok(id) = Uuid::parse_str(&id?) {
+                out.push(Record::Purge { id });
+            }
+        }
+        Ok(out)
+    }
+
+    /// After `sent` reached the sync target: they become the merge base, and
+    /// stop being pending unless they changed again meanwhile.
+    pub fn sync_done(&mut self, sent: &[Record]) -> Result<()> {
+        for r in sent {
+            match r {
+                Record::Item { item } => {
+                    let unchanged = self.get(item.id).map(|cur| cur.updated == item.updated).unwrap_or(false);
+                    self.db.execute(
+                        "UPDATE sync_items SET base = ?2, dirty = CASE WHEN ?3 THEN 0 ELSE dirty END WHERE item_id = ?1",
+                        params![item.id.to_string(), serde_json::to_string(item)?, unchanged],
+                    )?;
+                }
+                Record::Meta { key, value, hlc } => {
+                    let cur: Hlc = self.meta_get(&format!("sync/meta-hlc/{key}"))?.and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default();
+                    if cur == *hlc {
+                        self.meta_set(&format!("sync/meta-dirty/{key}"), "0")?;
+                    }
+                    self.meta_set(&format!("sync/meta-base/{key}"), &value.to_string())?;
+                }
+                Record::Purge { id } => {
+                    self.db.execute("DELETE FROM sync_purges WHERE item_id = ?1", [id.to_string()])?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn sync_key(&self) -> Key {
+        self.master.subkey("sync/v1/records")
+    }
+
+    fn record_aad(&self) -> Vec<u8> {
+        format!("pim/v1/sync-record/{}", self.vault_id).into_bytes()
+    }
+
+    /// Encrypts a record for upload, stamped with this device's id.
+    pub fn seal_record(&self, record: &Record) -> Result<Vec<u8>> {
+        let env = Envelope { v: ENVELOPE_VERSION, device: self.device_id(), record: record.clone() };
+        let json = Zeroizing::new(serde_json::to_vec(&env)?);
+        Ok(crypto::seal(&self.sync_key(), &self.record_aad(), &json))
+    }
+
+    /// Decrypts a downloaded record. Fails if it was altered or belongs to
+    /// another vault.
+    pub fn open_record(&self, sealed: &[u8]) -> Result<Envelope> {
+        let json = Zeroizing::new(crypto::open(&self.sync_key(), &self.record_aad(), sealed)?);
+        let env: Envelope = serde_json::from_slice(&json)?;
+        if env.v > ENVELOPE_VERSION {
+            return Err(Error::UnsupportedVersion(env.v as u8));
+        }
+        Ok(env)
+    }
+
+    fn sync_base(&self, id: Uuid) -> Result<Option<Item>> {
+        let j: Option<Option<String>> =
+            self.db.query_row("SELECT base FROM sync_items WHERE item_id = ?1", [id.to_string()], |r| r.get(0)).optional()?;
+        Ok(j.flatten().and_then(|j| serde_json::from_str(&j).ok()))
+    }
+
+    fn set_sync_base(&self, item: &Item, clear_dirty: bool) -> Result<()> {
+        self.db.execute(
+            "INSERT INTO sync_items (item_id, dirty, base) VALUES (?1, 0, ?2)
+             ON CONFLICT(item_id) DO UPDATE SET base = excluded.base,
+               dirty = CASE WHEN ?3 THEN 0 ELSE sync_items.dirty END",
+            params![item.id.to_string(), serde_json::to_string(item)?, clear_dirty],
+        )?;
+        Ok(())
+    }
+
+    /// Merges a record another device wrote into this vault.
+    pub fn apply_remote(&mut self, env: Envelope) -> Result<Applied> {
+        let me = self.device_id();
+        if env.device == me {
+            return Ok(Applied::default());
+        }
+        match env.record {
+            Record::Item { item: remote } => {
+                let remote = *remote;
+                self.clock = self.clock.observe(remote.updated, Hlc::now_millis());
+                let purged: bool = self
+                    .db
+                    .query_row("SELECT 1 FROM sync_purges WHERE item_id = ?1", [remote.id.to_string()], |_| Ok(true))
+                    .optional()?
+                    .unwrap_or(false);
+                if purged {
+                    return Ok(Applied::default());
+                }
+                let local = match self.get(remote.id) {
+                    Ok(i) => Some(i),
+                    Err(Error::NotFound) => None,
+                    Err(e) => return Err(e),
+                };
+                match local {
+                    None => {
+                        self.write(&remote, None, false)?;
+                        self.set_sync_base(&remote, true)?;
+                        Ok(Applied { changed: true, conflict: false })
+                    }
+                    Some(l) if l == remote => {
+                        self.set_sync_base(&remote, true)?;
+                        Ok(Applied::default())
+                    }
+                    Some(l) => {
+                        let base = self.sync_base(remote.id)?;
+                        let m = merge_items(base.as_ref(), &l, me, &remote, env.device);
+                        let mut conflict = false;
+                        if let Some(c) = &m.conflict {
+                            if matches!(self.get(c.id), Err(Error::NotFound)) {
+                                self.write(c, None, true)?;
+                                conflict = true;
+                            }
+                        }
+                        let same_as_remote = m.item == remote;
+                        self.write(&m.item, None, !same_as_remote)?;
+                        self.set_sync_base(&remote, same_as_remote)?;
+                        Ok(Applied { changed: m.item != l, conflict })
+                    }
+                }
+            }
+            Record::Meta { key, value, hlc } => {
+                if !SYNCED_META.contains(&key.as_str()) {
+                    return Ok(Applied::default());
+                }
+                let local: serde_json::Value = self.meta_get(&key)?.and_then(|j| serde_json::from_str(&j).ok()).unwrap_or(serde_json::json!([]));
+                let base: Option<serde_json::Value> = self.meta_get(&format!("sync/meta-base/{key}"))?.and_then(|j| serde_json::from_str(&j).ok());
+                let strings = |v: &serde_json::Value| -> Vec<String> { serde_json::from_value(v.clone()).unwrap_or_default() };
+                let merged = merge_set(base.as_ref().map(strings).as_deref(), &strings(&local), &strings(&value));
+                let merged_v = serde_json::to_value(&merged)?;
+                self.meta_set(&key, &merged_v.to_string())?;
+                self.meta_set(&format!("sync/meta-base/{key}"), &value.to_string())?;
+                let mut sorted_remote = strings(&value);
+                sorted_remote.sort();
+                let mut sorted_merged = merged.clone();
+                sorted_merged.sort();
+                if sorted_merged != sorted_remote {
+                    let cur: Hlc = self.meta_get(&format!("sync/meta-hlc/{key}"))?.and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default();
+                    self.meta_set(&format!("sync/meta-hlc/{key}"), &serde_json::to_string(&cur.max(hlc).tick(Hlc::now_millis()))?)?;
+                    self.meta_set(&format!("sync/meta-dirty/{key}"), "1")?;
+                } else {
+                    self.meta_set(&format!("sync/meta-dirty/{key}"), "0")?;
+                }
+                Ok(Applied { changed: merged_v != local, conflict: false })
+            }
+            Record::Purge { id } => {
+                let existed = self.get(id).is_ok();
+                if existed {
+                    self.purge_one(id, false)?;
+                }
+                Ok(Applied { changed: existed, conflict: false })
+            }
+        }
+    }
+
+    // ── attachments over sync ──
+
+    /// Attachments an item's body refers to.
+    pub fn blobs_of(item: &Item) -> Vec<BlobRef> {
+        let mut out: Vec<BlobRef> = Vec::new();
+        for b in &item.body.blocks {
+            if let Block::Image { blob, .. } | Block::File { blob, .. } = b {
+                if !out.contains(blob) {
+                    out.push(blob.clone());
+                }
+            }
+        }
+        out
+    }
+
+    /// The name an attachment has on the sync target: a keyed hash, so the
+    /// target can't tell which file it is from the plaintext hash.
+    pub fn blob_remote_name(&self, blob: &BlobRef) -> String {
+        let key = self.master.subkey("sync/v1/blob-name");
+        blake3::keyed_hash(key.as_bytes(), blob.0.as_bytes()).to_hex().to_string()
+    }
+
+    pub fn has_blob(&self, blob: &BlobRef) -> bool {
+        is_hash(&blob.0) && self.blob_path(&blob.0).exists()
+    }
+
+    /// The attachment exactly as stored (already encrypted).
+    pub fn blob_sealed(&self, blob: &BlobRef) -> Result<Vec<u8>> {
+        if !self.has_blob(blob) {
+            return Err(Error::NotFound);
+        }
+        Ok(std::fs::read(self.blob_path(&blob.0))?)
+    }
+
+    /// Stores an attachment downloaded from the sync target after checking
+    /// it decrypts to the expected content.
+    pub fn put_sealed_blob(&mut self, blob: &BlobRef, sealed: &[u8]) -> Result<()> {
+        if !is_hash(&blob.0) {
+            return Err(Error::NotFound);
+        }
+        let data = Zeroizing::new(crypto::open(&self.master.subkey("blob"), blob_aad(&blob.0).as_bytes(), sealed)?);
+        if blake3::hash(&data).to_hex().as_str() != blob.0 {
+            return Err(Error::Decrypt);
+        }
+        let path = self.blob_path(&blob.0);
+        std::fs::create_dir_all(path.parent().expect("blob path has a parent"))?;
+        write_private(&path, sealed)
+    }
+
+    pub fn blob_uploaded(&self, blob: &BlobRef) -> Result<bool> {
+        Ok(self.db.query_row("SELECT 1 FROM sync_blobs WHERE hash = ?1", [&blob.0], |_| Ok(true)).optional()?.unwrap_or(false))
+    }
+
+    pub fn mark_blob_uploaded(&self, blob: &BlobRef) -> Result<()> {
+        self.db.execute("INSERT OR IGNORE INTO sync_blobs (hash) VALUES (?1)", [&blob.0])?;
+        Ok(())
     }
 }
 
@@ -815,7 +1176,7 @@ fn write_private(path: &Path, data: &[u8]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{Block, Marks, Span};
+    use crate::model::{Block, Marks, RichDoc, Span};
 
     fn tmpdir(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("pim-test-{name}-{}", Uuid::now_v7()));
@@ -825,6 +1186,117 @@ mod tests {
 
     fn new_vault(dir: &Path) -> Vault {
         Vault::create_with_kdf(dir, "test-password", KdfParams::insecure_for_tests()).unwrap()
+    }
+
+    /// A second device: joins with the header, like signing in from a new machine.
+    fn second_device(a: &Vault, name: &str) -> Vault {
+        let d = tmpdir(name);
+        Vault::adopt_header(&d, &a.header_bytes().unwrap()).unwrap();
+        Vault::open(&d, "test-password").unwrap()
+    }
+
+    /// Uploads everything pending on `from` and applies it on `to`.
+    fn exchange(from: &mut Vault, to: &mut Vault) -> Vec<Applied> {
+        let pending = from.sync_pending().unwrap();
+        let mut out = Vec::new();
+        for r in &pending {
+            let sealed = from.seal_record(r).unwrap();
+            out.push(to.apply_remote(to.open_record(&sealed).unwrap()).unwrap());
+        }
+        from.sync_done(&pending).unwrap();
+        out
+    }
+
+    #[test]
+    fn sync_two_devices() {
+        let mut a = new_vault(&tmpdir("sync-a"));
+        let mut b = second_device(&a, "sync-b");
+        assert_ne!(a.device_id(), b.device_id());
+        assert_eq!(a.vault_id(), b.vault_id());
+
+        // A writes a note; B receives it.
+        let mut n = Item::new(Section::Note, "Groceries");
+        n.body = RichDoc { blocks: vec![Block::Paragraph { content: vec![Span::plain("milk")] }] };
+        a.put(&mut n).unwrap();
+        a.add_task_list("Errands").unwrap();
+        exchange(&mut a, &mut b);
+        assert_eq!(b.get(n.id).unwrap().title, "Groceries");
+        assert!(b.task_lists().unwrap().iter().any(|l| l.0 == "Errands"));
+        // Nothing pending on B: what it received isn't a local change.
+        assert!(b.sync_pending().unwrap().is_empty(), "{:?}", b.sync_pending().unwrap());
+        assert!(a.sync_pending().unwrap().is_empty());
+
+        // Both edit different fields offline, then sync both ways.
+        let mut na = a.get(n.id).unwrap();
+        na.title = "Groceries for Sunday".into();
+        a.put(&mut na).unwrap();
+        let mut nb = b.get(n.id).unwrap();
+        nb.tags = vec!["home".into()];
+        b.put(&mut nb).unwrap();
+        exchange(&mut a, &mut b);
+        exchange(&mut b, &mut a);
+        exchange(&mut a, &mut b);
+        let (fa, fb) = (a.get(n.id).unwrap(), b.get(n.id).unwrap());
+        assert_eq!(fa, fb, "both devices end up identical");
+        assert_eq!(fa.title, "Groceries for Sunday");
+        assert_eq!(fa.tags, ["home"]);
+
+        // Both change the text: the later wins, the other is a conflict copy on both.
+        let mut na = a.get(n.id).unwrap();
+        na.body = RichDoc { blocks: vec![Block::Paragraph { content: vec![Span::plain("milk, eggs")] }] };
+        a.put(&mut na).unwrap();
+        let mut nb = b.get(n.id).unwrap();
+        nb.body = RichDoc { blocks: vec![Block::Paragraph { content: vec![Span::plain("milk, bread")] }] };
+        b.put(&mut nb).unwrap();
+        let got = exchange(&mut a, &mut b);
+        assert!(got.iter().any(|g| g.conflict), "B sees both changed the text: {got:?}");
+        exchange(&mut b, &mut a);
+        exchange(&mut a, &mut b);
+        exchange(&mut b, &mut a);
+        let notes_a = a.list(Section::Note, false).unwrap();
+        let notes_b = b.list(Section::Note, false).unwrap();
+        assert_eq!(notes_a.len(), 2, "original + one conflict copy");
+        assert_eq!(notes_b.len(), 2, "the same copy on both, not two");
+        assert_eq!(a.get(n.id).unwrap().body.plain_text().trim(), "milk, bread");
+        assert_eq!(a.get(n.id).unwrap(), b.get(n.id).unwrap());
+
+        // Trash, then empty trash on A: gone on B too.
+        a.delete(n.id).unwrap();
+        exchange(&mut a, &mut b);
+        assert!(b.get(n.id).unwrap().deleted);
+        a.purge(n.id).unwrap();
+        exchange(&mut a, &mut b);
+        assert!(matches!(b.get(n.id), Err(Error::NotFound)));
+        assert!(a.sync_pending().unwrap().is_empty());
+    }
+
+    #[test]
+    fn sync_records_and_blobs_are_sealed() {
+        let mut a = new_vault(&tmpdir("seal-a"));
+        let mut b = second_device(&a, "seal-b");
+        let mut n = Item::new(Section::Note, "Secret title");
+        let img = a.put_blob(b"picture bytes").unwrap();
+        n.body = RichDoc { blocks: vec![Block::Image { blob: img.clone(), alt: String::new(), width: None }] };
+        a.put(&mut n).unwrap();
+        let sealed = a.seal_record(&Record::Item { item: Box::new(n.clone()) }).unwrap();
+        assert!(!String::from_utf8_lossy(&sealed).contains("Secret"), "ciphertext only");
+        // Another vault can't read it.
+        let other = new_vault(&tmpdir("seal-other"));
+        assert!(matches!(other.open_record(&sealed), Err(Error::Decrypt)));
+        // Attachment: names on the target hide the plaintext hash; B checks content.
+        assert_eq!(Vault::blobs_of(&n), std::slice::from_ref(&img));
+        assert_ne!(a.blob_remote_name(&img), img.0);
+        assert_eq!(a.blob_remote_name(&img), b.blob_remote_name(&img));
+        let bytes = a.blob_sealed(&img).unwrap();
+        assert!(!b.has_blob(&img));
+        assert!(b.put_sealed_blob(&BlobRef("0".repeat(64)), &bytes).is_err(), "wrong hash refused");
+        b.put_sealed_blob(&img, &bytes).unwrap();
+        assert_eq!(b.get_blob(&img).unwrap(), b"picture bytes");
+        // Header: a password change marks it for upload.
+        a.header_uploaded().unwrap();
+        assert!(!a.header_dirty().unwrap());
+        a.change_password("another-long-password-9").unwrap();
+        assert!(a.header_dirty().unwrap());
     }
 
     #[test]

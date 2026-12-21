@@ -15,6 +15,7 @@ pub mod markdown;
 pub mod model;
 pub mod password;
 pub mod store;
+pub mod sync;
 pub mod tasks;
 
 pub use error::{Error, Result};

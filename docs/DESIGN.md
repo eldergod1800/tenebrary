@@ -235,6 +235,24 @@ Metadata hardening (later): pad blob sizes to buckets; batch uploads.
 
 ## 5. Sync
 
+**Decided 2026-12-21 (first version):**
+
+- **Merge = "keep both".** Each item syncs as whole encrypted *versions*
+  stamped with an HLC and device id. Fields merge last-writer-wins per
+  field (HLC order, device id breaks ties), habit check-ins per date, tags
+  as a set. If two devices changed the **same item's body** since they last
+  agreed, the later one wins and the other body is saved as a **conflict
+  copy** (a new item, "… (conflict from <device>)") so nothing is lost.
+  Per-character Automerge merging (below) stays the long-term goal; the
+  version format is versioned so it can be added later.
+- **First target = pim-server** (Docker on the owner's server, tailnet-only),
+  plus a plain-folder backend for tests.
+- **New devices sign in with the vault password** (or YubiKey): they fetch
+  the vault header (key slots) from the server and unwrap the master key
+  locally. QR/approve-from-another-device pairing comes with Android.
+
+The original long-term design:
+
 - Each item is an Automerge document. Local edits produce **changes**;
   changes are batched, encrypted (item key), and uploaded as immutable
   **change blobs** named by `<item id>/<hash>`.
