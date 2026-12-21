@@ -1,0 +1,232 @@
+//! pim-server as sync target, over HTTPS (plain HTTP only to this machine).
+
+use std::sync::Mutex;
+use std::time::Duration;
+
+use base64::Engine;
+use pim_core::crypto::{server_auth_key, KdfParams};
+use serde_json::json;
+use ureq::Agent;
+use uuid::Uuid;
+
+use crate::{Error, Result, Target};
+
+const MAX_DOWNLOAD: u64 = 80 << 20;
+
+pub struct HttpTarget {
+    base: String,
+    account: String,
+    token: Mutex<Option<String>>,
+    agent: Agent,
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+impl HttpTarget {
+    /// `base` like `https://pim.example.ts.net`. Plain `http://` is refused
+    /// except for localhost.
+    pub fn new(base: &str, account: &str) -> Result<HttpTarget> {
+        let base = base.trim().trim_end_matches('/').to_string();
+        let local = ["http://localhost", "http://127.0.0.1", "http://[::1]"].iter().any(|p| {
+            base.strip_prefix(p).is_some_and(|rest| rest.is_empty() || rest.starts_with(':') || rest.starts_with('/'))
+        });
+        if !base.starts_with("https://") && !local {
+            return Err(Error::Target("the server address must start with https://".into()));
+        }
+        let account = account.trim().to_string();
+        if account.is_empty() {
+            return Err(Error::Target("enter an account name".into()));
+        }
+        let config = Agent::config_builder()
+            .http_status_as_error(false)
+            .timeout_global(Some(Duration::from_secs(120)))
+            .timeout_connect(Some(Duration::from_secs(15)))
+            .build();
+        Ok(HttpTarget { base, account, token: Mutex::new(None), agent: config.into() })
+    }
+
+    pub fn with_token(base: &str, account: &str, token: &str) -> Result<HttpTarget> {
+        let t = Self::new(base, account)?;
+        *t.token.lock().unwrap() = Some(token.to_string());
+        Ok(t)
+    }
+
+    /// The session token (keep it encrypted; it's a password-equivalent for
+    /// the server, not for your data).
+    pub fn token(&self) -> Option<String> {
+        self.token.lock().unwrap().clone()
+    }
+
+    fn url(&self, path: &str) -> String {
+        format!("{}{path}", self.base)
+    }
+
+    fn bearer(&self) -> Result<String> {
+        self.token().map(|t| format!("Bearer {t}")).ok_or(Error::Unauthorized)
+    }
+
+    /// First device: creates the server account with an invite code, using
+    /// the vault password (only a derived key is sent).
+    pub fn register(&self, invite: &str, password: &str) -> Result<()> {
+        let kdf = KdfParams::new_random();
+        let key = server_auth_key(password, &kdf)?;
+        let body = json!({ "account": self.account, "invite": invite.trim(), "kdf": kdf, "auth_key": hex(&key) });
+        let mut res = self.agent.post(&self.url("/v1/register")).send_json(&body).map_err(net)?;
+        match res.status().as_u16() {
+            200 => self.take_token(&mut res),
+            403 => Err(Error::Target("that invite code isn't valid for this account (or was already used)".into())),
+            _ => Err(status_error(&mut res)),
+        }
+    }
+
+    /// Other devices: sign in with the vault password.
+    pub fn sign_in(&self, password: &str) -> Result<()> {
+        let mut res = self.agent.get(&self.url("/v1/kdf")).query("account", &self.account).call().map_err(net)?;
+        if res.status() != 200 {
+            return Err(status_error(&mut res));
+        }
+        let kdf: KdfParams = res.body_mut().read_json().map_err(net)?;
+        let key = server_auth_key(password, &kdf)?;
+        let body = json!({ "account": self.account, "auth_key": hex(&key) });
+        let mut res = self.agent.post(&self.url("/v1/login")).send_json(&body).map_err(net)?;
+        match res.status().as_u16() {
+            200 => self.take_token(&mut res),
+            401 => Err(Error::Unauthorized),
+            _ => Err(status_error(&mut res)),
+        }
+    }
+
+    /// After changing the vault password: the server account follows.
+    pub fn change_password(&self, new_password: &str) -> Result<()> {
+        let kdf = KdfParams::new_random();
+        let key = server_auth_key(new_password, &kdf)?;
+        let body = json!({ "kdf": kdf, "auth_key": hex(&key) });
+        let mut res = self.agent.post(&self.url("/v1/auth")).header("Authorization", &self.bearer()?).send_json(&body).map_err(net)?;
+        self.expect_ok(&mut res)
+    }
+
+    pub fn sign_out(&self) -> Result<()> {
+        if let Ok(b) = self.bearer() {
+            let _ = self.agent.post(&self.url("/v1/logout")).header("Authorization", &b).send_empty();
+        }
+        *self.token.lock().unwrap() = None;
+        Ok(())
+    }
+
+    fn take_token(&self, res: &mut ureq::http::Response<ureq::Body>) -> Result<()> {
+        let v: serde_json::Value = res.body_mut().read_json().map_err(net)?;
+        let t = v["token"].as_str().ok_or_else(|| Error::Target("server sent no token".into()))?;
+        *self.token.lock().unwrap() = Some(t.to_string());
+        Ok(())
+    }
+
+    fn expect_ok(&self, res: &mut ureq::http::Response<ureq::Body>) -> Result<()> {
+        match res.status().as_u16() {
+            200..=299 => Ok(()),
+            401 => Err(Error::Unauthorized),
+            _ => Err(status_error(res)),
+        }
+    }
+
+    fn get_bytes(&self, path: &str) -> Result<Option<Vec<u8>>> {
+        let mut res = self.agent.get(&self.url(path)).header("Authorization", &self.bearer()?).call().map_err(net)?;
+        match res.status().as_u16() {
+            200 => Ok(Some(res.body_mut().with_config().limit(MAX_DOWNLOAD).read_to_vec().map_err(net)?)),
+            404 => Ok(None),
+            401 => Err(Error::Unauthorized),
+            _ => Err(status_error(&mut res)),
+        }
+    }
+
+    fn put_bytes(&self, path: &str, bytes: &[u8]) -> Result<u16> {
+        let mut res = self
+            .agent
+            .put(&self.url(path))
+            .header("Authorization", &self.bearer()?)
+            .header("Content-Type", "application/octet-stream")
+            .send(bytes)
+            .map_err(net)?;
+        match res.status().as_u16() {
+            s @ (200..=299 | 409) => Ok(s),
+            401 => Err(Error::Unauthorized),
+            _ => Err(status_error(&mut res)),
+        }
+    }
+}
+
+fn net(e: ureq::Error) -> Error {
+    Error::Target(format!("can't reach the server: {e}"))
+}
+
+fn status_error(res: &mut ureq::http::Response<ureq::Body>) -> Error {
+    let status = res.status();
+    let msg = res
+        .body_mut()
+        .read_json::<serde_json::Value>()
+        .ok()
+        .and_then(|v| v["error"].as_str().map(str::to_string))
+        .unwrap_or_else(|| status.canonical_reason().unwrap_or("error").to_string());
+    Error::Target(format!("server: {msg} ({})", status.as_u16()))
+}
+
+impl Target for HttpTarget {
+    fn id(&self) -> String {
+        format!("server:{}/{}", self.base, self.account)
+    }
+
+    fn get_header(&self) -> Result<Option<Vec<u8>>> {
+        self.get_bytes("/v1/header")
+    }
+
+    fn put_header(&self, bytes: &[u8]) -> Result<()> {
+        match self.put_bytes("/v1/header", bytes)? {
+            409 => Err(Error::WrongVault),
+            _ => Ok(()),
+        }
+    }
+
+    fn devices(&self) -> Result<Vec<Uuid>> {
+        let bytes = self.get_bytes("/v1/devices")?.unwrap_or_default();
+        serde_json::from_slice(&bytes).map_err(|e| Error::Target(format!("bad device list: {e}")))
+    }
+
+    fn read_log(&self, device: Uuid, after: u64, limit: usize) -> Result<Vec<(u64, Vec<u8>)>> {
+        let bytes = self.get_bytes(&format!("/v1/log/{device}?after={after}&limit={limit}"))?.unwrap_or_default();
+        let v: serde_json::Value = serde_json::from_slice(&bytes).map_err(|e| Error::Target(format!("bad log: {e}")))?;
+        let b64 = base64::engine::general_purpose::STANDARD;
+        let mut out = Vec::new();
+        for r in v["records"].as_array().into_iter().flatten() {
+            let seq = r["seq"].as_u64().ok_or_else(|| Error::Target("bad record".into()))?;
+            let data = b64.decode(r["data"].as_str().unwrap_or("")).map_err(|_| Error::Target("bad record".into()))?;
+            out.push((seq, data));
+        }
+        Ok(out)
+    }
+
+    fn append(&self, device: Uuid, seq: u64, bytes: &[u8]) -> Result<()> {
+        match self.put_bytes(&format!("/v1/log/{device}/{seq}"), bytes)? {
+            409 => Err(Error::Exists),
+            _ => Ok(()),
+        }
+    }
+
+    fn has_blob(&self, name: &str) -> Result<bool> {
+        let res = self.agent.head(&self.url(&format!("/v1/blobs/{name}"))).header("Authorization", &self.bearer()?).call().map_err(net)?;
+        match res.status().as_u16() {
+            200 => Ok(true),
+            404 => Ok(false),
+            401 => Err(Error::Unauthorized),
+            s => Err(Error::Target(format!("server: {s}"))),
+        }
+    }
+
+    fn put_blob(&self, name: &str, bytes: &[u8]) -> Result<()> {
+        self.put_bytes(&format!("/v1/blobs/{name}"), bytes).map(|_| ())
+    }
+
+    fn get_blob(&self, name: &str) -> Result<Option<Vec<u8>>> {
+        self.get_bytes(&format!("/v1/blobs/{name}"))
+    }
+}

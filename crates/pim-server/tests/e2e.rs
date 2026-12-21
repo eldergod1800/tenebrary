@@ -1,0 +1,115 @@
+//! Two devices syncing through a real pim-server on localhost.
+
+use pim_core::crypto::KdfParams;
+use pim_core::model::{Block, Item, RichDoc, Section, Span};
+use pim_core::store::Vault;
+use pim_sync::{connect, join, sync, Error, HttpTarget};
+use uuid::Uuid;
+
+fn tmp(name: &str) -> std::path::PathBuf {
+    std::env::temp_dir().join(format!("pim-e2e-{name}-{}", Uuid::now_v7()))
+}
+
+/// Starts a server on a free port; returns its URL and storage.
+fn start_server() -> (String, pim_server::db::Store, std::path::PathBuf) {
+    let dir = tmp("server");
+    let store = pim_server::db::Store::open(&dir).unwrap();
+    let app = pim_server::api::router(store.clone());
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        rt.block_on(async move {
+            let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            tx.send(l.local_addr().unwrap()).unwrap();
+            axum::serve(l, app).await.unwrap();
+        });
+    });
+    (format!("http://{}", rx.recv().unwrap()), store, dir)
+}
+
+const PW: &str = "test-password";
+
+#[test]
+fn two_devices_through_the_server() {
+    let (url, store, dir) = start_server();
+    assert!(HttpTarget::new("http://example.com", "me").is_err(), "plain http only for localhost");
+
+    // Device A: register with an invite, connect, sync.
+    let invite = store.invite("me").unwrap();
+    let mut a = Vault::create_with_kdf(tmp("a"), PW, KdfParams::insecure_for_tests()).unwrap();
+    let ta = HttpTarget::new(&url, "me").unwrap();
+    ta.register(&invite, PW).unwrap();
+    connect(&mut a, &ta).unwrap();
+    let mut note = Item::new(Section::Note, "Shopping");
+    let pic = a.put_blob(b"jpeg").unwrap();
+    note.body = RichDoc {
+        blocks: vec![
+            Block::Paragraph { content: vec![Span::plain("eggs")] },
+            Block::Image { blob: pic.clone(), alt: String::new(), width: None },
+        ],
+    };
+    a.put(&mut note).unwrap();
+    let r = sync(&mut a, &ta).unwrap();
+    assert_eq!((r.sent, r.blobs_up), (1, 1), "{r:?}");
+
+    // Device B: wrong password refused; right password signs in and joins.
+    let tb = HttpTarget::new(&url, "me").unwrap();
+    assert!(matches!(tb.sign_in("wrong-password-here"), Err(Error::Unauthorized)));
+    tb.sign_in(PW).unwrap();
+    let dir_b = tmp("b");
+    join(&dir_b, &tb).unwrap();
+    let mut b = Vault::open(&dir_b, PW).unwrap();
+    let r = sync(&mut b, &tb).unwrap();
+    assert_eq!((r.received, r.blobs_down), (1, 1), "{r:?}");
+    assert_eq!(b.get(note.id).unwrap().title, "Shopping");
+    assert_eq!(b.get_blob(&pic).unwrap(), b"jpeg");
+
+    // An edit on B shows up on A; the saved token keeps working.
+    let mut n = b.get(note.id).unwrap();
+    n.title = "Shopping list".into();
+    b.put(&mut n).unwrap();
+    sync(&mut b, &tb).unwrap();
+    let ta2 = HttpTarget::with_token(&url, "me", &ta.token().unwrap()).unwrap();
+    let r = sync(&mut a, &ta2).unwrap();
+    assert_eq!(r.changed, 1);
+    assert_eq!(a.get(note.id).unwrap().title, "Shopping list");
+
+    // Password change on A: server account and header follow; a new
+    // device signs in with the new password only.
+    let new_pw = "the-new-vault-passphrase-7";
+    a.change_password(new_pw).unwrap();
+    ta2.change_password(new_pw).unwrap();
+    sync(&mut a, &ta2).unwrap();
+    assert!(sync(&mut b, &tb).unwrap().header_updated);
+    let tc = HttpTarget::new(&url, "me").unwrap();
+    assert!(tc.sign_in(PW).is_err());
+    tc.sign_in(new_pw).unwrap();
+    let dir_c = tmp("c");
+    join(&dir_c, &tc).unwrap();
+    let mut c = Vault::open(&dir_c, new_pw).unwrap();
+    sync(&mut c, &tc).unwrap();
+    assert_eq!(c.get(note.id).unwrap().title, "Shopping list");
+
+    // Signed out: refused until signing in again.
+    tb.sign_out().unwrap();
+    assert!(matches!(sync(&mut b, &tb), Err(Error::Unauthorized)));
+
+    let accts = store.accounts().unwrap();
+    assert_eq!((accts.len(), accts[0].records, accts[0].blobs), (1, 2, 1));
+
+    // The server holds nothing readable: scan every file it wrote.
+    let mut stack = vec![dir];
+    while let Some(d) = stack.pop() {
+        for e in std::fs::read_dir(&d).unwrap() {
+            let p = e.unwrap().path();
+            if p.is_dir() {
+                stack.push(p);
+                continue;
+            }
+            let bytes = std::fs::read(&p).unwrap();
+            for secret in [&b"Shopping"[..], b"eggs", b"jpeg"] {
+                assert!(!bytes.windows(secret.len()).any(|w| w == secret), "{:?} readable in {}", std::str::from_utf8(secret), p.display());
+            }
+        }
+    }
+}

@@ -11,6 +11,13 @@ uuid = { version = "1", features = ["v7", "serde"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
+base64 = { version = "0.23", optional = true }
+ureq = { version = "3", optional = true, default-features = false, features = ["rustls", "json"] }
+
+[features]
+default = ["http"]
+# Sync with pim-server over HTTPS.
+http = ["dep:ureq", "dep:base64"]
 
 [dev-dependencies]
 pim-core = { path = "../pim-core", features = ["insecure-test-kdf"] }

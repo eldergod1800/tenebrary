@@ -15,8 +15,12 @@
 //! header if the password or security keys changed).
 
 mod folder;
+#[cfg(feature = "http")]
+mod http;
 
 pub use folder::FolderTarget;
+#[cfg(feature = "http")]
+pub use http::HttpTarget;
 
 use pim_core::model::BlobRef;
 use pim_core::store::Vault;

@@ -1,0 +1,23 @@
+[package]
+name = "pim-server"
+description = "pim sync server: stores only encrypted records, attachments and the vault header"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+axum = "0.8"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "fs", "signal", "time"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+base64 = "0.23"
+blake3 = "1"
+rand_core = { version = "0.6", features = ["getrandom"] }
+uuid = { version = "1", features = ["v7", "serde"] }
+
+[dev-dependencies]
+tower = { version = "0.5", features = ["util"] }
+http-body-util = "0.1"
+pim-sync = { path = "../pim-sync" }
+pim-core = { path = "../pim-core", features = ["insecure-test-kdf"] }

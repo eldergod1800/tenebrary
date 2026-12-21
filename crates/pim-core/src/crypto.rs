@@ -152,6 +152,15 @@ impl KdfParams {
     }
 }
 
+/// The key a device signs in to a sync server with, from the vault password
+/// under the server account's own Argon2id settings (a different salt from
+/// the vault's). The server stores only a hash of it; it is neither the
+/// password nor any key that decrypts data.
+pub fn server_auth_key(password: &str, kdf: &KdfParams) -> Result<[u8; KEY_LEN]> {
+    let k = kdf.derive(crate::password::normalize(password).as_bytes())?;
+    Ok(*k.subkey("pim/v1/server-auth").as_bytes())
+}
+
 /// The master key encrypted under a password-derived key.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct WrappedKey {
