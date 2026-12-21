@@ -408,6 +408,10 @@ struct OtProject {
     name: String,
     #[serde(default)]
     parent_id: Option<String>,
+    #[serde(default)]
+    archived: Option<bool>,
+    #[serde(default)]
+    deleted_at: Option<f64>,
 }
 
 #[derive(Deserialize)]
@@ -639,6 +643,21 @@ fn opentodo(vault: &mut Vault, data: &[u8]) -> Result<Summary> {
         } else {
             sum.skipped += 1;
         }
+    }
+    // Projects with no tasks still become lists, so the list tree matches
+    // OpenTodo's (lists holding tasks show up on their own).
+    let have: std::collections::HashSet<String> = vault.task_lists()?.into_iter().map(|(n, _)| n).collect();
+    let mut empty: Vec<String> = ex
+        .projects
+        .iter()
+        .filter(|p| p.deleted_at.is_none() && p.archived != Some(true))
+        .map(|p| list_name(&Some(p.id.clone())))
+        .filter(|n| !n.is_empty() && !have.contains(n))
+        .collect();
+    empty.sort();
+    empty.dedup();
+    for name in empty {
+        vault.add_task_list(&name)?;
     }
     if habits > 0 {
         sum.notes.push(plural_note(habits, "habit was", "habits were", "left out (they come with Habits)."));
@@ -1714,7 +1733,10 @@ mod tests {
             "projects": [
                 { "id": "p-inbox", "name": "Inbox", "parent_id": null },
                 { "id": "p-tech", "name": "Tech", "parent_id": null },
-                { "id": "p-comp", "name": "Computer", "parent_id": "p-tech" }
+                { "id": "p-comp", "name": "Computer", "parent_id": "p-tech" },
+                { "id": "p-study", "name": "Study", "parent_id": "p-tech", "archived": false },
+                { "id": "p-old", "name": "Old", "parent_id": null, "archived": true },
+                { "id": "p-gone", "name": "Gone", "parent_id": null, "deleted_at": 1766000000000.0 }
             ],
             "labels": [ { "id": "11111111-1111-1111-1111-111111111111", "name": "maintenance" } ],
             "tasks": [
@@ -1762,6 +1784,11 @@ mod tests {
             let Fields::Task(f) = it.fields.clone() else { panic!("not a task") };
             (it, f)
         };
+        let lists: Vec<String> = v.task_lists().unwrap().into_iter().map(|(n, _)| n).collect();
+        assert!(lists.contains(&"Tech/Study".to_string()), "empty project kept as a list: {lists:?}");
+        assert!(lists.contains(&"Tech".to_string()), "parent project kept: {lists:?}");
+        assert!(!lists.iter().any(|n| n == "Old" || n == "Gone" || n.eq_ignore_ascii_case("inbox")), "{lists:?}");
+
         let (it, f) = task("t1");
         assert_eq!(f.list, "Tech/Computer");
         assert_eq!(f.priority, 2);
