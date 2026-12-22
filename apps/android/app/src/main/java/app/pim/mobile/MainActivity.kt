@@ -1,16 +1,17 @@
 package app.pim.mobile
 
 import android.os.Bundle
-import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.fragment.app.FragmentActivity
 import app.pim.mobile.ui.MainScreen
 import app.pim.mobile.ui.PimTheme
 import app.pim.mobile.ui.UnlockScreen
 
-class MainActivity : ComponentActivity() {
+/** A FragmentActivity because BiometricPrompt needs one. */
+class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()

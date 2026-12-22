@@ -20,7 +20,14 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Fingerprint
+import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -28,6 +35,11 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.withResumed
+import app.pim.mobile.Biometric
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -50,6 +62,9 @@ fun UnlockScreen() {
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
+    val activity = LocalContext.current as FragmentActivity
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    var fingerprint by remember { mutableStateOf(exists && Biometric.enabled(activity)) }
 
     fun run(block: () -> Unit) {
         if (busy) return
@@ -67,6 +82,35 @@ fun UnlockScreen() {
                 confirm = ""
             }
         }
+    }
+
+    fun withFingerprint() {
+        if (busy) return
+        error = ""
+        Biometric.unlock(activity, got = { pw ->
+            busy = true
+            scope.launch {
+                try {
+                    io { Pim.core.unlock(pw) }
+                    Pim.opened()
+                } catch (e: Exception) {
+                    // Most likely the password was changed on another device.
+                    Biometric.disable(activity)
+                    fingerprint = false
+                    error = e.reason() + " Enter your password, then turn fingerprint unlock on again in Settings."
+                } finally {
+                    busy = false
+                }
+            }
+        }, failed = { e ->
+            if (e != null) error = e
+            if (!Biometric.enabled(activity)) fingerprint = false
+        })
+    }
+
+    // Ask for the fingerprint straight away once the screen is in front.
+    LaunchedEffect(Unit) {
+        if (fingerprint) lifecycle.withResumed { withFingerprint() }
     }
 
     val submit: () -> Unit = {
@@ -122,6 +166,13 @@ fun UnlockScreen() {
             Button(onClick = submit, enabled = !busy && password.isNotEmpty(), modifier = Modifier.fillMaxWidth()) {
                 if (busy) CircularProgressIndicator(Modifier.height(20.dp), strokeWidth = 2.dp)
                 else Text(when (mode) { Mode.Unlock -> "Unlock"; Mode.Join -> "Sign in"; Mode.Create -> "Create vault" })
+            }
+            if (mode == Mode.Unlock && fingerprint) {
+                OutlinedButton(onClick = { withFingerprint() }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+                    Icon(Icons.Filled.Fingerprint, contentDescription = null, Modifier.size(20.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Unlock with fingerprint")
+                }
             }
             if (!exists) {
                 TextButton(onClick = { error = ""; mode = if (mode == Mode.Join) Mode.Create else Mode.Join }) {

@@ -120,6 +120,11 @@ impl App {
         }
     }
 
+    /// True if `password` opens this vault (the open vault stays as it is).
+    pub fn check_password(&self, password: &str) -> bool {
+        Vault::open(&self.dir, password).is_ok()
+    }
+
     pub fn lock(&mut self) {
         if let Some(v) = self.vault.take() {
             let _ = std::fs::remove_dir_all(self.image_cache_of(&v));

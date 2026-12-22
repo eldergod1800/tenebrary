@@ -73,6 +73,10 @@ impl PimApp {
     pub fn lock(&self) {
         self.a().lock()
     }
+    pub fn check_password(&self, password: String) -> bool {
+        let pw = Zeroizing::new(password);
+        self.a().check_password(&pw)
+    }
     pub fn change_password(&self, current: String, new_password: String) -> R<()> {
         let (c, n) = (Zeroizing::new(current), Zeroizing::new(new_password));
         self.a().change_password(&c, &n).map_err(fail)

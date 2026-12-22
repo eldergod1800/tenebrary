@@ -22,8 +22,8 @@ android {
         applicationId = "app.pim.mobile"
         minSdk = 29
         targetSdk = 35
-        versionCode = 2
-        versionName = "0.2.0"
+        versionCode = 3
+        versionName = "0.2.1"
     }
 
     signingConfigs {
@@ -81,6 +81,9 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-process:2.8.7")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("io.coil-kt:coil-compose:2.7.0")
+    // Fingerprint unlock (BiometricPrompt + Keystore-bound key).
+    implementation("androidx.biometric:biometric:1.1.0")
+    implementation("androidx.fragment:fragment-ktx:1.8.5")  // newer than biometric's own
     // UniFFI's Kotlin calls Rust through JNA.
     implementation("net.java.dev.jna:jna:5.15.0@aar")
 }

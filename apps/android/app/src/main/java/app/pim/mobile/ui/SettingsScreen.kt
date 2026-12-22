@@ -18,6 +18,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.Switch
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -26,7 +27,11 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.fragment.app.FragmentActivity
+import app.pim.mobile.Biometric
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -120,9 +125,83 @@ fun SettingsScreen(modifier: Modifier) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Security", style = MaterialTheme.typography.titleMedium)
                 Text("pim locks itself 5 minutes after you leave it. Reminders still arrive while it's locked.", style = MaterialTheme.typography.bodySmall)
+                FingerprintSetting()
                 OutlinedButton(onClick = { Pim.lock() }) { Text("Lock now") }
             }
         }
         Text("pim ${BuildConfigInfo.VERSION} · Rich formatting, tables and pictures are edited on the desktop.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
+}
+
+/** The "Unlock with fingerprint" switch: turning it on asks for the password once. */
+@Composable
+private fun FingerprintSetting() {
+    val activity = LocalContext.current as FragmentActivity
+    val state = remember { Biometric.state(activity) }
+    var on by remember { mutableStateOf(Biometric.enabled(activity)) }
+    var asking by remember { mutableStateOf(false) }
+    var password by remember { mutableStateOf("") }
+    var working by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf("") }
+    val co = rememberCoroutineScope()
+
+    if (state == Biometric.State.Unavailable && !on) return
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text("Unlock with fingerprint", Modifier.weight(1f))
+        Switch(
+            checked = on || asking,
+            enabled = state == Biometric.State.Ready || on,
+            onCheckedChange = { want ->
+                message = ""
+                if (want) asking = true
+                else {
+                    asking = false
+                    password = ""
+                    Biometric.disable(activity)
+                    on = false
+                }
+            },
+        )
+    }
+    if (state == Biometric.State.NoneEnrolled && !on) {
+        Text("Add a fingerprint in Android settings first.", style = MaterialTheme.typography.bodySmall)
+    }
+    if (asking) {
+        Text("Enter your vault password once. It's kept on this phone, locked by your fingerprint.", style = MaterialTheme.typography.bodySmall)
+        OutlinedTextField(
+            password, { password = it }, Modifier.fillMaxWidth(), label = { Text("Vault password") }, singleLine = true,
+            visualTransformation = PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(
+                enabled = password.isNotEmpty() && !working,
+                onClick = {
+                    val pw = password
+                    working = true
+                    message = ""
+                    co.launch {
+                        if (!io { Pim.core.checkPassword(pw) }) {
+                            message = "Wrong password."
+                            working = false
+                            return@launch
+                        }
+                        Biometric.enable(activity, pw) { err ->
+                            working = false
+                            if (err == null) {
+                                on = true
+                                asking = false
+                                password = ""
+                                message = "Fingerprint unlock is on."
+                            } else {
+                                message = err
+                            }
+                        }
+                    }
+                },
+            ) { Text("Turn on") }
+            TextButton(onClick = { asking = false; password = ""; message = "" }) { Text("Cancel") }
+        }
+    }
+    if (message.isNotEmpty()) Text(message, style = MaterialTheme.typography.bodySmall)
 }
