@@ -2409,7 +2409,7 @@ dependencies = [
 
 [[package]]
 name = "pim-app"
-version = "0.0.1"
+version = "0.2.0"
 dependencies = [
  "jiff",
  "pim-core",
@@ -2421,7 +2421,7 @@ dependencies = [
 
 [[package]]
 name = "pim-core"
-version = "0.0.1"
+version = "0.2.0"
 dependencies = [
  "age",
  "argon2",
@@ -2450,7 +2450,7 @@ dependencies = [
 
 [[package]]
 name = "pim-desktop"
-version = "0.0.1"
+version = "0.2.0"
 dependencies = [
  "cxx",
  "cxx-qt",
@@ -2470,7 +2470,7 @@ dependencies = [
 
 [[package]]
 name = "pim-ffi"
-version = "0.0.1"
+version = "0.2.0"
 dependencies = [
  "pim-app",
  "pim-core",
@@ -2481,7 +2481,7 @@ dependencies = [
 
 [[package]]
 name = "pim-server"
-version = "0.0.1"
+version = "0.2.0"
 dependencies = [
  "axum",
  "base64",
@@ -2500,7 +2500,7 @@ dependencies = [
 
 [[package]]
 name = "pim-sync"
-version = "0.0.1"
+version = "0.2.0"
 dependencies = [
  "base64",
  "pim-core",
