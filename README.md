@@ -1,27 +1,69 @@
-# Tenebrary
+# <img src="packaging/tenebrary.svg" width="40" align="top" alt=""> Tenebrary
 
-A private, local-first **personal information manager**: Notes, Memos, To-dos,
-Habits and Journal as separate sections that can link to each other.
+A private, local-first app for your **Notes, Memos, To-dos, Habits and Journal**:
+separate sections that can link to each other, encrypted before anything leaves
+your device.
 
 *TEN-uh-brair-ee*: Latin *tenebrae*, "darkness", plus *library*. A library in
 the dark, with the lights on only for you.
 [Hear it](docs/audio/tenebrary-pronunciation.mp3) · [About the name](docs/NAME.md)
 
-- End-to-end encrypted, **post-quantum ready** (hybrid X25519 + ML-KEM-768).
-- Local-first: works offline; sync through your own server (Docker), WebDAV, S3 or a folder.
-- Native apps: KDE Plasma (Qt 6/Kirigami), Android (Kotlin/Compose); iOS and web later.
-- Lossless export per section: TextBundle (Markdown + images), HTML, JSON.
+## What it does
 
-> Status: early development (Phase 0: core library). Its home will be 4mortals.com.
-> "pim" was its working name and lives on inside: crate names, `pim://` links, the data folder and the key labels.
+- **Notes** with folders, tabs, rich text, tables, pictures and links to anything else in the app.
+- **Memos** on a board of colored cards, with checklists and pins.
+- **To-dos** with lists, nested subtasks, priorities, repeats, reminders, a month
+  calendar and plain-English quick add ("Pay rent tomorrow 5pm !high every month").
+- **Habits** with counts, schedules, streaks and history.
+- **Journal** with a timeline, moods, places, weather and "on this day".
+- **Works offline.** Sync is optional, through your own server (Docker) or a
+  shared folder.
+- **Your data stays yours:** export to Markdown (TextBundle), HTML or a complete
+  backup; import from Notesnook, Anchor, OpenTodo and Markdown, HTML or text files.
 
-## Develop
+## Privacy
+
+- The vault is encrypted on your device (XChaCha20-Poly1305, Argon2id, SQLCipher).
+  A sync server only ever stores ciphertext.
+- Unlock with a password, a FIDO2 security key such as a YubiKey (desktop) or
+  your fingerprint (Android).
+- Designed to be post-quantum ready (hybrid X25519 + ML-KEM-768).
+- It has not had an independent security audit.
+
+## Status
+
+In daily use by its author, but young: expect rough edges, and keep backups.
+
+| Platform | State |
+|---|---|
+| Linux desktop (Qt 6 / Kirigami) | Works; developed on KDE Plasma. Packaged for Nix only so far |
+| Android 10 and later | Works; rich formatting, tables and pictures are edited on the desktop |
+| Sync server | Works; Docker |
+| Flatpak, .deb, .rpm, Arch | Planned |
+| iOS | Planned |
+
+Tenebrary's home will be 4mortals.com. It began as "pim", and that name lives on
+inside: crate names, `pim://` links, the data folder and the key labels.
+
+## Build
+
+With [Nix](https://nixos.org) (flakes enabled):
 
 ```sh
-nix develop            # Rust toolchain for the core + server
-cargo test
-nix develop .#desktop  # + Qt 6 / KDE Frameworks for the desktop app
+nix build                 # the desktop app: result/bin/tenebrary
 ```
+
+To work on it:
+
+```sh
+nix develop               # Rust toolchain for the core and server
+cargo test
+nix develop .#desktop     # + Qt 6 / KDE Frameworks for the desktop app
+cargo run -p pim-desktop
+```
+
+For the phone app see [apps/android](apps/android/README.md). The server image is
+built with `docker build -f Dockerfile.server -t pim-server .`
 
 ## Documents
 
@@ -30,4 +72,6 @@ nix develop .#desktop  # + Qt 6 / KDE Frameworks for the desktop app
 
 ## License
 
-GPL-3.0-or-later. See [LICENSE](LICENSE).
+GPL-3.0-or-later. See [LICENSE](LICENSE). The bundled Inter typeface is under the
+[SIL Open Font License](apps/desktop/fonts/Inter-OFL.txt); the name recording is
+[CC BY-SA 4.0](docs/NAME.md#credits).
