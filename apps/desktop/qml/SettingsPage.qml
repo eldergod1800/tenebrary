@@ -93,6 +93,16 @@ Kirigami.ScrollablePage {
     }
 
     Kirigami.FormLayout {
+        Kirigami.Separator { Kirigami.FormData.isSection: true; Kirigami.FormData.label: qsTr("Appearance") }
+        Controls.ComboBox {
+            id: themeBox
+            Kirigami.FormData.label: qsTr("Theme:")
+            readonly property var modes: ["system", "light", "dark"]
+            model: [qsTr("Match my desktop"), qsTr("Light"), qsTr("Dark")]
+            currentIndex: Math.max(0, modes.indexOf(Ink.control.mode))
+            onActivated: index => Ink.control.setMode(modes[index])
+        }
+
         Kirigami.Separator { Kirigami.FormData.isSection: true; Kirigami.FormData.label: qsTr("Vault") }
         Controls.Label {
             Kirigami.FormData.label: qsTr("Location:")

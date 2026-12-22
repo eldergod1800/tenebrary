@@ -407,7 +407,7 @@ Kirigami.Page {
                                 hoverEnabled: true
                                 text: Qt.locale().dayName(dayNo % 7, Locale.ShortFormat).slice(0, 2)
                                 background: Rectangle { radius: 6; color: parent.on ? Qt.alpha(page.tint, 0.85) : parent.hovered ? Ink.field : "transparent"; border.width: parent.on ? 0 : 1; border.color: Ink.line }
-                                contentItem: Controls.Label { text: parent.text; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter; color: parent.on ? Ink.app : Ink.textMuted; font.pointSize: Ink.sizeSmall; font.weight: Font.DemiBold }
+                                contentItem: Controls.Label { text: parent.text; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter; color: parent.on ? Ink.tintInk : Ink.textMuted; font.pointSize: Ink.sizeSmall; font.weight: Font.DemiBold }
                                 onClicked: {
                                     let d = (page.h.schedule.days || []).slice()
                                     d = on ? d.filter(x => x !== dayNo) : d.concat([dayNo])

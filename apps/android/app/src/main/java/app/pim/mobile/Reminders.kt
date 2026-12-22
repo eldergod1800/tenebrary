@@ -72,7 +72,7 @@ object Reminders {
             PendingIntent.FLAG_IMMUTABLE,
         )
         val note = NotificationCompat.Builder(ctx, CHANNEL)
-            .setSmallIcon(R.drawable.ic_launcher)
+            .setSmallIcon(R.drawable.ic_notify)
             .setContentTitle(title.ifBlank { "Reminder" })
             .setContentText(body)
             .setContentIntent(open)

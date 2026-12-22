@@ -28,6 +28,16 @@ QtObject {
         if (!devtools.grabWindow(app, outDir + "/" + name + ".png"))
             log("screenshot failed: " + name)
     }
+    // the same screen in the light theme (not saved as the user's choice)
+    function shotLight(name) {
+        const was = Ink.control.mode
+        Ink.control.setMode("light", false)
+        check(!Ink.dark && Ink.surface.toString() === "#ffffff", "light theme on: " + name)
+        shot(name)
+        Ink.control.setMode("dark", false)
+        check(Ink.dark && Ink.surface.toString() === "#1d1f24", "back to dark: " + name)
+        Ink.control.setMode(was, false)
+    }
     function page() { return app.pageStack.currentItem }
 
     readonly property string richHtml:
@@ -488,6 +498,7 @@ QtObject {
                 const rich = t.findEditor(ed)
                 t.check(ed.itemId === t.longNote && rich.textArea.cursorPosition === 0, "note opens at the top")
                 t.shot("16-note-tabs")
+                t.shotLight("16-note-tabs-light")
                 const np = t.app.pageStack.get(0)
                 np.closeTab(t.longNote)
                 t.check(np.tabs.length === 2 && np.currentId !== t.longNote && t.app.pageStack.depth === 2, "closing a tab shows the next")
@@ -507,6 +518,7 @@ QtObject {
             }
             case 39:
                 t.shot("17-memos-read-more")
+                t.shotLight("17-memos-read-more-light")
                 t.app.showSection("task")
                 break
             case 40: {
@@ -539,12 +551,27 @@ QtObject {
                 const dp = t.app.pageStack.get(1)
                 const kids = dp.t.subtaskItems
                 dp.openTask(kids[0].id)
+                // (opened a step early so it is on screen for its screenshot)
+                t.backend.updateTask(dp.itemId, JSON.stringify({ due: { date: "2026-12-29", time: "17:00" } }))
+                dp.reload()
+                dp.pickDue()
                 break
             }
             case 42: {
                 const dp = t.app.pageStack.get(1)
                 t.check(!!dp.t.parentId && dp.t.subtaskItems.length === 1, "subtask opened in the pane with its own subtasks")
+                t.shot("18b-date-picker")
+                // due-date calendar: any month and year; a set time is kept
+                t.check(dp.duePicker.year === 2026 && dp.duePicker.month === 11 && dp.duePicker.shortcuts.length === 4, "date picker opens on the due month")
+                dp.duePicker.shift(1)
+                t.check(dp.duePicker.year === 2027 && dp.duePicker.month === 0, "next month rolls into the next year")
+                dp.duePicker.year = 2028
+                dp.duePicker.month = 1
+                t.check(dp.duePicker.iso(new Date(dp.duePicker.gridStart)) <= "2028-02-01", "grid covers the picked month")
+                dp.duePicker.choose("2028-02-29")
+                t.check(dp.t.due.date === "2028-02-29" && dp.t.due.time === "17:00", "picked day saved, time kept: " + JSON.stringify(dp.t.due))
                 t.shot("18-subtask")
+                t.shotLight("18-subtask-light")
                 // calendar hides completed
                 const tp = t.app.pageStack.get(0)
                 const water = JSON.parse(t.backend.listTasks("view:all", "")).find(x => x.title === "Water plants")
@@ -639,6 +666,7 @@ QtObject {
                 dp.patch({ schedule: { kind: "weekdays", days: [1, 3, 5] } })
                 t.check(dp.h.scheduleText === "Mon, Wed, Fri", "weekday schedule: " + dp.h.scheduleText)
                 t.shot("20-habit-detail")
+                t.shotLight("20-habit-detail-light")
                 break
             }
             case 47: {
@@ -656,6 +684,7 @@ QtObject {
             }
             case 48:
                 t.shot("21-habits-today")
+                t.shotLight("21-habits-today-light")
                 // ── Journal ──
                 t.app.showSection("journal")
                 break
@@ -706,6 +735,7 @@ QtObject {
                 t.check(jp.entries.length === 1, "search finds the entry by its text")
                 t.searchJournal("")
                 t.shot("22-journal")
+                t.shotLight("22-journal-light")
                 break
             }
             case 52:

@@ -103,7 +103,7 @@ Controls.ItemDelegate {
                 Layout.fillWidth: true
                 text: row.task.title || qsTr("Untitled")
                 elide: Text.ElideRight
-                color: row.task.done ? Ink.textFaint : "#eeeef1"
+                color: row.task.done ? Ink.textFaint : Ink.text
                 font.weight: Font.Medium
                 font.strikeout: row.task.done
             }

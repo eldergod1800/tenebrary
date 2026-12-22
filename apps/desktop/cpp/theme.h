@@ -1,51 +1,179 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The Ink look: pim's own dark color scheme and the Inter typeface,
+// The Ink look: the app's own light and dark colors and the Inter typeface,
 // applied to this app only (the system theme is left alone).
 #pragma once
 
 #include <QColor>
+#include <QDBusConnection>
+#include <QDBusMessage>
+#include <QDBusVariant>
 #include <QFont>
 #include <QFontDatabase>
 #include <QGuiApplication>
+#include <QIcon>
+#include <QObject>
 #include <QPalette>
+#include <QSettings>
 #include <QString>
+#include <QStyleHints>
+#include <QtQml/qqmlregistration.h>
 
-inline void pim_apply_ink(const QString &schemePath)
+// Light or dark: the user's choice, else what the desktop says.
+namespace ink
+{
+inline QString &schemeDir()
+{
+    static QString dir;
+    return dir;
+}
+// What Qt itself reported before our palette replaced the system's.
+inline bool &qtSaysDark()
+{
+    static bool dark = true;
+    return dark;
+}
+
+inline QString savedMode()
+{
+    const QString m = QSettings().value(QStringLiteral("theme"), QStringLiteral("system")).toString();
+    return m == QLatin1String("dark") || m == QLatin1String("light") ? m : QStringLiteral("system");
+}
+
+// The freedesktop setting every big desktop publishes (Plasma, GNOME,
+// Cinnamon, …): 1 = dark, 2 = light, 0 = no preference.
+inline bool desktopIsDark()
+{
+    auto call = QDBusMessage::createMethodCall(QStringLiteral("org.freedesktop.portal.Desktop"), QStringLiteral("/org/freedesktop/portal/desktop"),
+                                               QStringLiteral("org.freedesktop.portal.Settings"), QStringLiteral("Read"));
+    call << QStringLiteral("org.freedesktop.appearance") << QStringLiteral("color-scheme");
+    const QDBusMessage r = QDBusConnection::sessionBus().call(call, QDBus::Block, 1500);
+    if (r.type() == QDBusMessage::ReplyMessage && !r.arguments().isEmpty()) {
+        QVariant v = r.arguments().constFirst();
+        while (v.canConvert<QDBusVariant>())
+            v = v.value<QDBusVariant>().variant();
+        if (v.toUInt() == 1)
+            return true;
+        if (v.toUInt() == 2)
+            return false;
+    }
+    return qtSaysDark();
+}
+
+inline bool wantsDark(const QString &mode)
+{
+    return mode == QLatin1String("dark") || (mode != QLatin1String("light") && desktopIsDark());
+}
+
+inline void applyColors(bool dark)
 {
     // Kirigami's desktop style reads its colors through KColorScheme,
     // which honors this per-application scheme file.
-    qApp->setProperty("KDE_COLOR_SCHEME_PATH", schemePath);
+    qApp->setProperty("KDE_COLOR_SCHEME_PATH", QString(schemeDir() + (dark ? QStringLiteral("/Ink.colors") : QStringLiteral("/InkLight.colors"))));
+
+    // The app's icon names are Breeze's. Other desktops' themes lack many
+    // of them, so use Breeze there; on Plasma keep the user's own theme.
+    const bool plasma = qEnvironmentVariable("XDG_CURRENT_DESKTOP").contains(QLatin1String("KDE"));
+    if (!plasma || QIcon::themeName().startsWith(QLatin1String("breeze")))
+        QIcon::setThemeName(dark ? QStringLiteral("breeze-dark") : QStringLiteral("breeze"));
+    QIcon::setFallbackThemeName(dark ? QStringLiteral("breeze-dark") : QStringLiteral("breeze"));
+
+    // Controls drawn by the QStyle use the application palette.
+    QPalette p;
+    const auto set = [&p, dark](QPalette::ColorRole role, const char *d, const char *l) {
+        p.setColor(QPalette::All, role, QColor(QLatin1String(dark ? d : l)));
+    };
+    set(QPalette::Window, "#17181c", "#f0f0f5");
+    set(QPalette::WindowText, "#e8e8ec", "#24262d");
+    set(QPalette::Base, "#1d1f24", "#ffffff");
+    set(QPalette::AlternateBase, "#1b1d22", "#f4f4f8");
+    set(QPalette::Text, "#e8e8ec", "#24262d");
+    set(QPalette::Button, "#24262d", "#fbfbfd");
+    set(QPalette::ButtonText, "#e8e8ec", "#24262d");
+    set(QPalette::Highlight, "#5b4fc4", "#6a58e0");
+    set(QPalette::HighlightedText, "#ffffff", "#ffffff");
+    set(QPalette::ToolTipBase, "#24262d", "#ffffff");
+    set(QPalette::ToolTipText, "#e8e8ec", "#24262d");
+    set(QPalette::PlaceholderText, "#8b8e99", "#686b77");
+    set(QPalette::Link, "#b7adff", "#5544cc");
+    set(QPalette::LinkVisited, "#c9c3ff", "#4b3cbc");
+    set(QPalette::BrightText, "#ffffff", "#000000");
+    set(QPalette::Light, "#33363e", "#ffffff");
+    set(QPalette::Midlight, "#2c2e36", "#f4f4f8");
+    set(QPalette::Mid, "#202228", "#c9cad6");
+    set(QPalette::Dark, "#121316", "#9a9ca8");
+    set(QPalette::Shadow, "#000000", "#5a5c66");
+    for (auto role : {QPalette::Text, QPalette::WindowText, QPalette::ButtonText})
+        p.setColor(QPalette::Disabled, role, QColor(QLatin1String(dark ? "#6e717c" : "#a0a2ad")));
+    QGuiApplication::setPalette(p);
+}
+} // namespace ink
+
+/// The QML side of it: `Ink.control`.
+class AppTheme : public QObject
+{
+    Q_OBJECT
+    QML_ELEMENT
+    Q_PROPERTY(QString mode READ mode NOTIFY changed)
+    Q_PROPERTY(bool dark READ dark NOTIFY changed)
+
+public:
+    explicit AppTheme(QObject *parent = nullptr)
+        : QObject(parent)
+        , m_mode(ink::savedMode())
+        , m_dark(qApp->property("inkDark").toBool())
+    {
+        QDBusConnection::sessionBus().connect(QString(), QStringLiteral("/org/freedesktop/portal/desktop"), QStringLiteral("org.freedesktop.portal.Settings"),
+                                              QStringLiteral("SettingChanged"), this, SLOT(onSetting(QString, QString, QDBusVariant)));
+    }
+    QString mode() const { return m_mode; }
+    bool dark() const { return m_dark; }
+
+    /// "system", "dark" or "light"; `save` keeps it for the next start.
+    Q_INVOKABLE void setMode(const QString &mode, bool save = true)
+    {
+        m_mode = mode;
+        if (save)
+            QSettings().setValue(QStringLiteral("theme"), mode);
+        update();
+    }
+
+Q_SIGNALS:
+    void changed();
+
+private Q_SLOTS:
+    void onSetting(const QString &group, const QString &key, const QDBusVariant &)
+    {
+        if (group == QLatin1String("org.freedesktop.appearance") && key == QLatin1String("color-scheme") && m_mode == QLatin1String("system"))
+            update();
+    }
+
+private:
+    void update()
+    {
+        const bool dark = ink::wantsDark(m_mode);
+        if (dark != m_dark) {
+            m_dark = dark;
+            ink::applyColors(dark);
+        }
+        Q_EMIT changed();
+    }
+    QString m_mode;
+    bool m_dark;
+};
+
+/// At startup, before any window: colors, app identity, icon and font.
+inline void pim_apply_ink(const QString &schemeDir)
+{
+    ink::schemeDir() = schemeDir;
+    ink::qtSaysDark() = QGuiApplication::styleHints()->colorScheme() != Qt::ColorScheme::Light;
+    const bool dark = ink::wantsDark(ink::savedMode());
+    qApp->setProperty("inkDark", dark);
+    ink::applyColors(dark);
 
     // Wayland app id = the installed tenebrary.desktop, so Plasma shows its
     // name and icon (a Nix-wrapped binary would otherwise be ".tenebrary-wrapped").
     QGuiApplication::setDesktopFileName(QStringLiteral("tenebrary"));
-
-    // Controls drawn by the Breeze QStyle use the application palette.
-    QPalette p;
-    const auto set = [&p](QPalette::ColorRole role, const char *hex) { p.setColor(QPalette::All, role, QColor(QLatin1String(hex))); };
-    set(QPalette::Window, "#17181c");
-    set(QPalette::WindowText, "#e8e8ec");
-    set(QPalette::Base, "#1d1f24");
-    set(QPalette::AlternateBase, "#1b1d22");
-    set(QPalette::Text, "#e8e8ec");
-    set(QPalette::Button, "#24262d");
-    set(QPalette::ButtonText, "#e8e8ec");
-    set(QPalette::Highlight, "#5b4fc4");
-    set(QPalette::HighlightedText, "#ffffff");
-    set(QPalette::ToolTipBase, "#24262d");
-    set(QPalette::ToolTipText, "#e8e8ec");
-    set(QPalette::PlaceholderText, "#8b8e99");
-    set(QPalette::Link, "#b7adff");
-    set(QPalette::LinkVisited, "#c9c3ff");
-    set(QPalette::BrightText, "#ffffff");
-    set(QPalette::Light, "#33363e");
-    set(QPalette::Midlight, "#2c2e36");
-    set(QPalette::Mid, "#202228");
-    set(QPalette::Dark, "#121316");
-    set(QPalette::Shadow, "#000000");
-    for (auto role : {QPalette::Text, QPalette::WindowText, QPalette::ButtonText})
-        p.setColor(QPalette::Disabled, role, QColor(QLatin1String("#6e717c")));
-    QGuiApplication::setPalette(p);
+    QGuiApplication::setWindowIcon(QIcon(QStringLiteral(":/qt/qml/org/pim/desktop/icons/tenebrary.svg")));
 
     // Inter, bundled (SIL Open Font License; fonts/Inter-OFL.txt).
     const int id = QFontDatabase::addApplicationFont(QStringLiteral(":/qt/qml/org/pim/desktop/fonts/InterVariable.ttf"));

@@ -59,7 +59,7 @@ Controls.ItemDelegate {
                 Layout.fillWidth: true
                 text: row.habit.title || qsTr("Untitled")
                 elide: Text.ElideRight
-                color: row.habit.doneToday ? Ink.textMuted : "#eeeef1"
+                color: row.habit.doneToday ? Ink.textMuted : Ink.text
                 font.weight: Font.Medium
             }
             RowLayout {
@@ -120,7 +120,7 @@ Controls.ItemDelegate {
                 implicitWidth: 13
                 implicitHeight: 13
                 isMask: true
-                color: dot.st === "done" ? Ink.app : Ink.textFaint
+                color: dot.st === "done" ? Ink.tintInk : Ink.textFaint
             }
             Rectangle {
                 // "out" days (future / before start) get a tiny dot

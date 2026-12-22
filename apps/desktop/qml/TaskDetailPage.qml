@@ -44,6 +44,20 @@ Kirigami.Page {
         editor.save()
         if (backend.updateTask(itemId, JSON.stringify(p))) reload()
     }
+    readonly property alias duePicker: duePicker
+    function pickDue() {
+        const day = text => JSON.parse(backend.parseDue(text)).date
+        duePicker.selected = t.due ? t.due.date : ""
+        duePicker.shortcuts = [
+            { label: qsTr("Today"), date: day("today") }, { label: qsTr("Tomorrow"), date: day("tomorrow") },
+            { label: qsTr("Next week"), date: day("next week") }, { label: qsTr("In a month"), date: day("in 1 month") }
+        ]
+        duePicker.open()
+    }
+    // Another day; a time that was set stays.
+    function setDueDay(date) {
+        patch({ due: { date: date, time: t.due ? t.due.time : null } })
+    }
     Component.onCompleted: reload()
     Connections {
         target: page.backend
@@ -175,15 +189,13 @@ Kirigami.Page {
                     TileButton {
                         icon.name: "view-calendar-day"
                         text: qsTr("Pick a date")
-                        onClicked: dueMenu.popup()
-                        Controls.Menu {
-                            id: dueMenu
-                            Controls.MenuItem { text: qsTr("Today"); onTriggered: page.patch({ due: JSON.parse(page.backend.parseDue("today")) }) }
-                            Controls.MenuItem { text: qsTr("Tomorrow"); onTriggered: page.patch({ due: JSON.parse(page.backend.parseDue("tomorrow")) }) }
-                            Controls.MenuItem { text: qsTr("Next week"); onTriggered: page.patch({ due: JSON.parse(page.backend.parseDue("next week")) }) }
-                            Controls.MenuItem { text: qsTr("In a month"); onTriggered: page.patch({ due: JSON.parse(page.backend.parseDue("in 1 month")) }) }
-                            Controls.MenuSeparator {}
-                            Controls.MenuItem { text: qsTr("No date"); enabled: !!page.t.due; onTriggered: page.patch({ due: null }) }
+                        onClicked: duePicker.visible ? duePicker.close() : page.pickDue()
+                        DatePickerPopup {
+                            id: duePicker
+                            y: parent.height + 6
+                            x: parent.width - width
+                            onPicked: date => page.setDueDay(date)
+                            onCleared: page.patch({ due: null })
                         }
                     }
                 }

@@ -19,6 +19,7 @@ fn main() {
         "qml/ImportDialog.qml",
         "qml/TasksPage.qml",
         "qml/TaskRow.qml",
+        "qml/DatePickerPopup.qml",
         "qml/TaskDetailPage.qml",
         "qml/TaskCalendar.qml",
         "qml/HabitsPage.qml",
@@ -38,7 +39,7 @@ fn main() {
     .qt_module("Gui")
     .qt_module("DBus")
     .cpp_files(["cpp/documenthandler.h", "cpp/documenthandler.cpp", "cpp/devtools.h", "cpp/notifier.h", "cpp/theme.h"])
-    .qrc_resources(["fonts/InterVariable.ttf"])
+    .qrc_resources(["fonts/InterVariable.ttf", "icons/tenebrary.svg"])
     .files(["src/bridge.rs"]);
     // SAFETY: only adds the crate directory to the include path, so the
     // bridge can `include!("cpp/theme.h")`; no other compiler settings change.

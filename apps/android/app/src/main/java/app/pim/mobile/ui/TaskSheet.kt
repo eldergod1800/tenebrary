@@ -45,6 +45,10 @@ import app.pim.mobile.reason
 import app.pim.mobile.str
 import kotlinx.coroutines.launch
 import org.json.JSONObject
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.rememberDatePickerState
+import java.time.LocalDate
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -59,6 +63,7 @@ fun TaskSheet(id: String, onDismiss: () -> Unit) {
     var dueText by remember { mutableStateOf("") }
     var repeatText by remember { mutableStateOf("") }
     var subtask by remember { mutableStateOf("") }
+    var pickDate by remember { mutableStateOf(false) }
 
     fun patch(p: JSONObject, after: () -> Unit = {}) = co.launch {
         try {
@@ -118,6 +123,7 @@ fun TaskSheet(id: String, onDismiss: () -> Unit) {
                     AssistChip(onClick = {}, label = { Text(task.str("dueText")) })
                     TextButton(onClick = { patch(JSONObject().put("due", JSONObject.NULL)) }) { Text("Clear") }
                 }
+                TextButton(onClick = { pickDate = true }) { Text("Pick a date…") }
                 for (q in listOf("today", "tomorrow", "next week")) {
                     TextButton(onClick = {
                         co.launch {
@@ -126,6 +132,24 @@ fun TaskSheet(id: String, onDismiss: () -> Unit) {
                         }
                     }) { Text(q.replaceFirstChar { it.uppercase() }) }
                 }
+            }
+            if (pickDate) {
+                // Material's picker works in UTC midnights; month and year can be changed in it
+                val cur = task.optJSONObject("due")?.str("date")?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+                val state = rememberDatePickerState(initialSelectedDateMillis = (cur ?: LocalDate.now()).toEpochDay() * 86_400_000L)
+                DatePickerDialog(
+                    onDismissRequest = { pickDate = false },
+                    confirmButton = {
+                        TextButton(enabled = state.selectedDateMillis != null, onClick = {
+                            state.selectedDateMillis?.let { ms ->
+                                val time = task.optJSONObject("due")?.opt("time") ?: JSONObject.NULL // a set time stays
+                                patch(JSONObject().put("due", JSONObject().put("date", LocalDate.ofEpochDay(Math.floorDiv(ms, 86_400_000L)).toString()).put("time", time)))
+                            }
+                            pickDate = false
+                        }) { Text("Set date") }
+                    },
+                    dismissButton = { TextButton(onClick = { pickDate = false }) { Text("Cancel") } },
+                ) { DatePicker(state) }
             }
             val duePreview by produceState(JSONObject(), dueText) { value = if (dueText.isBlank()) JSONObject() else io { Pim.core.parseDue(dueText) }.obj() }
             OutlinedTextField(

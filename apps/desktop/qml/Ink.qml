@@ -1,46 +1,52 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Ink: pim's design tokens. One place for colors, corners and spacing so
 // every screen matches. (Stock controls get the same colors from
-// theme/Ink.colors and the palette set at startup.)
+// theme/*.colors and the palette in cpp/theme.h.)
 pragma Singleton
 import QtQuick
+import org.pim.desktop
 
 QtObject {
+    // light, dark, or whatever the desktop uses (Settings → Appearance)
+    readonly property AppTheme control: AppTheme {}
+    readonly property bool dark: control.dark
     // surfaces, back to front
-    readonly property color app: "#121316"
-    readonly property color sidebar: "#17181c"
-    readonly property color list: "#191a1f"
-    readonly property color surface: "#1d1f24"
-    readonly property color tabStrip: "#16171b"
-    readonly property color field: "#202228"
-    readonly property color raised: "#24262d"
-    readonly property color line: "#2c2e36"
-    readonly property color border: "#33363e"
+    readonly property color app: dark ? "#121316" : "#e6e6ed"
+    readonly property color sidebar: dark ? "#17181c" : "#f0f0f5"
+    readonly property color list: dark ? "#191a1f" : "#f7f7fa"
+    readonly property color surface: dark ? "#1d1f24" : "#ffffff"
+    readonly property color tabStrip: dark ? "#16171b" : "#ebebf1"
+    readonly property color field: dark ? "#202228" : "#ececf2"
+    readonly property color raised: dark ? "#24262d" : "#f3f3f7"
+    readonly property color line: dark ? "#2c2e36" : "#dddde6"
+    readonly property color border: dark ? "#33363e" : "#c9cad6"
     // selection
-    readonly property color selected: "#26243a"
-    readonly property color selectedNav: "#2a2840"
-    readonly property color selectedRing: "#3d3966"
-    readonly property color hover: "#202228"
+    readonly property color selected: dark ? "#26243a" : "#e9e6ff"
+    readonly property color selectedNav: dark ? "#2a2840" : "#dedaff"
+    readonly property color selectedRing: dark ? "#3d3966" : "#b3a9f3"
+    readonly property color hover: dark ? "#202228" : "#ebebf2"
     // text
-    readonly property color textStrong: "#f4f4f6"
-    readonly property color text: "#e8e8ec"
-    readonly property color textBody: "#d4d5da"
-    readonly property color textSecondary: "#c4c6cd"
-    readonly property color textMuted: "#a9abb4"
-    readonly property color textFaint: "#8b8e99"
-    readonly property color selectedText: "#e8e5ff"
+    readonly property color textStrong: dark ? "#f4f4f6" : "#16171b"
+    readonly property color text: dark ? "#e8e8ec" : "#24262d"
+    readonly property color textBody: dark ? "#d4d5da" : "#33353d"
+    readonly property color textSecondary: dark ? "#c4c6cd" : "#43454f"
+    readonly property color textMuted: dark ? "#a9abb4" : "#585b67"
+    readonly property color textFaint: dark ? "#8b8e99" : "#686b77"
+    readonly property color selectedText: dark ? "#e8e5ff" : "#35298f"
     // accents
-    readonly property color accent: "#9b8cff"
-    readonly property color accentInk: "#121316"
-    readonly property color accentSoft: "#c9c3ff"
-    readonly property color link: "#b7adff"
-    readonly property color danger: "#f2766b"
-    readonly property color warning: "#e8a25a"
-    readonly property color info: "#6ea8fe"
-    readonly property color success: "#5fb3a1"
-    readonly property color plum: "#d07fd6"
+    readonly property color accent: dark ? "#9b8cff" : "#6a58e0"
+    // text on a habit's own color (those are the same in both themes)
+    readonly property color tintInk: "#121316"
+    readonly property color accentInk: dark ? "#121316" : "#ffffff"
+    readonly property color accentSoft: dark ? "#c9c3ff" : "#4b3cbc"
+    readonly property color link: dark ? "#b7adff" : "#5544cc"
+    readonly property color danger: dark ? "#f2766b" : "#c5352a"
+    readonly property color warning: dark ? "#e8a25a" : "#a05c0c"
+    readonly property color info: dark ? "#6ea8fe" : "#2a68c8"
+    readonly property color success: dark ? "#5fb3a1" : "#23766a"
+    readonly property color plum: dark ? "#d07fd6" : "#9a3fa2"
     // priority 0–3
-    readonly property var priority: ["#5d606b", "#6ea8fe", "#e8a25a", "#f2766b"]
+    readonly property var priority: dark ? ["#5d606b", "#6ea8fe", "#e8a25a", "#f2766b"] : ["#8b8e99", "#2a68c8", "#c4741a", "#c5352a"]
     // shape
     readonly property int radiusSmall: 8
     readonly property int radius: 10

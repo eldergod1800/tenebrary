@@ -26,7 +26,7 @@ Kirigami.Page {
         { key: "starred", label: qsTr("Starred"), icon: "starred-symbolic" }
     ]
     // mood 1–5
-    readonly property var moodColors: ["#f2766b", "#e8a25a", "#8b8e99", "#5fb3a1", "#9b8cff"]
+    readonly property var moodColors: [Ink.danger, Ink.warning, Ink.textFaint, Ink.success, Ink.accent]
     readonly property var moodNames: [qsTr("Awful"), qsTr("Bad"), qsTr("Okay"), qsTr("Good"), qsTr("Great")]
 
     function isoDay(d) {
@@ -377,7 +377,7 @@ Kirigami.Page {
                     Controls.Label {
                         Layout.fillWidth: true
                         text: card.entry.title || (card.entry.preview[0] || qsTr("Empty entry"))
-                        color: card.entry.title || card.entry.preview[0] ? "#eeeef1" : Ink.textFaint
+                        color: card.entry.title || card.entry.preview[0] ? Ink.text : Ink.textFaint
                         font.weight: Font.DemiBold
                         elide: Text.ElideRight
                     }

@@ -1,7 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
-<vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
-    <path android:fillColor="#2E5E4E" android:pathData="M24,14h60a10,10 0,0 1,10 10v60a10,10 0,0 1,-10 10h-60a10,10 0,0 1,-10 -10v-60a10,10 0,0 1,10 -10z" />
-    <path android:strokeColor="#F2EBDD" android:strokeWidth="9" android:strokeLineCap="round" android:strokeLineJoin="round"
-        android:pathData="M34,56l14,14l26,-30" />
+<!-- Moonrise: the same drawing as packaging/tenebrary.svg -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp" android:height="108dp" android:viewportWidth="256" android:viewportHeight="256">
+    <path android:pathData="M62,8H194A54,54 0,0 1,248 62V194A54,54 0,0 1,194 248H62A54,54 0,0 1,8 194V62A54,54 0,0 1,62 8Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear" android:startX="128" android:startY="8" android:endX="128" android:endY="248" android:startColor="#2D2950" android:endColor="#14141B" />
+        </aapt:attr>
+    </path>
+    <path android:fillColor="#CFC9FF" android:pathData="M34,122C64,104 102,106 128,126V212C102,192 64,190 34,206Z" />
+    <path android:fillColor="#9B8CFF" android:pathData="M222,122C192,104 154,106 128,126V212C154,192 192,190 222,206Z" />
+    <path android:fillColor="#FFF3D6" android:pathData="M140,28A38,38 0,1 0,168 84A32,32 0,1 1,140 28Z" />
 </vector>

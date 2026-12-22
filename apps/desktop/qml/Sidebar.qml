@@ -29,18 +29,9 @@ Rectangle {
             Layout.leftMargin: 8
             Layout.bottomMargin: 12
             spacing: 10
-            Rectangle {
-                implicitWidth: 26
-                implicitHeight: 26
-                radius: 8
-                color: Ink.accent
-                Controls.Label {
-                    anchors.centerIn: parent
-                    text: "T"
-                    color: Ink.accentInk
-                    font.weight: Font.Bold
-                    font.pointSize: 10
-                }
+            Image {
+                source: "qrc:/qt/qml/org/pim/desktop/icons/tenebrary.svg"
+                sourceSize: Qt.size(28, 28)
             }
             Controls.Label {
                 text: "Tenebrary"

@@ -18,7 +18,7 @@ Kirigami.ScrollablePage {
     title: showArchive ? qsTr("Memo archive") : qsTr("Memos")
 
     // Card colors: [light theme, dark theme]
-    readonly property bool dark: Kirigami.ColorUtils.brightnessForColor(Kirigami.Theme.backgroundColor) === Kirigami.ColorUtils.Dark
+    readonly property bool dark: Ink.dark
     readonly property var memoPalette: ({
         "":        ["transparent", "transparent"],
         red:       ["#f8d7d3", "#5c2b29"],

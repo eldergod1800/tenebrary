@@ -16,7 +16,7 @@ Kirigami.Page {
     property var journalPage: null
     property var e: ({})
     property var linkedFrom: []
-    readonly property var moodColors: ["#f2766b", "#e8a25a", "#8b8e99", "#5fb3a1", "#9b8cff"]
+    readonly property var moodColors: [Ink.danger, Ink.warning, Ink.textFaint, Ink.success, Ink.accent]
     readonly property var moodNames: [qsTr("Awful"), qsTr("Bad"), qsTr("Okay"), qsTr("Good"), qsTr("Great")]
     readonly property int sideMargin: Math.max(Kirigami.Units.gridUnit * 2, (width - editor.columnWidth) / 2)
 
