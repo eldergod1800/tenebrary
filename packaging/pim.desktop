@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=pim
+GenericName=Personal information manager
+Comment=Private notes, memos, to-dos, habits and journal
+Exec=pim
+Icon=pim
+Terminal=false
+Categories=Office;Qt;KDE;
+Keywords=notes;memos;todo;tasks;habits;journal;diary;
+StartupWMClass=pim
+SingleMainWindow=true

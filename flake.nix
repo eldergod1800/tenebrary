@@ -13,6 +13,13 @@
       systems = [ "x86_64-linux" "aarch64-linux" ];
       forAll = f: nixpkgs.lib.genAttrs systems (s: f nixpkgs.legacyPackages.${s});
     in {
+      # Desktop app: `nix build` (result/bin/pim). Installed on the desktop through
+      # /etc/nixos, which calls nix/package.nix with the system nixpkgs.
+      packages = forAll (pkgs: rec {
+        pim = pkgs.callPackage ./nix/package.nix { src = self; };
+        default = pim;
+      });
+
       devShells = nixpkgs.lib.recursiveUpdate (forAll (pkgs: {
         # Rust core + server. `nix develop`
         default = pkgs.mkShell {
