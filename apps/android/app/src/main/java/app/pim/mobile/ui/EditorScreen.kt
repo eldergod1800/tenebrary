@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -85,6 +86,8 @@ import coil.compose.AsyncImage
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.json.JSONArray
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.produceState
 import org.json.JSONObject
 
 /** One block on screen. `i`: its index in the saved body (-1 = new). */
@@ -132,6 +135,7 @@ fun EditorScreen(id: String, onClose: () -> Unit) {
     var focusNext by remember { mutableStateOf<B?>(null) }
     val co = rememberCoroutineScope()
     val memo = meta.str("section") == "memo"
+    val journal = meta.str("section") == "journal"
 
     LaunchedEffect(id) {
         val j = io { Pim.core.noteBlocks(id) }.obj()
@@ -171,11 +175,22 @@ fun EditorScreen(id: String, onClose: () -> Unit) {
             // Last save outlives the screen.
             val t = title
             val p = payload()
+            // Nothing written (no title, no text, no picture or table): drop it
+            // rather than leave a blank item behind, e.g. "Write today" then Back.
+            val blank = t.isBlank() && blocks.all { it.editable && it.value.text.isBlank() }
             if (loaded) Pim.scope.launch {
-                runCatching { Pim.core.saveNoteBlocks(id, t, p) }.onSuccess { if (it) Pim.changed() }
+                val empty = blank && (!journal || runCatching {
+                    val e = JSONObject(Pim.core.journalEntry(id))
+                    e.optInt("mood") == 0 && e.str("location").isEmpty() && e.str("weather").isEmpty() && !e.optBoolean("starred")
+                }.getOrDefault(false))
+                if (empty) runCatching { Pim.core.deleteItem(id) }.onSuccess { Pim.changed() }
+                else runCatching { Pim.core.saveNoteBlocks(id, t, p) }.onSuccess { if (it) Pim.changed() }
             }
         }
     }
+    val listState = rememberLazyListState()
+    // Opening an entry focuses its text; keep the title and header in view.
+    LaunchedEffect(loaded) { if (loaded) { withFrameNanos { }; listState.scrollToItem(0) } }
     LaunchedEffect(focusNext) {
         focusNext?.let {
             // Next frame: the new block's field exists by then.
@@ -201,6 +216,23 @@ fun EditorScreen(id: String, onClose: () -> Unit) {
                 title = {},
                 navigationIcon = { IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
                 actions = {
+                    if (journal) {
+                        val rev by Pim.revision.collectAsState()
+                        val starred by produceState(false, rev, id) { value = io { JSONObject(Pim.core.journalEntry(id)).optBoolean("starred") } }
+                        IconButton(onClick = {
+                            co.launch {
+                                try {
+                                    io { Pim.core.updateJournal(id, JSONObject().put("starred", !starred).toString()) }
+                                    Pim.changed()
+                                } catch (e: Exception) {
+                                    Pim.notices.value = e.reason()
+                                }
+                            }
+                        }) {
+                            Icon(if (starred) Icons.Filled.Star else Icons.Outlined.StarOutline, if (starred) "Unstar" else "Star")
+                        }
+                    }
+                    if (!journal) {
                     val pinned = meta.optBoolean("pinned")
                     IconButton(onClick = { setFlag("pinned", !pinned) }) {
                         Icon(if (pinned) Icons.Filled.PushPin else Icons.Outlined.PushPin, if (pinned) "Unpin" else "Pin")
@@ -215,6 +247,7 @@ fun EditorScreen(id: String, onClose: () -> Unit) {
                         IconButton(onClick = { setFlag("favorite", !fav) }) {
                             Icon(if (fav) Icons.Filled.Star else Icons.Outlined.StarOutline, if (fav) "Unfavorite" else "Favorite")
                         }
+                    }
                     }
                     IconButton(onClick = {
                         co.launch {
@@ -254,19 +287,20 @@ fun EditorScreen(id: String, onClose: () -> Unit) {
             }
         },
     ) { pad ->
-        LazyColumn(Modifier.fillMaxSize().padding(pad).imePadding().padding(horizontal = 20.dp)) {
-            if (!memo) item {
+        LazyColumn(Modifier.fillMaxSize().padding(pad).imePadding().padding(horizontal = 20.dp), state = listState) {
+            if (!memo) item(key = "title") {
                 BasicTextField(
                     title, { title = it; edited() },
                     textStyle = MaterialTheme.typography.headlineSmall.copy(color = MaterialTheme.colorScheme.onSurface),
                     cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                     modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
                     decorationBox = { inner ->
-                        if (title.isEmpty()) Text("Title", style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.outline)
+                        if (title.isEmpty()) Text(if (journal) "Title (optional)" else "Title", style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.outline)
                         inner()
                     },
                 )
             }
+            if (journal) item(key = "meta") { JournalMeta(id) }
             itemsIndexed(blocks, key = { _, b -> b.key }) { k, b ->
                 if (b.editable) {
                     val number = if (b.kind == "numbered") {

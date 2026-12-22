@@ -65,7 +65,6 @@ fun SettingsScreen(modifier: Modifier) {
     }
 
     Column(modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        Text("Settings", style = MaterialTheme.typography.headlineSmall)
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("Sync", style = MaterialTheme.typography.titleMedium)
@@ -124,6 +123,6 @@ fun SettingsScreen(modifier: Modifier) {
                 OutlinedButton(onClick = { Pim.lock() }) { Text("Lock now") }
             }
         }
-        Text("pim ${BuildConfigInfo.VERSION} · Habits, Journal and rich formatting are on the desktop for now.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("pim ${BuildConfigInfo.VERSION} · Rich formatting, tables and pictures are edited on the desktop.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }

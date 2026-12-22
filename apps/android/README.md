@@ -3,9 +3,11 @@
 Kotlin + Jetpack Compose on top of the same Rust core as the desktop
 (`crates/pim-app` through UniFFI bindings in `crates/pim-ffi`).
 
-v1: unlock or sign in to sync, To-dos (views, lists, quick add, due dates,
-repeats, reminders, subtasks), Notes (folders, block editor) and Memos.
-Habits and Journal are desktop-only for now.
+Unlock or sign in to sync, To-dos (views, lists, quick add, due dates,
+repeats, reminders, subtasks), Notes (folders, block editor), Memos,
+Habits (check-ins, counts, history, schedules, reminders) and Journal
+(timeline, on this day, starred, mood/place/weather). Rich formatting,
+tables and pictures are edited on the desktop.
 
 ## Build
 

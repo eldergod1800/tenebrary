@@ -153,6 +153,54 @@ impl PimApp {
         self.a().next_reminder_ms(after_ms)
     }
 
+    // ── habits ──
+
+    pub fn habit_overview(&self) -> String {
+        self.a().habit_overview()
+    }
+    /// scope: today, all, archived.
+    pub fn list_habits(&self, scope: String, query: String) -> String {
+        self.a().list_habits(&scope, &query)
+    }
+    pub fn habit_detail(&self, id: String, weeks: i32) -> String {
+        self.a().habit_detail(&id, weeks)
+    }
+    pub fn create_habit(&self, title: String) -> R<String> {
+        self.a().create_habit(&title).map_err(fail)
+    }
+    /// action: toggle, add, set, skip, unskip, clear, note. date "" = today.
+    pub fn habit_check(&self, id: String, date: String, action: String, value: String) -> R<()> {
+        self.a().habit_check(&id, &date, &action, &value).map_err(fail)
+    }
+    pub fn update_habit(&self, id: String, patch: String) -> R<()> {
+        self.a().update_habit(&id, &patch).map_err(fail)
+    }
+
+    // ── journal ──
+
+    pub fn journal_overview(&self) -> String {
+        self.a().journal_overview()
+    }
+    /// scope: all, onthisday, starred, day:YYYY-MM-DD, month:YYYY-MM.
+    pub fn list_journal(&self, scope: String, query: String) -> String {
+        self.a().list_journal(&scope, &query)
+    }
+    pub fn journal_days(&self, month: String) -> String {
+        self.a().journal_days(&month)
+    }
+    pub fn create_journal_entry(&self, date: String) -> R<String> {
+        self.a().create_journal_entry(&date).map_err(fail)
+    }
+    pub fn journal_entry(&self, id: String) -> String {
+        self.a().journal_entry(&id)
+    }
+    pub fn parse_journal_date(&self, text: String) -> String {
+        self.a().parse_journal_date(&text)
+    }
+    pub fn update_journal(&self, id: String, patch: String) -> R<()> {
+        self.a().update_journal(&id, &patch).map_err(fail)
+    }
+
     // ── trash ──
 
     pub fn delete_item(&self, id: String) -> R<()> {
