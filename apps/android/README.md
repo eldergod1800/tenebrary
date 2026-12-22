@@ -23,18 +23,26 @@ arm64-v8a and x86_64, then UniFFI generates the Kotlin bindings into
 
 `release.jks` and `keystore.properties` live in this folder and are
 git-ignored. Every release must be signed with the same key, or phones
-refuse the update: keep a copy of both (they are in a nightly
-backup with ~/Projects).
+refuse the update: keep a safe
+backup of both.
 
 ## Publishing (Obtainium)
 
-Releases go to owner/pim-releases on Forgejo (readable without sign-in,
-tailnet only; APKs only, no code). Raise `versionCode` and `versionName`
+`publish.sh` uploads the signed APK as a release on a Forgejo or Gitea
+server. Raise `versionCode` and `versionName`
 in `app/build.gradle.kts`, commit, then inside `nix develop .#android`:
 
     ./publish.sh "What changed"
 
-The token is in `~/.config/pim/forgejo-token` (mode 600).
+Two files outside the repo tell it where to publish:
+
+- `~/.config/pim/release.env`:
+  `TENEBRARY_RELEASES_API=https://<server>/api/v1/repos/<owner>/<repo>`
+- `~/.config/pim/forgejo-token`: an access token that may write to that
+  repo (keep it at mode 600)
+
+In Obtainium, add the repo's address and set **Override source** to
+**Forgejo (Codeberg)**.
 
 ## Notes
 
@@ -42,7 +50,7 @@ The token is in `~/.config/pim/forgejo-token` (mode 600).
   device transfer are switched off for it.
 - The vault locks 5 minutes after leaving the app. Reminders for the next
   two days are scheduled as exact alarms while it is open, and carry their
-  own text so they fire while it is locked (lost on reboot until pim is
+  own text so they fire while it is locked (lost on reboot until Tenebrary is
   opened again).
 - Sync runs on unlock, a few seconds after each change, every 5 minutes
   while open, and when leaving the app.

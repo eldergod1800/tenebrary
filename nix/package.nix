@@ -1,6 +1,6 @@
 # Tenebrary desktop app (Qt 6 + Kirigami), for nixpkgs' callPackage.
-# Used by this repo's flake (`nix build`) and by the desktop's /etc/nixos, which
-# calls it with the system nixpkgs so Qt matches the running Plasma.
+# Used by this repo's flake (`nix build`) and by NixOS configs that
+# call it with the system nixpkgs, so Qt matches the running desktop.
 { lib, rustPlatform, kdePackages, qt6, pkg-config, openssl, aws-lc, perl, sqlcipher
 , cmake, ninja, libfido2, llvmPackages, src ? ../. }:
 

@@ -1,11 +1,15 @@
 #!/usr/bin/env bash
-# Builds the signed release APK and publishes it on Forgejo
-# (owner/pim-releases), where Obtainium picks it up.
+# Builds the signed release APK and publishes it as a release on a Forgejo or
+# Gitea server, where Obtainium can pick it up.
 # First raise versionCode and versionName in app/build.gradle.kts.
-# Run inside `nix develop .#android`. Token: ~/.config/pim/forgejo-token.
+# Run inside `nix develop .#android`. Settings, both outside the repo:
+#   ~/.config/pim/release.env    TENEBRARY_RELEASES_API=https://<server>/api/v1/repos/<owner>/<repo>
+#   ~/.config/pim/forgejo-token  an access token that may write to that repo
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
-api="${PIM_FORGEJO:-https://forgejo.example.com}/api/v1/repos/owner/pim-releases"
+settings="$HOME/.config/pim/release.env"
+[ -n "${TENEBRARY_RELEASES_API:-}" ] || [ ! -r "$settings" ] || . "$settings"
+api="${TENEBRARY_RELEASES_API:?Set it in $settings}"
 token_file="$HOME/.config/pim/forgejo-token"
 version="$(sed -n 's/^ *versionName = "\(.*\)"/\1/p' "$here/app/build.gradle.kts")"
 tag="v$version"

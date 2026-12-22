@@ -13,8 +13,8 @@
       systems = [ "x86_64-linux" "aarch64-linux" ];
       forAll = f: nixpkgs.lib.genAttrs systems (s: f nixpkgs.legacyPackages.${s});
     in {
-      # Desktop app: `nix build` (result/bin/tenebrary). Installed on the desktop through
-      # /etc/nixos, which calls nix/package.nix with the system nixpkgs.
+      # Desktop app: `nix build` (result/bin/tenebrary). A NixOS config
+      # can also call nix/package.nix with its own nixpkgs.
       packages = forAll (pkgs: rec {
         pim = pkgs.callPackage ./nix/package.nix { src = self; };
         default = pim;
@@ -75,7 +75,7 @@
             buildToolsVersions = [ buildTools ];
             includeNDK = true;
             ndkVersions = [ ndk ];
-            # Emulator for testing on the desktop (KVM).
+            # Emulator for testing (needs KVM).
             includeEmulator = true;
             includeSystemImages = true;
             systemImageTypes = [ "google_apis" ];

@@ -245,7 +245,7 @@ Metadata hardening (later): pad blob sizes to buckets; batch uploads.
   copy** (a new item, "… (conflict from <device>)") so nothing is lost.
   Per-character Automerge merging (below) stays the long-term goal; the
   version format is versioned so it can be added later.
-- **First target = pim-server** (Docker on the owner's server, tailnet-only),
+- **First target = pim-server** (Docker, on a server you run),
   plus a plain-folder backend for tests.
 - **New devices sign in with the vault password** (or YubiKey): they fetch
   the vault header (key slots) from the server and unwrap the master key
