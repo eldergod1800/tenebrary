@@ -52,8 +52,8 @@ Kirigami.Dialog {
                   hint: qsTr("For other apps: Obsidian, Bear, Notesnook, any text editor. Pictures and attachments included. Text colors and fonts are left out.") },
                 { key: "html", label: qsTr("Web page (HTML)"),
                   hint: qsTr("One file to read in a browser or print. Pictures are inside the file.") },
-                { key: "backup", label: qsTr("pim backup"),
-                  hint: qsTr("Everything, exactly as stored, so pim can import it again.") }
+                { key: "backup", label: qsTr("Tenebrary backup"),
+                  hint: qsTr("Everything, exactly as stored, so Tenebrary can import it again.") }
             ]
             delegate: ColumnLayout {
                 required property var modelData
@@ -98,7 +98,7 @@ Kirigami.Dialog {
             }
             Controls.Label {
                 Layout.fillWidth: true
-                text: qsTr("Saved as an age file (.age): pim imports it with this password, and any age tool can open it too (for example “age -d file.zip.age > file.zip”). The password can't be recovered: without it, the backup can't be opened.")
+                text: qsTr("Saved as an age file (.age): Tenebrary imports it with this password, and any age tool can open it too (for example “age -d file.zip.age > file.zip”). The password can't be recovered: without it, the backup can't be opened.")
                 wrapMode: Text.Wrap
                 opacity: 0.7
                 font: Kirigami.Theme.smallFont

@@ -728,8 +728,8 @@ fn opentodo(vault: &mut Vault, data: &[u8]) -> Result<Summary> {
     if unread_rules > 0 {
         sum.notes.push(plural_note(
             unread_rules,
-            "repeat rule pim can't read yet is",
-            "repeat rules pim can't read yet are",
+            "repeat rule Tenebrary can't read yet is",
+            "repeat rules Tenebrary can't read yet are",
             "kept as text in the task's notes.",
         ));
     }
@@ -1337,10 +1337,10 @@ struct BackupFile {
 fn backup(vault: &mut Vault, src: &mut Source) -> Result<Summary> {
     let data = src
         .read("pim-export.json")
-        .ok_or_else(|| Error::BadFile("This isn't a pim backup (no pim-export.json inside).".to_string()))?;
+        .ok_or_else(|| Error::BadFile("This isn't a Tenebrary backup (no pim-export.json inside).".to_string()))?;
     let file: BackupFile = serde_json::from_slice(&data)?;
     if file.format != crate::export::BACKUP_FORMAT {
-        return Err(Error::BadFile(format!("Unexpected pim backup format \"{}\".", file.format)));
+        return Err(Error::BadFile(format!("Unexpected Tenebrary backup format \"{}\".", file.format)));
     }
     let mut sum = Summary::default();
     for mut item in file.items {

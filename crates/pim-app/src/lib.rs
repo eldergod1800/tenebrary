@@ -379,7 +379,8 @@ impl App {
     }
 
     /// scope: "view:today|inbox|next7|all|completed" or "list:<name>".
-    /// JSON array of top-level tasks (subtasks are in task_detail).
+    /// JSON array of top-level tasks, each with its subtasks (any depth) in
+    /// "subtaskItems" and "collapsed" when they are folded away.
     pub fn list_tasks(&self, scope: &str, query: &str) -> String {
         use pim_core::tasks::{sort_key, View};
         let Some(v) = &self.vault else { return "[]".into() };
@@ -413,7 +414,14 @@ impl App {
                 _ => std::cmp::Ordering::Equal,
             });
         }
-        Value::Array(list.into_iter().map(|i| task_json(i, &all, today)).collect()).to_string()
+        let collapsed = v.collapsed_tasks().unwrap_or_default();
+        Value::Array(list.into_iter().map(|i| task_tree(i, &all, &collapsed, today)).collect()).to_string()
+    }
+
+    /// Folds a task's subtasks away in lists, or shows them again.
+    pub fn set_task_collapsed(&mut self, id: &str, collapsed: bool) -> Res<()> {
+        let id = parse_id(id).ok_or("Bad id.")?;
+        self.change(|v| v.set_task_collapsed(id, collapsed))
     }
 
     /// Parses a quick-add line; the scope fills in a list (or today's date
@@ -480,9 +488,7 @@ impl App {
         let all = v.list(Section::Task, false).unwrap_or_default();
         let today = today();
         let mut j = task_json(&item, &all, today);
-        let mut subs: Vec<&Item> = all.iter().filter(|s| matches!(&s.fields, Fields::Task(st) if st.parent == Some(item.id))).collect();
-        subs.sort_by_key(|s| s.created);
-        j["subtaskItems"] = Value::Array(subs.into_iter().map(|s| task_json(s, &all, today)).collect());
+        j["subtaskItems"] = Value::Array(subtasks_of(item.id, &all).into_iter().map(|s| task_json(s, &all, today)).collect());
         if let Fields::Task(t) = &item.fields {
             if let Some(p) = t.parent.and_then(|p| all.iter().find(|x| x.id == p)) {
                 j["parentId"] = json!(p.id.to_string());
@@ -1294,6 +1300,22 @@ pub fn today() -> jiff::civil::Date {
     jiff::ZonedDateTime::now().date()
 }
 
+/// A task's direct subtasks, oldest first.
+fn subtasks_of(id: Uuid, all: &[Item]) -> Vec<&Item> {
+    let mut subs: Vec<&Item> = all.iter().filter(|s| matches!(&s.fields, Fields::Task(t) if t.parent == Some(id))).collect();
+    subs.sort_by_key(|s| s.created);
+    subs
+}
+
+/// task_json plus its subtasks, all the way down. Only call this on
+/// top-level tasks: a parent loop can't be reached from one.
+fn task_tree(item: &Item, all: &[Item], collapsed: &std::collections::BTreeSet<Uuid>, today: jiff::civil::Date) -> Value {
+    let mut j = task_json(item, all, today);
+    j["collapsed"] = json!(collapsed.contains(&item.id));
+    j["subtaskItems"] = Value::Array(subtasks_of(item.id, all).into_iter().map(|s| task_tree(s, all, collapsed, today)).collect());
+    j
+}
+
 fn task_json(item: &Item, all: &[Item], today: jiff::civil::Date) -> Value {
     use pim_core::tasks::Status;
     let Fields::Task(t) = &item.fields else { return Value::Null };
@@ -1307,6 +1329,7 @@ fn task_json(item: &Item, all: &[Item], today: jiff::civil::Date) -> Value {
         "id": item.id.to_string(),
         "title": item.title,
         "preview": preview_lines(item, 2),
+        "noteLine": preview_lines(item, 20).into_iter().find(|l| !l.trim().is_empty()).unwrap_or_default(),
         "list": t.list,
         "priority": t.priority,
         "status": match t.status { Status::Open => "open", Status::Done => "done", Status::WontDo => "wontdo" },
@@ -1473,6 +1496,30 @@ mod tests {
         let r = a.quick_add_task("Water plants every sunday", "view:inbox").unwrap();
         assert!(a.set_task_done(&r, true).unwrap().starts_with("Next: "));
         assert!(a.next_reminder_ms(0) == 0, "no reminders set");
+    }
+
+    #[test]
+    fn subtasks_and_note_line_in_lists() {
+        let mut a = app();
+        let top = a.quick_add_task("Trip", "view:inbox").unwrap();
+        let s1 = a.add_subtask(&top, "Pack").unwrap();
+        a.add_subtask(&top, "Book").unwrap();
+        a.add_subtask(&s1, "Socks").unwrap();
+        a.save_item(&top, "Trip", "<p></p><p>Leave early</p><p>second line</p>", "").unwrap();
+        a.save_item(&s1, "Pack", "<p>Blue bag</p>", "").unwrap();
+        let l = json(&a.list_tasks("view:inbox", ""));
+        assert_eq!(l.as_array().unwrap().len(), 1, "subtasks are nested, not listed twice");
+        assert_eq!(l[0]["noteLine"], "Leave early");
+        assert_eq!(l[0]["collapsed"], false);
+        let subs = l[0]["subtaskItems"].as_array().unwrap();
+        assert_eq!(subs.iter().map(|s| s["title"].as_str().unwrap()).collect::<Vec<_>>(), ["Pack", "Book"]);
+        assert_eq!(subs[0]["noteLine"], "Blue bag");
+        assert_eq!(subs[1]["noteLine"], "");
+        assert_eq!(subs[0]["subtaskItems"][0]["title"], "Socks");
+        a.set_task_collapsed(&top, true).unwrap();
+        assert_eq!(json(&a.list_tasks("view:inbox", ""))[0]["collapsed"], true);
+        a.set_task_collapsed(&top, false).unwrap();
+        assert_eq!(json(&a.list_tasks("view:inbox", ""))[0]["collapsed"], false);
     }
 
     #[test]

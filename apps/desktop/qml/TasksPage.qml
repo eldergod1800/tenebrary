@@ -16,6 +16,22 @@ Kirigami.Page {
     property string scope: "view:today"
     property var overview: ({ views: {}, lists: [] })
     property var tasks: []
+    // what the list shows: tasks and, under each open one, its subtasks
+    readonly property var rows: {
+        const out = []
+        let last = null
+        const add = (t, depth, group, first) => {
+            out.push({ task: t, depth: depth, group: group, first: first })
+            if (!t.collapsed)
+                for (const s of t.subtaskItems || []) add(s, depth + 1, group, false)
+        }
+        for (const t of tasks) {
+            const g = groupOf(t)
+            add(t, 0, g, g !== last)
+            last = g
+        }
+        return out
+    }
 
     readonly property var views: [
         { key: "inbox", label: qsTr("Inbox"), icon: "mail-folder-inbox" },
@@ -80,6 +96,12 @@ Kirigami.Page {
             applicationWindow().showPassiveNotification(
                 qsTr("Added to %1").arg(d.list || qsTr("Inbox")) + (d.dueText ? " · " + d.dueText : ""))
         }
+    }
+
+    function setCollapsed(t, collapsed) {
+        if (!backend.setTaskCollapsed(t.id, collapsed))
+            applicationWindow().showPassiveNotification(backend.lastError)
+        refresh()
     }
 
     function toggleDone(t) {
@@ -290,7 +312,7 @@ Kirigami.Page {
                 clip: true
                 spacing: 2
                 boundsBehavior: Flickable.StopAtBounds
-                model: page.tasks
+                model: page.rows
                 Controls.ScrollBar.vertical: Controls.ScrollBar { }
                 delegate: ColumnLayout {
                     id: taskBox
@@ -298,8 +320,9 @@ Kirigami.Page {
                     required property int index
                     width: ListView.view.width
                     spacing: 0
-                    readonly property string group: page.groupOf(modelData)
-                    readonly property bool firstOfGroup: index === 0 || page.groupOf(page.tasks[index - 1]) !== group
+                    readonly property var task: modelData.task
+                    readonly property string group: modelData.group
+                    readonly property bool firstOfGroup: modelData.first
                     // Overdue / Today / Upcoming / No date (tasks come sorted by due date)
                     RowLayout {
                         visible: taskBox.firstOfGroup && page.showGroups
@@ -323,12 +346,19 @@ Kirigami.Page {
                     }
                     TaskRow {
                         Layout.fillWidth: true
-                        task: taskBox.modelData
-                        selected: taskBox.modelData.id === page.currentId
-                        showList: !page.scope.startsWith("list:")
-                        listColor: page.colorOfList(taskBox.modelData.list)
-                        onOpenRequested: page.open(taskBox.modelData.id)
-                        onToggleRequested: page.toggleDone(taskBox.modelData)
+                        task: taskBox.task
+                        depth: taskBox.modelData.depth
+                        selected: taskBox.task.id === page.currentId
+                        showList: depth === 0 && !page.scope.startsWith("list:")
+                        listColor: page.colorOfList(taskBox.task.list)
+                        // clicking a folded task also unfolds its subtasks
+                        onOpenRequested: {
+                            const t = taskBox.task
+                            page.open(t.id)
+                            if (t.collapsed && t.subtasks > 0) Qt.callLater(page.setCollapsed, t, false)
+                        }
+                        onToggleRequested: page.toggleDone(taskBox.task)
+                        onCollapseRequested: Qt.callLater(page.setCollapsed, taskBox.task, !taskBox.task.collapsed)
                     }
                 }
                 Kirigami.PlaceholderMessage {

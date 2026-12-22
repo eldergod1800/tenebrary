@@ -6,7 +6,7 @@ import org.pim.desktop
 
 Kirigami.ApplicationWindow {
     id: root
-    title: "pim"
+    title: "Tenebrary"
     width: 1200
     height: 800
     minimumWidth: Kirigami.Units.gridUnit * 24
@@ -179,7 +179,7 @@ Kirigami.ApplicationWindow {
     Shortcut { sequence: "Ctrl+5"; enabled: backend.unlocked; onActivated: root.showSection("journal") }
     Shortcut { sequence: "Ctrl+L"; enabled: backend.unlocked; onActivated: backend.lock() }
 
-    // `pim --selftest <dir>` (development / CI only)
+    // `tenebrary --selftest <dir>` (development / CI only)
     Loader {
         active: Qt.application.arguments.indexOf("--selftest") >= 0
         sourceComponent: Component {

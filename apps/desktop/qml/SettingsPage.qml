@@ -111,7 +111,7 @@ Kirigami.ScrollablePage {
             wrapMode: Text.Wrap
             text: page.sync.configured
                   ? qsTr("Everything is encrypted on this device before it leaves; the server only stores ciphertext.")
-                  : qsTr("Keep this vault the same on all your devices through your own pim-server, or through a folder (a mounted share or USB drive). Everything is encrypted here first; the server can't read it.")
+                  : qsTr("Keep this vault the same on all your devices through your own sync server, or through a folder (a mounted share or USB drive). Everything is encrypted here first; the server can't read it.")
         }
         // ── not set up ──
         Controls.TextField {

@@ -37,10 +37,10 @@ public:
         if (!iface.isValid())
             return false;
         QVariantMap hints;
-        hints.insert(QStringLiteral("desktop-entry"), QStringLiteral("pim"));
+        hints.insert(QStringLiteral("desktop-entry"), QStringLiteral("tenebrary"));
         hints.insert(QStringLiteral("urgency"), QVariant::fromValue<uchar>(1));
         const QStringList actions{QStringLiteral("default"), QStringLiteral("Open")};
-        QDBusReply<uint> reply = iface.call(QStringLiteral("Notify"), QStringLiteral("pim"), uint(0),
+        QDBusReply<uint> reply = iface.call(QStringLiteral("Notify"), QStringLiteral("Tenebrary"), uint(0),
                                             QStringLiteral("view-task"), title, body, actions, hints, int(-1));
         if (!reply.isValid())
             return false;

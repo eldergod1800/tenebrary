@@ -1,4 +1,4 @@
-# pim
+# Tenebrary
 
 A private, local-first **personal information manager**: Notes, Memos, To-dos,
 Habits and Journal as separate sections that can link to each other.
@@ -8,7 +8,8 @@ Habits and Journal as separate sections that can link to each other.
 - Native apps: KDE Plasma (Qt 6/Kirigami), Android (Kotlin/Compose); iOS and web later.
 - Lossless export per section: TextBundle (Markdown + images), HTML, JSON.
 
-> Status: early development (Phase 0: core library). "pim" is a working name.
+> Status: early development (Phase 0: core library). Its home will be 4mortals.com.
+> "pim" was its working name and lives on inside: crate names, `pim://` links, the data folder and the key labels.
 
 ## Develop
 

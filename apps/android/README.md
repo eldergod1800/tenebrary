@@ -1,4 +1,4 @@
-# pim for Android
+# Tenebrary for Android
 
 Kotlin + Jetpack Compose on top of the same Rust core as the desktop
 (`crates/pim-app` through UniFFI bindings in `crates/pim-ffi`).

@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -23,6 +24,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.Repeat
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -73,6 +76,28 @@ fun TodosScreen(modifier: Modifier) {
     val overview by produceState(JSONObject(), rev) { value = io { Pim.core.taskOverview() }.obj() }
     val tasks by produceState(emptyList<JSONObject>(), rev, scope) { value = io { Pim.core.listTasks(scope, "") }.objects() }
 
+    // tasks and, under each open one, its subtasks: (depth, task)
+    val rows = remember(tasks) {
+        buildList {
+            fun walk(t: JSONObject, depth: Int) {
+                add(depth to t)
+                if (!t.optBoolean("collapsed")) t.optJSONArray("subtaskItems")?.let { for (i in 0 until it.length()) walk(it.getJSONObject(i), depth + 1) }
+            }
+            tasks.forEach { walk(it, 0) }
+        }
+    }
+
+    fun collapse(t: JSONObject, collapsed: Boolean) {
+        co.launch {
+            try {
+                io { Pim.core.setTaskCollapsed(t.str("id"), collapsed) }
+                Pim.changed()
+            } catch (e: Exception) {
+                Pim.notices.value = e.reason()
+            }
+        }
+    }
+
     fun add() {
         val text = line.trim()
         if (text.isEmpty()) return
@@ -108,8 +133,12 @@ fun TodosScreen(modifier: Modifier) {
                 }
             }
             LazyColumn(Modifier.fillMaxSize()) {
-                items(tasks, key = { it.str("id") }) { t ->
-                    TaskRow(t, onOpen = { open = t.str("id") }, onToggle = { done ->
+                items(rows, key = { it.second.str("id") }) { (depth, t) ->
+                    TaskRow(t, depth, onOpen = {
+                        open = t.str("id")
+                        // opening a folded task also unfolds its subtasks
+                        if (t.optBoolean("collapsed") && t.optInt("subtasks") > 0) collapse(t, false)
+                    }, onCollapse = { collapse(t, !t.optBoolean("collapsed")) }, onToggle = { done ->
                         co.launch {
                             try {
                                 val msg = io { Pim.core.setTaskDone(t.str("id"), done) }
@@ -120,7 +149,7 @@ fun TodosScreen(modifier: Modifier) {
                             }
                         }
                     })
-                    HorizontalDivider(Modifier.padding(start = 56.dp))
+                    HorizontalDivider(Modifier.padding(start = 72.dp + 28.dp * depth))
                 }
             }
         }
@@ -155,11 +184,24 @@ fun TaskCheck(done: Boolean, priority: Int, onToggle: (Boolean) -> Unit) {
 }
 
 @Composable
-private fun TaskRow(t: JSONObject, onOpen: () -> Unit, onToggle: (Boolean) -> Unit) {
+private fun TaskRow(t: JSONObject, depth: Int, onOpen: () -> Unit, onCollapse: () -> Unit, onToggle: (Boolean) -> Unit) {
     val done = t.optBoolean("done")
-    Row(Modifier.fillMaxWidth().clickable(onClick = onOpen).padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().clickable(onClick = onOpen).padding(start = 28.dp * depth, end = 16.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        // the arrow's space stays, so the checkboxes line up
+        Box(Modifier.width(36.dp).height(44.dp), contentAlignment = Alignment.Center) {
+            if (t.optInt("subtasks") > 0) {
+                val closed = t.optBoolean("collapsed")
+                IconButton(onClick = onCollapse) {
+                    Icon(
+                        if (closed) Icons.AutoMirrored.Filled.KeyboardArrowRight else Icons.Filled.KeyboardArrowDown,
+                        if (closed) "Show subtasks" else "Hide subtasks",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
         TaskCheck(done, t.optInt("priority"), onToggle)
-        Spacer(Modifier.width(16.dp))
+        Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(
                 t.str("title").ifBlank { "Untitled" },
@@ -167,11 +209,12 @@ private fun TaskRow(t: JSONObject, onOpen: () -> Unit, onToggle: (Boolean) -> Un
                 textDecoration = if (done) TextDecoration.LineThrough else null,
                 color = if (done) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
             )
+            t.str("noteLine").takeIf { it.isNotEmpty() }?.let {
+                Text(it, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             val bits = buildList {
                 t.str("dueText").takeIf { it.isNotEmpty() }?.let { add(it) }
-                t.str("list").takeIf { it.isNotEmpty() }?.let { add(it) }
-                val subs = t.optInt("subtasks")
-                if (subs > 0) add("${t.optInt("subtasksDone")}/$subs")
+                if (depth == 0) t.str("list").takeIf { it.isNotEmpty() }?.let { add(it) }
             }
             if (bits.isNotEmpty() || t.str("repeat").isNotEmpty()) {
                 Row(verticalAlignment = Alignment.CenterVertically) {

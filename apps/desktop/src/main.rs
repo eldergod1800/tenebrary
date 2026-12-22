@@ -13,7 +13,7 @@ fn apply_ink() {
         .map(std::path::PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".local/share")))
         .unwrap_or_else(std::env::temp_dir)
-        .join("pim");
+        .join("pim"); // the data folder keeps its first name (see docs/DESIGN.md)
     let path = base.join("Ink.colors");
     let text = include_str!("../theme/Ink.colors");
     if std::fs::read_to_string(&path).ok().as_deref() != Some(text) {
@@ -34,9 +34,9 @@ fn main() {
 
     let mut app = QApplication::new();
     if let Some(mut app) = app.as_mut() {
-        app.as_mut().set_application_name(&QString::from("pim"));
-        app.as_mut().set_organization_name(&QString::from("pim"));
-        app.as_mut().set_organization_domain(&QString::from("pim.local"));
+        app.as_mut().set_application_name(&QString::from("tenebrary"));
+        app.as_mut().set_organization_name(&QString::from("tenebrary"));
+        app.as_mut().set_organization_domain(&QString::from("4mortals.com"));
     }
     apply_ink();
     let mut engine = QQmlApplicationEngine::new();

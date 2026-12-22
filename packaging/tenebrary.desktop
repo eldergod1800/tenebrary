@@ -1,12 +1,12 @@
 [Desktop Entry]
 Type=Application
-Name=pim
+Name=Tenebrary
 GenericName=Personal information manager
 Comment=Private notes, memos, to-dos, habits and journal
-Exec=pim
-Icon=pim
+Exec=tenebrary
+Icon=tenebrary
 Terminal=false
 Categories=Office;Qt;KDE;
 Keywords=notes;memos;todo;tasks;habits;journal;diary;
-StartupWMClass=pim
+StartupWMClass=tenebrary
 SingleMainWindow=true

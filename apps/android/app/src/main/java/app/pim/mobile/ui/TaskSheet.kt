@@ -35,6 +35,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.pim.mobile.Pim
 import app.pim.mobile.io
@@ -202,7 +203,12 @@ fun TaskSheet(id: String, onDismiss: () -> Unit) {
                             }
                         }
                         Spacer(Modifier.width(12.dp))
-                        Text(s.str("title"))
+                        Column {
+                            Text(s.str("title"))
+                            s.str("noteLine").takeIf { it.isNotEmpty() }?.let {
+                                Text(it, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
                     }
                 }
                 OutlinedTextField(

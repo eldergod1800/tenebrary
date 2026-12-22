@@ -26,8 +26,8 @@ Kirigami.Dialog {
         { key: "opentodo", label: qsTr("OpenTodo"), folder: false,
           hint: qsTr("In OpenTodo: Settings → Data → Export → “Download export (JSON)”. Projects become lists; tasks keep their subtasks, dates, repeats, priorities, labels, reminders and notes. Habits come across with their check-ins.") },
         { key: "markdown", label: qsTr("Markdown or HTML files"), folder: true,
-          hint: qsTr("A .zip or a folder of .md, .html or .txt files (Obsidian, Joplin, Bear TextBundles, pim's own Markdown export). Folders become tags.") },
-        { key: "backup", label: qsTr("pim backup"), folder: false,
+          hint: qsTr("A .zip or a folder of .md, .html or .txt files (Obsidian, Joplin, Bear TextBundles, Tenebrary's own Markdown export). Folders become tags.") },
+        { key: "backup", label: qsTr("Tenebrary backup"), folder: false,
           hint: qsTr("A backup made with “Back up everything…”. Restores everything exactly; items already in this vault are left alone.") }
     ]
     readonly property var current: kinds.find(k => k.key === kind) || kinds[0]

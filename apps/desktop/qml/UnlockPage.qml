@@ -110,7 +110,7 @@ Kirigami.Page {
             horizontalAlignment: Text.AlignHCenter
             color: Ink.textMuted
             text: page.joining
-                  ? qsTr("Already using pim on another device? Sign in to your sync server with your vault password to bring the vault here.")
+                  ? qsTr("Already using Tenebrary on another device? Sign in to your sync server with your vault password to bring the vault here.")
                   : qsTr("Everything you write is encrypted with this password. There is no way to recover it if you forget it, so store it in your password manager.")
         }
         // --- join from a sync server ---
@@ -224,7 +224,7 @@ Kirigami.Page {
         Controls.ToolButton {
             Layout.alignment: Qt.AlignHCenter
             visible: !backend.vaultExists && !page.backend.syncBusy
-            text: page.joining ? qsTr("Create a new vault instead") : qsTr("Use pim on another device? Sign in to sync")
+            text: page.joining ? qsTr("Create a new vault instead") : qsTr("Use Tenebrary on another device? Sign in to sync")
             onClicked: { page.joining = !page.joining; page.backend.lastError = ""; (page.joining ? joinUrl : pw).forceActiveFocus() }
         }
         Controls.ToolButton {

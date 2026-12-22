@@ -16,9 +16,9 @@ inline void pim_apply_ink(const QString &schemePath)
     // which honors this per-application scheme file.
     qApp->setProperty("KDE_COLOR_SCHEME_PATH", schemePath);
 
-    // Wayland app id = the installed pim.desktop, so Plasma shows pim's
-    // name and icon (a Nix-wrapped binary would otherwise be ".pim-wrapped").
-    QGuiApplication::setDesktopFileName(QStringLiteral("pim"));
+    // Wayland app id = the installed tenebrary.desktop, so Plasma shows its
+    // name and icon (a Nix-wrapped binary would otherwise be ".tenebrary-wrapped").
+    QGuiApplication::setDesktopFileName(QStringLiteral("tenebrary"));
 
     // Controls drawn by the Breeze QStyle use the application palette.
     QPalette p;

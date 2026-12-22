@@ -131,6 +131,10 @@ impl PimApp {
     pub fn set_task_done(&self, id: String, done: bool) -> R<String> {
         self.a().set_task_done(&id, done).map_err(fail)
     }
+    /// Folds a task's subtasks away in lists (this device only).
+    pub fn set_task_collapsed(&self, id: String, collapsed: bool) -> R<()> {
+        self.a().set_task_collapsed(&id, collapsed).map_err(fail)
+    }
     pub fn update_task(&self, id: String, patch: String) -> R<()> {
         self.a().update_task(&id, &patch).map_err(fail)
     }

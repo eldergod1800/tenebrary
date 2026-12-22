@@ -36,14 +36,14 @@ Rectangle {
                 color: Ink.accent
                 Controls.Label {
                     anchors.centerIn: parent
-                    text: "p"
+                    text: "T"
                     color: Ink.accentInk
                     font.weight: Font.Bold
                     font.pointSize: 10
                 }
             }
             Controls.Label {
-                text: "pim"
+                text: "Tenebrary"
                 color: Ink.text
                 font.weight: Font.DemiBold
                 font.pointSize: 11

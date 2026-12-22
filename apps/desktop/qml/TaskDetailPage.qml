@@ -372,13 +372,27 @@ Kirigami.Page {
                         checked: modelData.done
                         onToggled: { page.backend.setTaskDone(modelData.id, checked); page.reload() }
                     }
-                    Controls.Label {
+                    ColumnLayout {
                         Layout.fillWidth: true
-                        text: modelData.title + (modelData.subtasks > 0 ? "   " + modelData.subtasksDone + "/" + modelData.subtasks : "")
-                        font.strikeout: modelData.done
-                        font.underline: subHover.hovered
-                        color: modelData.done ? Ink.textFaint : Ink.text
-                        elide: Text.ElideRight
+                        spacing: 0
+                        Controls.Label {
+                            Layout.fillWidth: true
+                            text: modelData.title + (modelData.subtasks > 0 ? "   " + modelData.subtasksDone + "/" + modelData.subtasks : "")
+                            font.strikeout: modelData.done
+                            font.underline: subHover.hovered
+                            color: modelData.done ? Ink.textFaint : Ink.text
+                            elide: Text.ElideRight
+                        }
+                        Controls.Label {   // first line of its notes
+                            Layout.fillWidth: true
+                            visible: text !== ""
+                            text: modelData.noteLine || ""
+                            textFormat: Text.PlainText
+                            color: Ink.textFaint
+                            font.pointSize: Ink.sizeSmall
+                            elide: Text.ElideRight
+                            maximumLineCount: 1
+                        }
                         HoverHandler { id: subHover; cursorShape: Qt.PointingHandCursor }
                         TapHandler { onTapped: page.openTask(modelData.id) }
                         Controls.ToolTip.text: qsTr("Open this subtask: its own notes, subtasks, date and more")

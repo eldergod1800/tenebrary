@@ -124,12 +124,12 @@ fun SettingsScreen(modifier: Modifier) {
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Security", style = MaterialTheme.typography.titleMedium)
-                Text("pim locks itself 5 minutes after you leave it. Reminders still arrive while it's locked.", style = MaterialTheme.typography.bodySmall)
+                Text("Tenebrary locks itself 5 minutes after you leave it. Reminders still arrive while it's locked.", style = MaterialTheme.typography.bodySmall)
                 FingerprintSetting()
                 OutlinedButton(onClick = { Pim.lock() }) { Text("Lock now") }
             }
         }
-        Text("pim ${BuildConfigInfo.VERSION} · Rich formatting, tables and pictures are edited on the desktop.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("Tenebrary ${BuildConfigInfo.VERSION} · Rich formatting, tables and pictures are edited on the desktop.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 

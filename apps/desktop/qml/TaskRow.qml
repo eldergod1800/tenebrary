@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// One task in a list: round checkbox (ring color = priority), title, and a
-// line with due date, repeat, subtasks, list and tags.
+// One task in a list: arrow to fold its subtasks, round checkbox (ring color
+// = priority), title, the first line of its notes, and a line with due date,
+// repeat, list and tags. Subtasks are rows of their own, indented by depth.
 import QtQuick
 import QtQuick.Layouts
 import QtQuick.Controls as Controls
@@ -11,14 +12,17 @@ Controls.ItemDelegate {
     required property var task
     property bool selected: false
     property bool showList: true
+    property int depth: 0
+    readonly property bool hasSubtasks: (task.subtasks || 0) > 0
     signal openRequested()
     signal toggleRequested()
+    signal collapseRequested()
 
     property color listColor: Ink.textFaint
     highlighted: selected
     hoverEnabled: true
     onClicked: openRequested()
-    leftPadding: 12
+    leftPadding: 4 + depth * 28
     rightPadding: 12
     topPadding: 10
     bottomPadding: 10
@@ -36,6 +40,36 @@ Controls.ItemDelegate {
 
     contentItem: RowLayout {
         spacing: 12
+        // the arrow (its space stays, so checkboxes line up)
+        Item {
+            Layout.alignment: Qt.AlignTop
+            Layout.rightMargin: -8
+            implicitWidth: 20
+            implicitHeight: 23
+            Controls.AbstractButton {
+                id: arrow
+                anchors.fill: parent
+                visible: row.hasSubtasks
+                hoverEnabled: true
+                text: row.task.collapsed ? qsTr("Show subtasks") : qsTr("Hide subtasks")
+                Accessible.name: text
+                onClicked: row.collapseRequested()
+                contentItem: Item {
+                    Kirigami.Icon {
+                        anchors.centerIn: parent
+                        source: row.task.collapsed ? "go-next-symbolic" : "go-down-symbolic"
+                        implicitWidth: 14
+                        implicitHeight: 14
+                        isMask: true
+                        color: arrow.hovered ? Ink.text : Ink.textFaint
+                    }
+                }
+                HoverHandler { cursorShape: Qt.PointingHandCursor }
+                Controls.ToolTip.text: text
+                Controls.ToolTip.visible: hovered
+                Controls.ToolTip.delay: 800
+            }
+        }
         // the checkbox
         Rectangle {
             id: box
@@ -73,13 +107,22 @@ Controls.ItemDelegate {
                 font.weight: Font.Medium
                 font.strikeout: row.task.done
             }
+            Controls.Label {
+                Layout.fillWidth: true
+                visible: text !== ""
+                text: row.task.noteLine || ""
+                textFormat: Text.PlainText
+                elide: Text.ElideRight
+                maximumLineCount: 1
+                color: Ink.textFaint
+                font.pointSize: Ink.sizeSmall
+            }
             Flow {
                 Layout.fillWidth: true
                 spacing: 12
-                visible: !!row.task.dueText || !!row.task.repeat || row.task.subtasks > 0 || (row.task.tags || []).length > 0
+                visible: !!row.task.dueText || !!row.task.repeat || (row.task.tags || []).length > 0
                 Meta { visible: !!row.task.dueText; icon: "view-calendar-day"; text: row.task.dueText; tint: row.dueColor }
                 Meta { visible: !!row.task.repeat; icon: "media-playlist-repeat"; text: row.task.repeat }
-                Meta { visible: row.task.subtasks > 0; icon: "view-task-child"; text: row.task.subtasksDone + "/" + row.task.subtasks }
                 Meta { visible: row.task.reminders && row.task.reminders.length > 0; icon: "notifications"; text: "" }
                 Repeater {
                     model: row.task.tags || []

@@ -1,5 +1,5 @@
 {
-  description = "pim — private, local-first personal information manager";
+  description = "Tenebrary — private, local-first personal information manager";
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
   # Rust with Android targets (nixpkgs' rustc ships no Android std).
@@ -13,7 +13,7 @@
       systems = [ "x86_64-linux" "aarch64-linux" ];
       forAll = f: nixpkgs.lib.genAttrs systems (s: f nixpkgs.legacyPackages.${s});
     in {
-      # Desktop app: `nix build` (result/bin/pim). Installed on the desktop through
+      # Desktop app: `nix build` (result/bin/tenebrary). Installed on the desktop through
       # /etc/nixos, which calls nix/package.nix with the system nixpkgs.
       packages = forAll (pkgs: rec {
         pim = pkgs.callPackage ./nix/package.nix { src = self; };

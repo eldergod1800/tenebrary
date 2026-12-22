@@ -127,7 +127,7 @@ pub mod qobject {
         #[qinvokable]
         fn task_overview(self: &Backend) -> QString;
         /// scope: "view:today|inbox|next7|all|completed" or "list:<name>".
-        /// JSON array of top-level tasks (subtasks are in task_detail).
+        /// JSON array of top-level tasks with their subtasks nested inside.
         #[qinvokable]
         fn list_tasks(self: &Backend, scope: &QString, query: &QString) -> QString;
         /// Parses a quick-add line; the scope fills in a list (or today's
@@ -138,6 +138,9 @@ pub mod qobject {
         /// it. Returns a message to show, e.g. "Next: Sun, Dec 27".
         #[qinvokable]
         fn set_task_done(self: Pin<&mut Backend>, id: &QString, done: bool) -> QString;
+        /// Folds a task's subtasks away in the list, or shows them again.
+        #[qinvokable]
+        fn set_task_collapsed(self: Pin<&mut Backend>, id: &QString, collapsed: bool) -> bool;
         /// JSON: the task's fields + subtasks + repeat/reminder text.
         #[qinvokable]
         fn task_detail(self: &Backend, id: &QString) -> QString;
@@ -587,6 +590,10 @@ impl qobject::Backend {
     pub fn set_task_done(self: Pin<&mut Self>, id: &QString, done: bool) -> QString {
         let i = s(id);
         self.act_s(move |a| a.set_task_done(&i, done))
+    }
+    pub fn set_task_collapsed(self: Pin<&mut Self>, id: &QString, collapsed: bool) -> bool {
+        let i = s(id);
+        self.act(move |a| a.set_task_collapsed(&i, collapsed))
     }
     pub fn task_detail(&self, id: &QString) -> QString {
         q(&self.app.task_detail(&s(id)))

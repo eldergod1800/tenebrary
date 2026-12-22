@@ -51,7 +51,7 @@ impl Format {
     }
 }
 
-/// Suggested file name, e.g. `pim Notes 2026-12-20.zip`, `pim backup 2026-12-20.zip`.
+/// Suggested file name, e.g. `Tenebrary Notes 2026-12-20.zip`, `Tenebrary backup 2026-12-20.zip`.
 pub fn default_file_name(section: Option<Section>, format: Format) -> String {
     let what = match (section, format) {
         (None, Format::Backup) => "backup".to_string(),
@@ -59,7 +59,7 @@ pub fn default_file_name(section: Option<Section>, format: Format) -> String {
         (Some(s), Format::Backup) => format!("{} backup", s.display_name()),
         (Some(s), _) => s.display_name().to_string(),
     };
-    format!("pim {what} {}.{}", fmt_millis(crate::model::Hlc::now_millis()), format.extension())
+    format!("Tenebrary {what} {}.{}", fmt_millis(crate::model::Hlc::now_millis()), format.extension())
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -320,8 +320,8 @@ fn html_page(vault: &Vault, items: &[Item], section: Option<Section>) -> Result<
         ));
     }
     let title = match section {
-        Some(s) => format!("{} — pim export", s.display_name()),
-        None => "pim export".to_string(),
+        Some(s) => format!("{} — Tenebrary export", s.display_name()),
+        None => "Tenebrary export".to_string(),
     };
     let page = html::to_html_page(&title, &format!("<style>{EXTRA_CSS}</style>\n{body}"));
     Ok((page.into_bytes(), Summary { items: items.len(), attachments, missing }))

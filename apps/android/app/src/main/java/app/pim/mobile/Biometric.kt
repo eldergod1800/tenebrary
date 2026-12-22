@@ -86,7 +86,7 @@ object Biometric {
             disable(activity)
             return failed("Fingerprint unlock stopped working (${e.message}). Use your password.")
         }
-        prompt(activity, cipher, "Unlock pim", { c ->
+        prompt(activity, cipher, "Unlock Tenebrary", { c ->
             val pw = c.doFinal(Base64.decode(p.getString(CT, null), Base64.NO_WRAP))
             got(String(pw, Charsets.UTF_8))
             pw.fill(0)

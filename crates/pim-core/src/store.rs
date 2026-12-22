@@ -836,6 +836,21 @@ impl Vault {
         self.meta_set(&format!("sync/state/{key}"), value)
     }
 
+    /// Tasks whose subtasks are folded away in lists. Kept on this device
+    /// only (not synced): it's how this screen looks, not part of the task.
+    pub fn collapsed_tasks(&self) -> Result<std::collections::BTreeSet<Uuid>> {
+        Ok(self.meta_get("tasks-collapsed")?.and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default())
+    }
+
+    pub fn set_task_collapsed(&mut self, id: Uuid, collapsed: bool) -> Result<()> {
+        let mut set = self.collapsed_tasks()?;
+        let changed = if collapsed { set.insert(id) } else { set.remove(&id) };
+        if changed {
+            self.meta_set("tasks-collapsed", &serde_json::to_string(&set)?)?;
+        }
+        Ok(())
+    }
+
     fn meta_set_synced(&self, key: &str, value: &str) -> Result<()> {
         self.meta_set(key, value)?;
         let prev: Hlc = self.meta_get(&format!("sync/meta-hlc/{key}"))?.and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default();

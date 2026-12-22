@@ -80,7 +80,7 @@ fn friendly(e: &pim_sync::Error) -> String {
     match e {
         pim_sync::Error::Unauthorized => "Wrong account or password.".into(),
         pim_sync::Error::WrongVault => {
-            "This sync account holds a different vault. On a device with its own vault you can only sync to an empty account; to use the account's vault here, start pim without a vault and sign in from the first screen.".into()
+            "This sync account holds a different vault. On a device with its own vault you can only sync to an empty account; to use the account's vault here, start Tenebrary without a vault and sign in from the first screen.".into()
         }
         pim_sync::Error::NoVault => "There is no vault on this sync account yet. Set up sync from a device that has your vault first.".into(),
         pim_sync::Error::Core(pim_core::Error::Decrypt) => "Wrong password for this vault.".into(),

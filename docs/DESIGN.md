@@ -328,3 +328,12 @@ NixOS module. Admin: create users, quotas, backups (just copy the encrypted data
 - Final name (check trademark and package-name collisions on GitHub, Flathub, AUR, F-Droid).
 - Hosted tier: business entity, pricing, storage provider.
 - Whether to add Matrix-style sharing with other users (affects signatures and key directory).
+
+## Name
+
+The app is **Tenebrary** (chosen 2026-12-22; home: 4mortals.com). "pim" was the
+working name and stays in everything that existing vaults, backups and devices
+depend on. **Never rename these:** the `pim/v1/...` key and AAD labels, the
+FIDO2 relying party `pim`, `pim.db`, the data folder `~/.local/share/pim`,
+`pim://` links, `pim-blob:`, `org.pim` and `pim-export` in exports, and the
+Android Keystore alias. Crate names and the pim-server service keep it too.

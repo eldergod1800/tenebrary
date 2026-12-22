@@ -128,7 +128,7 @@ fun UnlockScreen() {
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Spacer(Modifier.height(40.dp))
-            Text("pim", style = MaterialTheme.typography.displayMedium, color = MaterialTheme.colorScheme.primary)
+            Text("Tenebrary", style = MaterialTheme.typography.displayMedium, color = MaterialTheme.colorScheme.primary)
             Text(
                 when (mode) {
                     Mode.Unlock -> "Enter your vault password."

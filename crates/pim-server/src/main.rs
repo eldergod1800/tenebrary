@@ -39,7 +39,7 @@ fn main() {
         ["invite", name] => match store.invite(name) {
             Ok(code) => {
                 println!("Invite for account \"{name}\" (valid 7 days, use once):\n\n    {code}\n");
-                println!("Enter it in pim → Settings → Sync on the first device.");
+                println!("Enter it in Tenebrary → Settings → Sync on the first device.");
                 0
             }
             Err(e) => fail(e),

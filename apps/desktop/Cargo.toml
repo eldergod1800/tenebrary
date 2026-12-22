@@ -1,12 +1,12 @@
 [package]
 name = "pim-desktop"
-description = "pim for KDE Plasma (Qt 6 + Kirigami)"
+description = "Tenebrary for KDE Plasma (Qt 6 + Kirigami)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [[bin]]
-name = "pim"
+name = "tenebrary"
 path = "src/main.rs"
 
 [dependencies]

@@ -1,4 +1,4 @@
-# pim desktop app (Qt 6 + Kirigami), for nixpkgs' callPackage.
+# Tenebrary desktop app (Qt 6 + Kirigami), for nixpkgs' callPackage.
 # Used by this repo's flake (`nix build`) and by the desktop's /etc/nixos, which
 # calls it with the system nixpkgs so Qt matches the running Plasma.
 { lib, rustPlatform, kdePackages, qt6, pkg-config, openssl, aws-lc, perl, sqlcipher
@@ -12,7 +12,7 @@ let
   cargoToml = lib.importTOML "${src}/Cargo.toml";
 in
 rustPlatform.buildRustPackage {
-  pname = "pim";
+  pname = "tenebrary";
   version = cargoToml.workspace.package.version;
   inherit src;
 
@@ -44,14 +44,14 @@ rustPlatform.buildRustPackage {
   '';
 
   postInstall = ''
-    install -Dm644 packaging/pim.desktop $out/share/applications/pim.desktop
-    install -Dm644 packaging/pim.svg $out/share/icons/hicolor/scalable/apps/pim.svg
+    install -Dm644 packaging/tenebrary.desktop $out/share/applications/tenebrary.desktop
+    install -Dm644 packaging/tenebrary.svg $out/share/icons/hicolor/scalable/apps/tenebrary.svg
   '';
 
   meta = {
     description = "Private, local-first notes, memos, to-dos, habits and journal";
     license = lib.licenses.gpl3Plus;
     platforms = lib.platforms.linux;
-    mainProgram = "pim";
+    mainProgram = "tenebrary";
   };
 }

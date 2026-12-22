@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// `pim --selftest <dir>`: drives the real UI through its main flows against a
+// `tenebrary --selftest <dir>`: drives the real UI through its main flows against a
 // throwaway vault (PIM_VAULT_DIR), checks results, saves screenshots to <dir>,
 // prints PASS/FAIL lines and quits. Used for development and CI.
 import QtQuick
@@ -263,7 +263,7 @@ QtObject {
                 t.check(html.indexOf("Exported 2 memos") === 0, "html export: " + html)
                 const all = t.backend.exportTo("", "backup", t.outDir + "/export-all.zip", "")
                 t.check(all.indexOf("Exported 3 items") === 0, "backup export: " + all)
-                t.check(t.backend.exportFileName("", "backup").match(/^pim backup \d{4}-\d\d-\d\d\.zip$/) !== null,
+                t.check(t.backend.exportFileName("", "backup").match(/^Tenebrary backup \d{4}-\d\d-\d\d\.zip$/) !== null,
                         "default backup name: " + t.backend.exportFileName("", "backup"))
                 t.check(t.backend.exportTo("note", "nope", t.outDir + "/x", "") === "", "unknown format rejected")
                 const enc = t.backend.exportTo("", "backup", t.outDir + "/export-enc.zip", "a long backup password")
@@ -519,6 +519,19 @@ QtObject {
                 const subsub = t.backend.addSubtask(sub, "Call DMV")
                 const ds = JSON.parse(t.backend.taskDetail(sub))
                 t.check(ds.parentId === top.id && ds.subtasks === 1, "subtask has its own subtask and knows its parent")
+                // the list shows subtasks under their task; the arrow folds them
+                t.backend.saveItem(top.id, top.title, "<p>Bring the old plates</p><p>more</p>", "")
+                t.backend.saveItem(sub, kids[0].title, "<p>In the glove box</p>", "")
+                tp.refresh()
+                const at = tp.rows.findIndex(r => r.task.id === top.id)
+                t.check(tp.rows.slice(at, at + 4).map(r => r.depth).join() === "0,1,2,1", "subtasks listed under their task")
+                t.check(tp.rows[at].task.noteLine === "Bring the old plates" && tp.rows[at + 1].task.noteLine === "In the glove box",
+                        "first note line on the task and its subtask")
+                const n = tp.rows.length
+                tp.setCollapsed(tp.rows[at].task, true)
+                t.check(tp.rows.length === n - 3, "folding hides the subtasks")
+                tp.setCollapsed(tp.rows[at].task, false)
+                t.check(tp.rows.length === n, "unfolding shows them again")
                 tp.open(top.id)
                 break
             }
