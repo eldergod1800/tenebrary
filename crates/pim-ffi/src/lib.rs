@@ -156,6 +156,17 @@ impl PimApp {
     pub fn due_reminders(&self, since_ms: i64, now_ms: i64) -> String {
         self.a().due_reminders(since_ms, now_ms)
     }
+    /// {items,next}: what to set alarms for; "" while locked.
+    pub fn upcoming_reminders(&self, after_ms: i64, days: i64, max: u32) -> String {
+        self.a().upcoming_reminders(after_ms, days, max as usize)
+    }
+    /// Reminders up to when this device has shown; 0 = never recorded.
+    pub fn reminders_seen(&self) -> i64 {
+        self.a().reminders_seen()
+    }
+    pub fn set_reminders_seen(&self, ms: i64) {
+        self.a().set_reminders_seen(ms)
+    }
     /// The next reminder after `after_ms`, or 0.
     pub fn next_reminder_ms(&self, after_ms: i64) -> i64 {
         self.a().next_reminder_ms(after_ms)

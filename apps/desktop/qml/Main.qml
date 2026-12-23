@@ -210,9 +210,10 @@ Kirigami.ApplicationWindow {
             if (root.selfTesting) return
             const due = JSON.parse(backend.dueReminders(root.remindersSince, now))
             for (const n of root.reminderNotices(due, now))
+                // They stay on screen until closed or clicked.
                 // No notification service: leave the time where it is and
                 // try them all again next round.
-                if (!notifier.notify(n.title, n.body, n.key)) return
+                if (!notifier.notify(n.title, n.body, n.key, true)) return
             root.remindersSince = now
             if (due.length > 0 || now - root.remindersSaved > 300000) {
                 backend.setRemindersSeen(now)

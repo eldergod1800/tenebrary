@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 import uniffi.pim_ffi.PimApp
@@ -47,13 +48,19 @@ object Pim {
         revision.value++
         loop?.cancel()
         loop = scope.launch {
-            syncNow()
+            // Sync first, so to-dos finished elsewhere don't come up as
+            // missed. Offline or slow: go ahead after 15 s.
+            val first = launch { syncNow() }
+            withTimeoutOrNull(15_000) { first.join() }
+            Reminders.catchUp(ctx)
             while (isActive) {
                 delay(5 * 60_000L)
                 syncNow()
+                Reminders.catchUp(ctx)
             }
         }
-        Reminders.schedule(ctx)
+        Reminders.unlocked(ctx)
+        scope.launch { Reminders.schedule(ctx) }
     }
 
     fun lock() {

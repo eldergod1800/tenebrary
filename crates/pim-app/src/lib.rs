@@ -670,6 +670,52 @@ impl App {
         best.unwrap_or(0)
     }
 
+    /// Reminders to plan ahead for (a phone sets an alarm for each): JSON
+    /// {items: [{id,title,body,at}], next} with everything in
+    /// (after_ms, after_ms + days], at most `max`, oldest first. `next` is
+    /// the first reminder left out (0: none known). The text is written for
+    /// the day it goes off, not for today. "" while locked.
+    pub fn upcoming_reminders(&self, after_ms: i64, days: i64, max: usize) -> String {
+        /// How far ahead habits (which never end) are searched for `next`.
+        const HABIT_DAYS: i64 = 60;
+        let Some(v) = &self.vault else { return String::new() };
+        let tz = jiff::tz::TimeZone::system();
+        let day_of = |ms: i64| jiff::Timestamp::from_millisecond(ms).ok().map(|t| t.to_zoned_datetime(tz.clone()).date());
+        let mut all: Vec<(i64, Value)> = Vec::new();
+        for item in v.list(Section::Task, false).unwrap_or_default() {
+            let Fields::Task(t) = &item.fields else { continue };
+            for at in t.reminder_times().into_iter().filter(|at| *at > after_ms) {
+                let Some(day) = day_of(at) else { continue };
+                let when = t.due.as_ref().map(|d| due_text(d, day)).unwrap_or_default();
+                let body = if t.list.is_empty() { format!("Due {when}") } else { format!("Due {when} · {}", t.list) };
+                all.push((at, json!({ "id": item.id.to_string(), "title": item.title, "body": body, "at": at })));
+            }
+        }
+        if let Some(first) = day_of(after_ms) {
+            for item in v.list(Section::Habit, false).unwrap_or_default() {
+                let Some(h) = habit_of(&item) else { continue };
+                let mut day = first;
+                for _ in 0..=days.max(HABIT_DAYS) {
+                    for at in h.reminder_times(day).into_iter().filter(|at| *at > after_ms) {
+                        let mut body = h.schedule.describe();
+                        let prog = h.progress_text(day);
+                        if !prog.is_empty() {
+                            body = format!("{prog} · {body}");
+                        }
+                        all.push((at, json!({ "id": format!("habit:{}", item.id), "title": item.title, "body": body, "at": at })));
+                    }
+                    let Ok(next) = day.tomorrow() else { break };
+                    day = next;
+                }
+            }
+        }
+        all.sort_by_key(|(at, _)| *at);
+        let until = after_ms.saturating_add(days.saturating_mul(86_400_000));
+        let n = all.iter().take(max).take_while(|(at, _)| *at <= until).count();
+        let next = all.get(n).map_or(0, |(at, _)| *at);
+        json!({ "items": all.into_iter().take(n).map(|(_, v)| v).collect::<Vec<_>>(), "next": next }).to_string()
+    }
+
     /// "fri 5pm" → {"date","time","text"} or null.
     pub fn parse_due(&self, text: &str) -> String {
         let today = today();
@@ -1531,6 +1577,35 @@ mod tests {
         assert_eq!(missed[0]["at"], at);
         a.set_reminders_seen(later);
         assert_eq!(json(&a.due_reminders(a.reminders_seen(), later + 1000)).as_array().unwrap().len(), 0);
+    }
+
+    #[test]
+    fn upcoming_reminders_cover_later_days() {
+        let mut a = app();
+        let tz = jiff::tz::TimeZone::system();
+        let ms = |d: jiff::civil::Date, h: i8| d.at(h, 0, 0, 0).to_zoned_datetime(tz.clone()).unwrap().timestamp().as_millisecond();
+        let day = |n: i64| today().checked_add(jiff::Span::new().days(n)).unwrap();
+        let start = ms(today(), 12);
+        assert_eq!(json(&a.upcoming_reminders(start, 14, 100))["next"], 0, "nothing at all");
+        // a habit every day at 8: tomorrow and on, not just today
+        let h = a.create_habit("Stretch").unwrap();
+        a.update_habit(&h, r#"{"reminders":["08:00"]}"#).unwrap();
+        let t = a.quick_add_task("Call the bank", "view:inbox").unwrap();
+        a.update_task(&t, &json!({ "due": { "date": day(3).to_string(), "time": "17:00" }, "reminders": [0] }).to_string()).unwrap();
+        let up = json(&a.upcoming_reminders(start, 14, 100));
+        let items = up["items"].as_array().unwrap();
+        assert_eq!(items.len(), 15, "14 mornings + the to-do");
+        assert_eq!(items[0]["at"], ms(day(1), 8));
+        assert_eq!(items[0]["id"], format!("habit:{h}"));
+        let bank = items.iter().find(|i| i["id"] == t.as_str()).unwrap();
+        assert_eq!(bank["body"], "Due Today 5:00 PM", "worded for the day it goes off");
+        assert_eq!(up["next"], ms(day(15), 8), "the first one left out");
+        // a short plan says where it stops
+        let up = json(&a.upcoming_reminders(start, 14, 2));
+        assert_eq!(up["items"].as_array().unwrap().len(), 2);
+        assert_eq!(up["next"], ms(day(3), 8));
+        a.lock();
+        assert_eq!(a.upcoming_reminders(start, 14, 100), "");
     }
 
     #[test]
