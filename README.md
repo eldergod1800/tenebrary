@@ -16,6 +16,8 @@ the dark, with the lights on only for you.
   calendar and plain-English quick add ("Pay rent tomorrow 5pm !high every month").
 - **Habits** with counts, schedules, streaks and history.
 - **Journal** with a timeline, moods, places, weather and "on this day".
+- **In the background** (desktop): reminders from the system tray, missed ones shown
+  after you unlock, and a quick memo window (`tenebrary --quick-memo`).
 - **Works offline.** Sync is optional, through your own server (Docker) or a
   shared folder.
 - **Your data stays yours:** export to Markdown (TextBundle), HTML or a complete

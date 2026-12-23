@@ -58,7 +58,7 @@ Kirigami.ApplicationWindow {
             sectionPage = pageStack.push(Qt.resolvedUrl("TrashPage.qml"), { backend: backend })
             break
         case "settings":
-            sectionPage = pageStack.push(Qt.resolvedUrl("SettingsPage.qml"), { backend: backend })
+            sectionPage = pageStack.push(Qt.resolvedUrl("SettingsPage.qml"), { backend: backend, desktop: desktop })
             break
         default:
             sectionPage = pageStack.push(Qt.resolvedUrl("ComingSoonPage.qml"), { sectionName: name })
@@ -73,39 +73,151 @@ Kirigami.ApplicationWindow {
             root.globalDrawer.drawerOpen = backend.unlocked
             if (backend.unlocked) {
                 root.showSection("note")
-                Qt.callLater(root.autoSync, true)
+                notifier.withdraw("unlock")
+                Qt.callLater(root.afterUnlock)
             } else {
+                root.remindersReady = false
                 root.pageStack.clear()
                 root.pageStack.push(unlockPage)
             }
         }
     }
 
-    // Task and habit reminders: checked every 20 s while the vault is unlocked.
-    // Reminders that fell due while pim was closed or locked are not
-    // replayed (a background service for that comes with packaging).
+    // Running in the background: closing the window leaves the app in the
+    // system tray, so reminders keep coming. Starting it again, the tray
+    // icon or a notification brings the window back.
+    readonly property bool startHidden: Qt.application.arguments.indexOf("--background") >= 0
+    visible: !startHidden
+    onClosing: close => {
+        if (!selfTesting && desktop.keepRunning && desktop.trayShown) {
+            close.accepted = false
+            root.hide()
+            if (desktop.firstHide())
+                notifier.notify(qsTr("Tenebrary is still running"),
+                                qsTr("It stays in the system tray so reminders keep coming. Quit it from the tray icon, or change this in Settings."), "show")
+        } else {
+            Qt.quit()
+        }
+    }
+    function showWindow() {
+        root.show()
+        root.raise()
+        root.requestActivate()
+    }
+    Desktop {
+        id: desktop
+        active: !root.selfTesting
+        locked: !backend.unlocked
+        onShowRequested: root.showWindow()
+        onQuickMemoRequested: root.quickMemo()
+        onLockRequested: backend.lock()
+        onQuitRequested: Qt.quit()
+    }
+    readonly property var desktopControl: desktop
+
+    // Quick memo: a small window of its own. With the vault locked, unlock
+    // comes first and the memo window opens after it.
+    property bool memoAfterUnlock: false
+    readonly property var quickMemoWindow: quickMemoWin
+    function quickMemo() {
+        if (backend.unlocked) {
+            quickMemoWin.present()
+        } else {
+            memoAfterUnlock = true
+            showWindow()
+        }
+    }
+    QuickMemo {
+        id: quickMemoWin
+        backend: root.appBackend
+        transientParent: null       // must show while the main window is hidden
+        onNeedsUnlock: root.quickMemo()
+    }
+
+    // Started at login the vault is locked, and reminders can't be read
+    // until it's opened: say so instead of staying silent.
+    Timer {
+        property int tries: 0
+        interval: 3000
+        repeat: true
+        running: root.startHidden && !root.selfTesting && backend.vaultExists && !backend.unlocked && tries < 40
+        onTriggered: {
+            // the notification service may start after us: try again until it's there
+            tries = notifier.notify(qsTr("Tenebrary is locked"), qsTr("Unlock it to get your reminders."), "unlock", true) ? 40 : tries + 1
+        }
+    }
+
+    // Task and habit reminders: checked every 20 s while the vault is
+    // unlocked. What fell due while the app was closed or locked, or the
+    // computer asleep, is shown as missed.
     Notifier {
         id: notifier
         onActivated: key => {
-            root.raise(); root.requestActivate()
-            if (key.startsWith("habit:")) root.showSection("habit", key.slice(6))
+            root.showWindow()
+            if (!backend.unlocked || key === "show" || key === "unlock") return
+            if (key === "missed") root.showSection("task")
+            else if (key.startsWith("habit:")) root.showSection("habit", key.slice(6))
             else root.showSection("task", key)
         }
     }
+    property bool remindersReady: false
     property real remindersSince: 0
+    property real remindersSaved: 0
+    function afterUnlock() {
+        if (!backend.unlocked) return
+        if (memoAfterUnlock) { memoAfterUnlock = false; quickMemoWin.present() }
+        // Sync first, so tasks already done on another device don't come
+        // up as missed. Offline or slow: go ahead after 15 s.
+        autoSync(true)
+        if (backend.syncBusy) reminderWait.restart()
+        else startReminders()
+    }
+    function startReminders() {
+        reminderWait.stop()
+        if (!backend.unlocked || remindersReady) return
+        const now = Date.now(), seen = backend.remindersSeen()
+        remindersSince = seen > 0 && seen <= now ? seen : now - 60000
+        remindersSaved = 0
+        remindersReady = true
+    }
+    Timer { id: reminderWait; interval: 15000; onTriggered: root.startReminders() }
+
+    /// What to show for reminders `list` at `now`: [{title, body, key}].
+    /// More than 5 minutes late is "missed": the latest one per task, and a
+    /// single summary when there are more than three.
+    function reminderNotices(list, now) {
+        const onTime = [], missed = new Map()
+        for (const r of list) {
+            if (r.at >= now - 300000) onTime.push({ title: r.title, body: r.body, key: r.id })
+            else { missed.delete(r.id); missed.set(r.id, r) }
+        }
+        const late = Array.from(missed.values()).filter(r => !onTime.some(o => o.key === r.id))
+        if (late.length > 3) {
+            const names = late.slice(-5).reverse().map(r => r.title)
+            if (late.length > 5) names.push(qsTr("and %1 more").arg(late.length - 5))
+            return [{ title: qsTr("%1 missed reminders").arg(late.length), body: names.join("\n"), key: "missed" }].concat(onTime)
+        }
+        return late.map(r => ({ title: r.title, body: qsTr("Missed reminder") + " · " + r.body, key: r.id })).concat(onTime)
+    }
     Timer {
         interval: 20000
         repeat: true
-        running: backend.unlocked
+        running: backend.unlocked && root.remindersReady
         triggeredOnStart: true
-        onRunningChanged: if (running) root.remindersSince = Date.now() - 60000
         onTriggered: {
             const now = Date.now()
             // the self-test must never pop up notifications on the real desktop
-            if (Qt.application.arguments.indexOf("--selftest") < 0)
-                for (const r of JSON.parse(backend.dueReminders(root.remindersSince, now)))
-                    notifier.notify(r.title, r.body, r.id)
+            if (root.selfTesting) return
+            const due = JSON.parse(backend.dueReminders(root.remindersSince, now))
+            for (const n of root.reminderNotices(due, now))
+                // No notification service: leave the time where it is and
+                // try them all again next round.
+                if (!notifier.notify(n.title, n.body, n.key)) return
             root.remindersSince = now
+            if (due.length > 0 || now - root.remindersSaved > 300000) {
+                backend.setRemindersSeen(now)
+                root.remindersSaved = now
+            }
         }
     }
 
@@ -134,6 +246,7 @@ Kirigami.ApplicationWindow {
     Connections {
         target: backend
         function onSyncFinished(ok, message, conflicts) {
+            root.startReminders()
             if (!backend.unlocked || root.section === "settings") return
             if (ok) {
                 root.lastSyncError = ""
@@ -178,6 +291,7 @@ Kirigami.ApplicationWindow {
     Shortcut { sequence: "Ctrl+4"; enabled: backend.unlocked; onActivated: root.showSection("habit") }
     Shortcut { sequence: "Ctrl+5"; enabled: backend.unlocked; onActivated: root.showSection("journal") }
     Shortcut { sequence: "Ctrl+L"; enabled: backend.unlocked; onActivated: backend.lock() }
+    Shortcut { sequence: "Ctrl+Q"; onActivated: Qt.quit() }
 
     // `tenebrary --selftest <dir>` (development / CI only)
     Loader {

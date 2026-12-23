@@ -10,6 +10,7 @@ Kirigami.ScrollablePage {
     background: Rectangle { color: Ink.list }
     id: page
     required property var backend
+    required property var desktop
     title: qsTr("Settings")
 
     property var keySlots: []
@@ -101,6 +102,31 @@ Kirigami.ScrollablePage {
             model: [qsTr("Match my desktop"), qsTr("Light"), qsTr("Dark")]
             currentIndex: Math.max(0, modes.indexOf(Ink.control.mode))
             onActivated: index => Ink.control.setMode(modes[index])
+        }
+
+        Kirigami.Separator { Kirigami.FormData.isSection: true; Kirigami.FormData.label: qsTr("Reminders and background") }
+        Controls.CheckBox {
+            text: qsTr("Start when I log in")
+            checked: page.desktop.autostart
+            onToggled: {
+                page.desktop.autostart = checked
+                checked = Qt.binding(() => page.desktop.autostart)
+            }
+        }
+        Controls.CheckBox {
+            text: qsTr("Keep running in the system tray when I close the window")
+            checked: page.desktop.keepRunning
+            onToggled: {
+                page.desktop.keepRunning = checked
+                checked = Qt.binding(() => page.desktop.keepRunning)
+            }
+        }
+        Controls.Label {
+            Layout.fillWidth: true
+            Layout.maximumWidth: Kirigami.Units.gridUnit * 30
+            wrapMode: Text.Wrap
+            color: Ink.textMuted
+            text: qsTr("Reminders come while Tenebrary is running and unlocked. After you log in it tells you it's locked; once you unlock it, it shows any you missed. While it runs in the tray the vault stays unlocked until you lock it.")
         }
 
         Kirigami.Separator { Kirigami.FormData.isSection: true; Kirigami.FormData.label: qsTr("Vault") }

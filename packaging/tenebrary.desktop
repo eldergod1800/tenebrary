@@ -10,3 +10,9 @@ Categories=Office;Qt;KDE;
 Keywords=notes;memos;todo;tasks;habits;journal;diary;
 StartupWMClass=tenebrary
 SingleMainWindow=true
+Actions=quick-memo;
+
+[Desktop Action quick-memo]
+Name=Quick Memo
+Icon=tenebrary
+Exec=tenebrary --quick-memo

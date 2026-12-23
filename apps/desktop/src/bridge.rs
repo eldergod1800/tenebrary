@@ -18,6 +18,10 @@ pub mod qobject {
         include!("cpp/theme.h");
         /// Applies the Ink colors and font to the whole app (see theme.h).
         fn pim_apply_ink(scheme_path: &QString);
+        include!("cpp/desktop.h");
+        /// Hands over to an instance that is already running; true = done,
+        /// this process should exit (see desktop.h).
+        fn pim_hand_over(request: &QString, token: &QString, instance: &QString) -> bool;
     }
 
     unsafe extern "C++" {
@@ -157,9 +161,14 @@ pub mod qobject {
         #[qinvokable]
         fn tasks_calendar(self: &Backend, from: &QString, to: &QString) -> QString;
         /// Reminders that went off in (since_ms, now_ms]: JSON
-        /// [{id,title,body}], oldest first.
+        /// [{id,title,body,at}], oldest first.
         #[qinvokable]
         fn due_reminders(self: &Backend, since_ms: f64, now_ms: f64) -> QString;
+        /// Reminders up to when (ms) were already shown here; 0 = unknown.
+        #[qinvokable]
+        fn reminders_seen(self: &Backend) -> f64;
+        #[qinvokable]
+        fn set_reminders_seen(self: &Backend, ms: f64);
         /// "fri 5pm" → {"date","time","text"} or null.
         #[qinvokable]
         fn parse_due(self: &Backend, text: &QString) -> QString;
@@ -605,6 +614,14 @@ impl qobject::Backend {
     pub fn tasks_calendar(&self, from: &QString, to: &QString) -> QString {
         q(&self.app.tasks_calendar(&s(from), &s(to)))
     }
+    pub fn reminders_seen(&self) -> f64 {
+        self.app.reminders_seen() as f64
+    }
+
+    pub fn set_reminders_seen(&self, ms: f64) {
+        self.app.set_reminders_seen(ms as i64)
+    }
+
     pub fn due_reminders(&self, since_ms: f64, now_ms: f64) -> QString {
         q(&self.app.due_reminders(since_ms as i64, now_ms as i64))
     }

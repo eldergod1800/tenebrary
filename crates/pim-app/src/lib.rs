@@ -594,8 +594,8 @@ impl App {
         serde_json::to_value(days).unwrap_or_default().to_string()
     }
 
-    /// Reminders that went off in (since_ms, now_ms]: JSON [{id,title,body}],
-    /// oldest first. Habit reminders have id "habit:<id>".
+    /// Reminders that went off in (since_ms, now_ms]: JSON [{id,title,body,at}],
+    /// oldest first; `at` is when it was due (ms). Habit reminders have id "habit:<id>".
     pub fn due_reminders(&self, since_ms: i64, now_ms: i64) -> String {
         let Some(v) = &self.vault else { return "[]".into() };
         let (since, now) = (since_ms, now_ms);
@@ -607,7 +607,7 @@ impl App {
                 if at > since && at <= now {
                     let when = t.due.as_ref().map(|d| due_text(d, today)).unwrap_or_default();
                     let body = if t.list.is_empty() { format!("Due {when}") } else { format!("Due {when} · {}", t.list) };
-                    out.push((at, json!({ "id": item.id.to_string(), "title": item.title, "body": body })));
+                    out.push((at, json!({ "id": item.id.to_string(), "title": item.title, "body": body, "at": at })));
                 }
             }
         }
@@ -622,13 +622,26 @@ impl App {
                         if !prog.is_empty() {
                             body = format!("{prog} · {body}");
                         }
-                        out.push((at, json!({ "id": format!("habit:{}", item.id), "title": item.title, "body": body })));
+                        out.push((at, json!({ "id": format!("habit:{}", item.id), "title": item.title, "body": body, "at": at })));
                     }
                 }
             }
         }
         out.sort_by_key(|(at, _)| *at);
         Value::Array(out.into_iter().map(|(_, v)| v).collect()).to_string()
+    }
+
+    /// Reminders up to when (ms) this device has already shown; 0 = never
+    /// recorded. Lets the desktop catch up on what fell due while it was
+    /// closed or locked.
+    pub fn reminders_seen(&self) -> i64 {
+        self.vault.as_ref().and_then(|v| v.reminders_seen().ok().flatten()).unwrap_or(0)
+    }
+
+    pub fn set_reminders_seen(&self, ms: i64) {
+        if let Some(v) = &self.vault {
+            let _ = v.set_reminders_seen(ms);
+        }
     }
 
     /// The next reminder after `after_ms` (ms), or 0: lets a phone schedule
@@ -1496,6 +1509,28 @@ mod tests {
         let r = a.quick_add_task("Water plants every sunday", "view:inbox").unwrap();
         assert!(a.set_task_done(&r, true).unwrap().starts_with("Next: "));
         assert!(a.next_reminder_ms(0) == 0, "no reminders set");
+    }
+
+    #[test]
+    fn reminders_seen_survives_a_restart() {
+        let mut a = app();
+        assert_eq!(a.reminders_seen(), 0);
+        let id = a.quick_add_task("Pay rent 12/1/2026 9am", "view:inbox").unwrap();
+        a.update_task(&id, r#"{"reminders":[0]}"#).unwrap();
+        let at = a.next_reminder_ms(0);
+        a.set_reminders_seen(at - 1000);
+        // closed, and opened again days later
+        a.lock();
+        assert_eq!(a.reminders_seen(), 0, "locked: nothing to read");
+        a.unlock("test-password").unwrap();
+        let seen = a.reminders_seen();
+        assert_eq!(seen, at - 1000);
+        let later = at + 3 * 86_400_000;
+        let missed = json(&a.due_reminders(seen, later));
+        assert_eq!(missed.as_array().unwrap().len(), 1);
+        assert_eq!(missed[0]["at"], at);
+        a.set_reminders_seen(later);
+        assert_eq!(json(&a.due_reminders(a.reminders_seen(), later + 1000)).as_array().unwrap().len(), 0);
     }
 
     #[test]

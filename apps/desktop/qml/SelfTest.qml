@@ -785,13 +785,62 @@ QtObject {
                 t.check(!t.backend.syncHasPending(), "re-setup sent everything again")
                 break
             }
-            case 57:
+            case 57: {
+                // quick memo window
+                const q = t.app.quickMemoWindow
+                t.app.quickMemo()
+                t.check(q.visible, "quick memo window opens")
+                q.text = "Call <Bob> & Ann\nabout the boat"
+                const id = q.save()
+                const m = JSON.parse(t.backend.loadItem(id || "x"))
+                t.check(!!id && !q.visible && q.text === "", "quick memo saved and closed")
+                t.check(JSON.stringify(m.preview).indexOf("Call <Bob> & Ann") >= 0, "quick memo text kept as typed: " + JSON.stringify(m.preview))
+                const before = JSON.parse(t.backend.listItems("memo", "", false)).length
+                t.app.quickMemo()
+                q.text = "  "
+                q.save()
+                t.check(JSON.parse(t.backend.listItems("memo", "", false)).length === before, "an empty quick memo makes nothing")
+                // on time, missed, and many missed
+                const now = Date.now(), old = now - 3600000
+                const r = (id, at) => ({ id: id, title: "T" + id, body: "Due x", at: at })
+                let n = t.app.reminderNotices([r("a", now - 1000)], now)
+                t.check(n.length === 1 && n[0].body === "Due x" && n[0].key === "a", "on-time reminder shown as usual")
+                n = t.app.reminderNotices([r("a", old - 1), r("a", old), r("b", old), r("c", now)], now)
+                t.check(n.length === 3 && n[0].body.indexOf("Missed reminder") === 0 && n[2].key === "c", "missed reminders, once per task")
+                n = t.app.reminderNotices([1, 2, 3, 4, 5, 6, 7].map(i => r("t" + i, old + i)), now)
+                t.check(n.length === 1 && n[0].key === "missed" && n[0].title === "7 missed reminders" && n[0].body.indexOf("and 2 more") > 0,
+                        "many missed become one summary: " + JSON.stringify(n))
+                // leave four missed reminders behind for the background check
+                const d = new Date(now - 86400000)
+                const day = d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0")
+                for (const name of ["Missed one", "Missed two", "Missed three", "Missed four"]) {
+                    const tid = t.backend.quickAddTask(name, "view:inbox")
+                    t.check(t.backend.updateTask(tid, JSON.stringify({ due: { date: day, time: "10:00" }, reminders: [0] })), "past reminder set: " + name)
+                }
+                t.backend.setRemindersSeen(now - 3 * 86400000)
+                t.check(t.backend.remindersSeen() === now - 3 * 86400000, "last-shown time stored")
+                // start at login: on for one step (never touches a real choice)
+                t.hadAutostart = t.app.desktopControl.autostart
+                if (!t.hadAutostart) {
+                    t.app.desktopControl.autostart = true
+                    t.check(t.app.desktopControl.autostart, "start at login can be turned on")
+                }
+                t.app.showSection("settings")
+                break
+            }
+            case 58:
+                if (!t.hadAutostart) {
+                    t.app.desktopControl.autostart = false
+                    t.check(!t.app.desktopControl.autostart, "and off again")
+                }
+                t.shot("58-settings-background")
                 t.log("DONE failures=" + t.failures)
                 Qt.exit(t.failures === 0 ? 0 : 1)
             }
         }
     }
     property var lastSync: null
+    property bool hadAutostart: false
     property int waits: 0
     property Connections syncWatch: Connections {
         target: t.backend

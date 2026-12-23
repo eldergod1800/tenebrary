@@ -11,6 +11,7 @@ fn main() {
         "qml/MemosPage.qml",
         "qml/MemoCard.qml",
         "qml/MemoDialog.qml",
+        "qml/QuickMemo.qml",
         "qml/TrashPage.qml",
         "qml/SettingsPage.qml",
         "qml/ComingSoonPage.qml",
@@ -38,7 +39,7 @@ fn main() {
     .qt_module("Quick")
     .qt_module("Gui")
     .qt_module("DBus")
-    .cpp_files(["cpp/documenthandler.h", "cpp/documenthandler.cpp", "cpp/devtools.h", "cpp/notifier.h", "cpp/theme.h"])
+    .cpp_files(["cpp/documenthandler.h", "cpp/documenthandler.cpp", "cpp/devtools.h", "cpp/notifier.h", "cpp/theme.h", "cpp/desktop.h"])
     .qrc_resources(["fonts/InterVariable.ttf", "icons/tenebrary.svg"])
     .files(["src/bridge.rs"]);
     // SAFETY: only adds the crate directory to the include path, so the

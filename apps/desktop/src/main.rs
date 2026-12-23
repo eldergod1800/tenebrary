@@ -33,11 +33,31 @@ fn main() {
         std::env::set_var("QT_QUICK_CONTROLS_STYLE", "org.kde.desktop");
     }
 
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let has = |flag: &str| args.iter().any(|a| a == flag);
+    // Read before Qt starts: Qt uses up the token (Wayland's permission to
+    // bring a window to the front) for its own first window.
+    let token = std::env::var("XDG_ACTIVATION_TOKEN").unwrap_or_default();
+
     let mut app = QApplication::new();
     if let Some(mut app) = app.as_mut() {
         app.as_mut().set_application_name(&QString::from("tenebrary"));
         app.as_mut().set_organization_name(&QString::from("tenebrary"));
         app.as_mut().set_organization_domain(&QString::from("4mortals.com"));
+    }
+    // One running copy per vault: starting it again brings that one forward.
+    if !has("--selftest") {
+        let request = if has("--quick-memo") {
+            "quick-memo"
+        } else if has("--background") {
+            "background"
+        } else {
+            "show"
+        };
+        let vault = std::env::var("PIM_VAULT_DIR").unwrap_or_default();
+        if bridge::qobject::pim_hand_over(&QString::from(request), &QString::from(token.as_str()), &QString::from(vault.as_str())) {
+            return;
+        }
     }
     apply_ink();
     let mut engine = QQmlApplicationEngine::new();

@@ -836,6 +836,16 @@ impl Vault {
         self.meta_set(&format!("sync/state/{key}"), value)
     }
 
+    /// Reminders up to this moment (ms) were already shown on this device.
+    /// Not synced: every device shows its own reminders.
+    pub fn reminders_seen(&self) -> Result<Option<i64>> {
+        Ok(self.meta_get("reminders-seen")?.and_then(|s| s.parse().ok()))
+    }
+
+    pub fn set_reminders_seen(&self, ms: i64) -> Result<()> {
+        self.meta_set("reminders-seen", &ms.to_string())
+    }
+
     /// Tasks whose subtasks are folded away in lists. Kept on this device
     /// only (not synced): it's how this screen looks, not part of the task.
     pub fn collapsed_tasks(&self) -> Result<std::collections::BTreeSet<Uuid>> {
