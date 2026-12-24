@@ -56,8 +56,8 @@ fn new_device_signs_in_and_gets_everything() {
     assert!(b.task_lists().unwrap().iter().any(|l| l.0 == "Family"));
 
     // Nothing to do on either side now.
-    assert_eq!(sync(&mut a, &target).unwrap(), Report::default());
-    assert_eq!(sync(&mut b, &target).unwrap(), Report::default());
+    assert_eq!(Report { seen: Default::default(), ..sync(&mut a, &target).unwrap() }, Report::default());
+    assert_eq!(Report { seen: Default::default(), ..sync(&mut b, &target).unwrap() }, Report::default());
 
     // Nothing readable on the target.
     for e in walk(&target_root(&target)) {

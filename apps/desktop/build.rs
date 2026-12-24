@@ -14,6 +14,7 @@ fn main() {
         "qml/QuickMemo.qml",
         "qml/TrashPage.qml",
         "qml/SettingsPage.qml",
+        "qml/AboutPage.qml",
         "qml/ComingSoonPage.qml",
         "qml/SelfTest.qml",
         "qml/ExportDialog.qml",

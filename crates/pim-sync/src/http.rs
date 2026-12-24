@@ -126,6 +126,29 @@ impl HttpTarget {
         Ok(())
     }
 
+    /// A token that can fetch the reminder plan and nothing else, for a
+    /// phone to use while its vault is locked. `None`: older server.
+    pub fn new_plan_token(&self) -> Result<Option<String>> {
+        let mut res = self.agent.post(&self.url("/v1/reminders/token")).header("Authorization", &self.bearer()?).send_empty().map_err(net)?;
+        if matches!(res.status().as_u16(), 404 | 405) {
+            return Ok(None);
+        }
+        self.expect_ok(&mut res)?;
+        let v: serde_json::Value = res.body_mut().read_json().map_err(net)?;
+        v["token"].as_str().map(|t| Some(t.to_string())).ok_or_else(|| Error::Target("server sent no token".into()))
+    }
+
+    /// The sealed reminder plan (this target signed in with a plan token).
+    pub fn get_plan(&self) -> Result<Option<Vec<u8>>> {
+        self.get_bytes("/v1/reminders")
+    }
+
+    /// Ends the plan token this target is signed in with.
+    pub fn drop_plan_token(&self) -> Result<()> {
+        let mut res = self.agent.delete(&self.url("/v1/reminders/token")).header("Authorization", &self.bearer()?).call().map_err(net)?;
+        self.expect_ok(&mut res)
+    }
+
     fn take_token(&self, res: &mut ureq::http::Response<ureq::Body>) -> Result<()> {
         let v: serde_json::Value = res.body_mut().read_json().map_err(net)?;
         let t = v["token"].as_str().ok_or_else(|| Error::Target("server sent no token".into()))?;
@@ -239,5 +262,19 @@ impl Target for HttpTarget {
 
     fn get_blob(&self, name: &str) -> Result<Option<Vec<u8>>> {
         self.get_bytes(&format!("/v1/blobs/{name}"))
+    }
+
+    fn put_plan(&self, bytes: &[u8]) -> Result<bool> {
+        let mut res = self
+            .agent
+            .put(&self.url("/v1/reminders"))
+            .header("Authorization", &self.bearer()?)
+            .header("Content-Type", "application/octet-stream")
+            .send(bytes)
+            .map_err(net)?;
+        if matches!(res.status().as_u16(), 404 | 405) {
+            return Ok(false);
+        }
+        self.expect_ok(&mut res).map(|()| true)
     }
 }

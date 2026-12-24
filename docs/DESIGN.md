@@ -251,6 +251,26 @@ Metadata hardening (later): pad blob sizes to buckets; batch uploads.
   the vault header (key slots) from the server and unwrap the master key
   locally. QR/approve-from-another-device pairing comes with Android.
 
+### Reminders on a locked phone
+
+A phone can't sync while its vault is locked, so a reminder changed elsewhere
+would come too late. After each sync round a device leaves a **reminder plan**
+on the server: the next 14 days (at most 100), replaced as a whole.
+
+- Two sealed layers, each with its own key derived from the master key
+  (`reminders/v1/times`, `reminders/v1/text`): item ids and times outside,
+  titles and texts inside. Both are padded to 4 KiB steps.
+- Off by default. Switched on, a phone keeps the times key, the text key
+  (unless titles are hidden) and a **plan token** in the Android Keystore.
+  The token can fetch the plan and end itself, nothing else.
+- The plan names the log position it was made from, per device. A phone never
+  replaces its own plan with one that misses a change it knows about, or
+  while it has changes of its own that weren't uploaded.
+- Times are local ("2026-12-26T09:00"), so reminders follow the time zone the
+  phone is in.
+- What this gives away: someone who breaks the phone's secure storage can read
+  upcoming reminders, not the vault. The server sees when a plan changes.
+
 The original long-term design:
 
 - Each item is an Automerge document. Local edits produce **changes**;
@@ -294,7 +314,7 @@ icon; KNotifications for reminders. Packages: Nix, .deb, .rpm, Arch, optional Fl
 ### Android
 Kotlin + Jetpack Compose (Material 3, dynamic color), core via **UniFFI**.
 Block-based editor; home-screen widgets (memos, today's tasks, habits);
-WorkManager for sync and reminders; share-to-pim. No Google Play Services required.
+Alarms for reminders and locked checks; share-to-pim. No Google Play Services required.
 
 ### Web (later)
 Served by pim-server; core compiled to WASM so decryption stays in the browser.

@@ -36,6 +36,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import app.pim.mobile.BuildConfigInfo
+import app.pim.mobile.Locked
 import app.pim.mobile.Pim
 import app.pim.mobile.io
 import app.pim.mobile.obj
@@ -45,10 +46,11 @@ import kotlinx.coroutines.launch
 import org.json.JSONObject
 
 @Composable
-fun SettingsScreen(modifier: Modifier) {
+fun SettingsScreen(modifier: Modifier, onAbout: () -> Unit) {
     val rev by Pim.revision.collectAsState()
     val busy by Pim.syncBusy.collectAsState()
     val info by produceState(JSONObject(), rev, busy) { value = io { Pim.core.syncInfo() }.obj() }
+    val ctx = LocalContext.current.applicationContext
     val co = rememberCoroutineScope()
     var server by remember { mutableStateOf("https://") }
     var account by remember { mutableStateOf("") }
@@ -98,7 +100,7 @@ fun SettingsScreen(modifier: Modifier) {
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(onClick = { co.launch { Pim.syncNow() } }, enabled = !busy) { Text("Sync now") }
-                        TextButton(onClick = { co.launch { io { Pim.core.syncDisable() }; Pim.changed() } }) { Text("Stop syncing") }
+                        TextButton(onClick = { co.launch { io { Locked.disable(ctx); Pim.core.syncDisable() }; Pim.changed() } }) { Text("Stop syncing") }
                     }
                 } else {
                     Text("Keep this phone and your other devices in step through your own server. Everything is encrypted before it leaves the phone.", style = MaterialTheme.typography.bodySmall)
@@ -124,12 +126,19 @@ fun SettingsScreen(modifier: Modifier) {
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Security", style = MaterialTheme.typography.titleMedium)
-                Text("Tenebrary locks itself 5 minutes after you leave it. Reminders for the next two weeks still arrive while it's locked; after the phone restarts, unlock it once to get them again.", style = MaterialTheme.typography.bodySmall)
+                Text("Tenebrary locks itself 5 minutes after you leave it. Reminders for the next two weeks still arrive while it's locked.", style = MaterialTheme.typography.bodySmall)
                 FingerprintSetting()
+                if (info.str("kind") == "server") LockedRemindersSetting()
                 OutlinedButton(onClick = { Pim.lock() }) { Text("Lock now") }
             }
         }
-        Text("Tenebrary ${BuildConfigInfo.VERSION} · Rich formatting, tables and pictures are edited on the desktop.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Card(onClick = onAbout, Modifier.fillMaxWidth()) {
+            Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("About Tenebrary", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                Text(BuildConfigInfo.VERSION, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        Text("Rich formatting, tables and pictures are edited on the desktop.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -204,4 +213,47 @@ private fun FingerprintSetting() {
         }
     }
     if (message.isNotEmpty()) Text(message, style = MaterialTheme.typography.bodySmall)
+}
+
+/** The "Reminders while locked" switch and, once on, "Hide titles". */
+@Composable
+private fun LockedRemindersSetting() {
+    val ctx = LocalContext.current.applicationContext
+    var on by remember { mutableStateOf(Locked.enabled(ctx)) }
+    var hide by remember { mutableStateOf(Locked.hidesTitles(ctx)) }
+    var working by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf("") }
+    val co = rememberCoroutineScope()
+
+    fun set(wantOn: Boolean, wantHide: Boolean) {
+        working = true
+        message = ""
+        co.launch {
+            try {
+                io { if (wantOn) Locked.enable(ctx, wantHide) else Locked.disable(ctx) }
+            } catch (e: Exception) {
+                message = e.reason()
+            }
+            on = Locked.enabled(ctx)
+            hide = Locked.hidesTitles(ctx)
+            working = false
+        }
+    }
+
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text("Update reminders while locked", Modifier.weight(1f))
+        Switch(checked = on, enabled = !working, onCheckedChange = { set(it, false) })
+    }
+    Text(
+        if (on) "Changes from your other devices reach this phone's reminders, usually within half an hour, and they survive a restart. The phone keeps a key that opens upcoming reminders only, not your vault."
+        else "Off: reminders you change on another device, or after this phone restarts, wait until you unlock Tenebrary.",
+        style = MaterialTheme.typography.bodySmall,
+    )
+    if (on) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("Hide titles in reminders", Modifier.weight(1f))
+            Switch(checked = hide, enabled = !working, onCheckedChange = { set(true, it) })
+        }
+    }
+    if (message.isNotEmpty()) Text(message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
 }

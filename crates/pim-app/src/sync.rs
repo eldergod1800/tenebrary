@@ -8,13 +8,19 @@ use std::path::{Path, PathBuf};
 
 use pim_core::crypto::KdfParams;
 use pim_core::Vault;
-use pim_sync::{FolderTarget, HttpTarget, Target};
+use pim_sync::{FolderTarget, HttpTarget, Seen, Target};
 pub use pim_sync::Report;
 use serde_json::{json, Value};
+
+use crate::reminders::{self, Access};
 
 const CONFIG: &str = "desktop/config";
 const STATUS: &str = "desktop/status";
 const PENDING_AUTH: &str = "desktop/pending-auth";
+/// How far the last round read each device's log.
+const SEEN: &str = "desktop/seen";
+/// The reminder plan last left on the target, to leave a new one only when it changed.
+const PLAN: &str = "desktop/plan";
 
 #[derive(Clone)]
 enum Config {
@@ -148,7 +154,57 @@ fn round(v: &mut Vault, cfg: &Config) -> Result<Report, pim_sync::Error> {
         }
         v.set_sync_state(PENDING_AUTH, "")?;
     }
-    pim_sync::sync(v, target.as_ref())
+    let report = pim_sync::sync(v, target.as_ref())?;
+    after_round(v, target.as_ref(), &report);
+    Ok(report)
+}
+
+/// Leaves a new reminder plan if it changed. Best effort: the round itself
+/// is done, and the next one tries again.
+fn after_round(v: &Vault, target: &dyn Target, report: &Report) {
+    let _ = v.set_sync_state(SEEN, &serde_json::to_string(&report.seen).unwrap_or_default());
+    let draft = reminders::draft(v, &report.seen);
+    let text = json!(draft).to_string();
+    if v.sync_state(PLAN).ok().flatten().as_deref() == Some(text.as_str()) {
+        return;
+    }
+    let Some(sealed) = reminders::seal_draft(v, &draft) else { return };
+    if matches!(target.put_plan(&sealed), Ok(true)) {
+        let _ = v.set_sync_state(PLAN, &text);
+    }
+}
+
+/// This device's own reminder plan, sealed like the one on the server.
+pub fn plan(v: &Vault) -> Option<Vec<u8>> {
+    let seen: Seen = v.sync_state(SEEN).ok().flatten().and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default();
+    reminders::seal_draft(v, &reminders::draft(v, &seen))
+}
+
+/// What a phone needs to fetch and read plans while locked: the keys for
+/// that alone and a token for that alone. Needs a sync server.
+pub fn plan_access(v: &Vault, titles: bool) -> Result<String, String> {
+    let Some(Config::Server { url, account, token }) = load(v) else {
+        return Err("Set up sync with a server first.".into());
+    };
+    let t = HttpTarget::with_token(&url, &account, &token).and_then(|t| t.new_plan_token()).map_err(|e| friendly(&e))?;
+    let t = t.ok_or("Your sync server is too old for this: update it first.")?;
+    serde_json::to_string(&Access::new(v, titles, &url, &account, &t)).map_err(|e| e.to_string())
+}
+
+/// Fetches the plan with a phone's access (no vault needed). The new plan if
+/// it should replace `current`, else none. `Unauthorized`: ask for new access.
+pub fn plan_fetch(a: &Access, current: &[u8]) -> Result<Option<Vec<u8>>, pim_sync::Error> {
+    let new = HttpTarget::with_token(&a.url, &a.account, &a.token)?.get_plan()?;
+    Ok(new.filter(|n| a.accepts(current, n)))
+}
+
+pub fn is_signed_out(e: &pim_sync::Error) -> bool {
+    matches!(e, pim_sync::Error::Unauthorized)
+}
+
+/// Ends a phone's access on the server.
+pub fn plan_release(a: &Access) {
+    let _ = HttpTarget::with_token(&a.url, &a.account, &a.token).and_then(|t| t.drop_plan_token());
 }
 
 /// Ok: what the round did and a short message; Err: a message for the user.
@@ -297,6 +353,9 @@ pub fn join(dir: &Path, url: &str, account: &str, pw: &str) -> Result<(Vault, St
         return Err(e.to_string());
     }
     let res = pim_sync::sync(&mut v, target.as_ref());
+    if let Ok(r) = &res {
+        after_round(&v, target.as_ref(), r);
+    }
     match record(&v, &res) {
         Ok(_) => {
             let n: usize = pim_core::Section::ALL.iter().map(|s| v.list(*s, false).map(|l| l.len()).unwrap_or(0)).sum();

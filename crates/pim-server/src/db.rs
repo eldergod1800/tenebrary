@@ -75,6 +75,17 @@ CREATE TABLE IF NOT EXISTS blobs (
     size    INTEGER NOT NULL,
     PRIMARY KEY (account, name)
 );
+-- The sealed reminder plan (replaced, not logged), and the tokens a locked
+-- phone uses: they can fetch that plan and nothing else.
+CREATE TABLE IF NOT EXISTS plans (
+    account INTEGER PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
+    data    BLOB NOT NULL
+);
+CREATE TABLE IF NOT EXISTS plan_tokens (
+    token_hash BLOB PRIMARY KEY,
+    account    INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    expires_ms INTEGER NOT NULL
+);
 ";
 
 pub const SESSION_DAYS: u64 = 90;
@@ -269,6 +280,7 @@ impl Store {
             .query_row("SELECT id FROM accounts WHERE name = ?1", [name], |r| r.get(0))
             .optional()?
             .ok_or_else(|| DbError::Msg(format!("no account \"{name}\"")))?;
+        c.execute("DELETE FROM plan_tokens WHERE account = ?1", [id])?;
         Ok(c.execute("DELETE FROM sessions WHERE account = ?1", [id])?)
     }
 
@@ -308,6 +320,57 @@ impl Store {
             "INSERT INTO headers (account, data) VALUES (?1, ?2) ON CONFLICT(account) DO UPDATE SET data = excluded.data",
             params![account, data],
         )?;
+        Ok(())
+    }
+
+    // ── reminder plan ──
+
+    pub fn plan(&self, account: i64) -> DbResult<Option<Vec<u8>>> {
+        Ok(self.conn().query_row("SELECT data FROM plans WHERE account = ?1", [account], |r| r.get(0)).optional()?)
+    }
+
+    pub fn set_plan(&self, account: i64, data: &[u8]) -> DbResult<()> {
+        self.conn().execute(
+            "INSERT INTO plans (account, data) VALUES (?1, ?2) ON CONFLICT(account) DO UPDATE SET data = excluded.data",
+            params![account, data],
+        )?;
+        Ok(())
+    }
+
+    pub fn new_plan_token(&self, account: i64) -> DbResult<String> {
+        let c = self.conn();
+        let now = now_ms();
+        c.execute("DELETE FROM plan_tokens WHERE expires_ms < ?1", [now as i64])?;
+        let token: String = random_bytes::<32>().iter().map(|b| format!("{b:02x}")).collect();
+        c.execute(
+            "INSERT INTO plan_tokens (token_hash, account, expires_ms) VALUES (?1, ?2, ?3)",
+            params![hash(token.as_bytes()), account, (now + SESSION_DAYS * DAY_MS) as i64],
+        )?;
+        Ok(token)
+    }
+
+    /// The account a plan token may read the reminder plan of. Using it
+    /// keeps it alive.
+    pub fn plan_token(&self, token: &str) -> DbResult<Option<i64>> {
+        let c = self.conn();
+        let now = now_ms();
+        let h = hash(token.as_bytes());
+        let account: Option<i64> = c
+            .query_row("SELECT account FROM plan_tokens WHERE token_hash = ?1 AND expires_ms >= ?2", params![h, now as i64], |r| r.get(0))
+            .optional()?;
+        if account.is_some() {
+            // At most once a day.
+            let fresh = now + SESSION_DAYS * DAY_MS;
+            c.execute(
+                "UPDATE plan_tokens SET expires_ms = ?2 WHERE token_hash = ?1 AND expires_ms < ?3",
+                params![h, fresh as i64, (fresh - DAY_MS) as i64],
+            )?;
+        }
+        Ok(account)
+    }
+
+    pub fn drop_plan_token(&self, token: &str) -> DbResult<()> {
+        self.conn().execute("DELETE FROM plan_tokens WHERE token_hash = ?1", [hash(token.as_bytes())])?;
         Ok(())
     }
 

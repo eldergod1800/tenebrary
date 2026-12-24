@@ -60,6 +60,9 @@ Kirigami.ApplicationWindow {
         case "settings":
             sectionPage = pageStack.push(Qt.resolvedUrl("SettingsPage.qml"), { backend: backend, desktop: desktop })
             break
+        case "about":
+            sectionPage = pageStack.push(Qt.resolvedUrl("AboutPage.qml"), { backend: backend })
+            break
         default:
             sectionPage = pageStack.push(Qt.resolvedUrl("ComingSoonPage.qml"), { sectionName: name })
         }

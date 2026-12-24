@@ -22,7 +22,9 @@ import java.security.MessageDigest
  * within [DAYS] days) become alarms carrying their own text, so they still
  * go off after the vault locks. No reminder text is written to disk.
  *
- * Alarms don't survive a restart and can't be planned while locked, so:
+ * With "Reminders while locked" on ([Locked]) the plan is kept on the phone,
+ * sealed, and alarms are planned from it while locked, too. Without it,
+ * alarms don't survive a restart and can't be planned while locked, so:
  * after a restart a notice asks to unlock, a day before the first reminder
  * that isn't planned yet another one does, and what was missed is shown
  * after the next unlock. For that the app's private preferences keep when
@@ -51,35 +53,61 @@ object Reminders {
         ctx.getSystemService(NotificationManager::class.java).createNotificationChannel(ch)
     }
 
-    /** Which reminder at which time, without saying either's text. */
+    /** Which reminder at which time, without saying either's text. By the
+     *  local time, so it's the same one after changing time zones. */
     private fun mark(r: JSONObject): String {
-        val h = MessageDigest.getInstance("SHA-256").digest("${r.str("id")}@${r.optLong("at")}".toByteArray())
+        val h = MessageDigest.getInstance("SHA-256").digest("${r.str("id")}@${r.str("wall")}".toByteArray())
         return "${r.optLong("at")}:" + h.take(8).joinToString("") { "%02x".format(it) }
     }
 
     @Synchronized
     private fun shown(ctx: Context): Set<String> = prefs(ctx).getStringSet("shown", emptySet())!!.toSet()
 
+    private fun Set<String>.has(mark: String) = mark.substringAfter(':').let { m -> any { it.substringAfter(':') == m } }
+
     /** Records that a reminder was shown; false if it already was. */
     @Synchronized
     fun markShown(ctx: Context, mark: String): Boolean {
         val old = shown(ctx)
-        if (mark in old) return false
+        if (old.has(mark)) return false
         prefs(ctx).edit().putStringSet("shown", old + mark).commit()
         return true
     }
 
+    /** Plans the alarms from the open vault. */
     @Synchronized
     fun schedule(ctx: Context) {
         val now = System.currentTimeMillis()
         // Read everything first: if the vault locks meanwhile, the alarms
-        // already set must stay. From a little back, so one that is due
-        // right now isn't lost between the old plan and the new.
-        val plan = runCatching { Pim.core.upcomingReminders(now - GRACE, DAYS, MAX.toUInt()) }.getOrDefault("")
+        // already set must stay.
+        val own = if (Locked.enabled(ctx)) runCatching { Locked.own(ctx, Pim.core.plan()) }.getOrDefault("") else ""
+        val plan = own.ifEmpty { runCatching { Pim.core.upcomingReminders(now - GRACE, DAYS, MAX.toUInt()) }.getOrDefault("") }
+        if (plan.isNotEmpty()) setAlarms(ctx, plan.obj(), now)
+    }
+
+    /** Plans the alarms from the kept plan, vault locked, and shows what
+     *  fell due since the last look (it may have arrived late). */
+    @Synchronized
+    fun scheduleLocked(ctx: Context) {
+        if (Pim.unlocked.value) return
+        val plan = Locked.kept(ctx)
         if (plan.isEmpty()) return
+        val now = System.currentTimeMillis()
         val o = plan.obj()
+        val since = prefs(ctx).getLong("checked", now)
+        for (r in o.optJSONArray("items")?.toString().orEmpty().objects()) {
+            if (r.optLong("at") in (since + 1)..(now - GRACE) && markShown(ctx, mark(r)))
+                show(ctx, idFor(r.str("id")), r.str("title"), "Missed reminder · ${r.str("body")}")
+        }
+        setAlarms(ctx, o, now)
+    }
+
+    private fun setAlarms(ctx: Context, o: JSONObject, now: Long) {
         val done = shown(ctx)
-        val items = o.optJSONArray("items")?.toString().orEmpty().objects().filter { mark(it) !in done }
+        // From a little back, so one that is due right now isn't lost
+        // between the old plan and the new.
+        val items = o.optJSONArray("items")?.toString().orEmpty().objects()
+            .filter { it.optLong("at") > now - GRACE && !done.has(mark(it)) }.take(MAX)
         val next = o.optLong("next", 0)
 
         val am = ctx.getSystemService(AlarmManager::class.java)
@@ -97,7 +125,7 @@ object Reminders {
             val at = maxOf(next - 24 * HOUR, now + (next - now) / 2)
             set(ctx, am, at, REFRESH_SLOT, Intent(ctx, ReminderReceiver::class.java).putExtra("refresh", true))
         }
-        prefs(ctx).edit().putBoolean("planned", items.isNotEmpty() || next > 0).apply()
+        prefs(ctx).edit().putBoolean("planned", items.isNotEmpty() || next > 0).putLong("checked", now - GRACE).apply()
     }
 
     private fun set(ctx: Context, am: AlarmManager, at: Long, slot: Int, intent: Intent) {
@@ -124,19 +152,23 @@ object Reminders {
         val seen = Pim.core.remindersSeen()
         if (seen in 1..until) {
             val done = shown(ctx)
+            val hide = Locked.hidesTitles(ctx)
             // the latest one per to-do or habit
             val missed = LinkedHashMap<String, JSONObject>()
             for (r in Pim.core.dueReminders(seen, until).objects()) {
-                if (mark(r) in done) continue
+                if (done.has(mark(r))) continue
                 missed.remove(r.str("id"))
                 missed[r.str("id")] = r
             }
             if (missed.size > 3) {
-                val names = missed.values.map { it.str("title") }.reversed()
+                val names = if (hide) emptyList() else missed.values.map { it.str("title") }.reversed()
                 val lines = names.take(5) + if (names.size > 5) listOf("and ${names.size - 5} more") else emptyList()
-                show(ctx, ID_MISSED, "${missed.size} missed reminders", lines.joinToString("\n"))
+                show(ctx, ID_MISSED, "${missed.size} missed reminders", if (hide) "Open Tenebrary to see them." else lines.joinToString("\n"))
             } else {
-                missed.values.forEach { show(ctx, idFor(it.str("id")), it.str("title"), "Missed reminder · ${it.str("body")}") }
+                missed.values.forEach {
+                    if (hide) show(ctx, idFor(it.str("id")), "Missed reminder", "Open Tenebrary to see it.")
+                    else show(ctx, idFor(it.str("id")), it.str("title"), "Missed reminder · ${it.str("body")}")
+                }
             }
         }
         // The vault may have locked meanwhile; then this is a no-op and the
@@ -153,6 +185,10 @@ object Reminders {
 
     /** After a restart the alarms are gone. Silent if there were none. */
     fun afterRestart(ctx: Context) {
+        if (!Pim.unlocked.value && Locked.enabled(ctx) && Locked.kept(ctx).isNotEmpty()) {
+            scheduleLocked(ctx)
+            return Locked.checkIn(ctx, Locked.SOON)
+        }
         if (Pim.unlocked.value || !prefs(ctx).getBoolean("planned", false)) return
         show(ctx, ID_LOCKED, "Tenebrary is locked", "Your phone restarted. Unlock Tenebrary to get your reminders.")
     }
@@ -196,6 +232,13 @@ class ReminderReceiver : BroadcastReceiver() {
 
 class RestartReceiver : BroadcastReceiver() {
     override fun onReceive(ctx: Context, intent: Intent) {
-        if (intent.action == Intent.ACTION_BOOT_COMPLETED) Reminders.afterRestart(ctx)
+        when (intent.action) {
+            Intent.ACTION_BOOT_COMPLETED -> Reminders.afterRestart(ctx)
+            // "9:00" is another moment now.
+            Intent.ACTION_TIMEZONE_CHANGED -> {
+                Reminders.scheduleLocked(ctx)
+                Locked.checkIn(ctx, Locked.SOON)
+            }
+        }
     }
 }

@@ -49,9 +49,13 @@ In Obtainium, add the repo's address and set **Override source** to
 - The vault is in the app's private storage; Android cloud backup and
   device transfer are switched off for it.
 - The vault locks 5 minutes after leaving the app. Reminders for the next
-  two days are scheduled as exact alarms while it is open, and carry their
+  two weeks are scheduled as exact alarms while it is open, and carry their
   own text so they fire while it is locked (lost on reboot until Tenebrary is
   opened again).
+- "Update reminders while locked" (off by default) also plans them while
+  locked: an alarm starts an expedited job that looks at the server about
+  every 15 minutes (Android may stretch that while the phone sleeps), after a restart and after a time zone
+  change. Keys and limits: `docs/DESIGN.md`, "Reminders on a locked phone".
 - Sync runs on unlock, a few seconds after each change, every 5 minutes
   while open, and when leaving the app. If a round fails, a bar
   under the title says since when, why, and offers Retry (or Sign in).

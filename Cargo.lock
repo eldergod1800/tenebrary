@@ -2409,11 +2409,14 @@ dependencies = [
 
 [[package]]
 name = "pim-app"
-version = "0.2.6"
+version = "0.2.7"
 dependencies = [
+ "base64",
  "jiff",
  "pim-core",
  "pim-sync",
+ "qrcodegen",
+ "serde",
  "serde_json",
  "uuid",
  "zeroize",
@@ -2421,7 +2424,7 @@ dependencies = [
 
 [[package]]
 name = "pim-core"
-version = "0.2.6"
+version = "0.2.7"
 dependencies = [
  "age",
  "argon2",
@@ -2450,7 +2453,7 @@ dependencies = [
 
 [[package]]
 name = "pim-desktop"
-version = "0.2.6"
+version = "0.2.7"
 dependencies = [
  "cxx",
  "cxx-qt",
@@ -2470,7 +2473,7 @@ dependencies = [
 
 [[package]]
 name = "pim-ffi"
-version = "0.2.6"
+version = "0.2.7"
 dependencies = [
  "pim-app",
  "pim-core",
@@ -2481,12 +2484,14 @@ dependencies = [
 
 [[package]]
 name = "pim-server"
-version = "0.2.6"
+version = "0.2.7"
 dependencies = [
  "axum",
  "base64",
  "blake3",
  "http-body-util",
+ "jiff",
+ "pim-app",
  "pim-core",
  "pim-sync",
  "rand_core 0.6.4",
@@ -2500,7 +2505,7 @@ dependencies = [
 
 [[package]]
 name = "pim-sync"
-version = "0.2.6"
+version = "0.2.7"
 dependencies = [
  "base64",
  "pim-core",
@@ -2699,6 +2704,12 @@ name = "pulldown-cmark-escape"
 version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "007d8adb5ddab6f8e3f491ac63566a7d5002cc7ed73901f72057943fa71ae1ae"
+
+[[package]]
+name = "qrcodegen"
+version = "1.8.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4339fc7a1021c9c1621d87f5e3505f2805c8c105420ba2f2a4df86814590c142"
 
 [[package]]
 name = "qt-build-utils"

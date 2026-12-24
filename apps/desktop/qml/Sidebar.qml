@@ -78,6 +78,12 @@ Rectangle {
             onClicked: bar.win.showSection("settings")
         }
         NavItem {
+            text: qsTr("About")
+            iconName: "help-about"
+            selected: bar.current === "about"
+            onClicked: bar.win.showSection("about")
+        }
+        NavItem {
             text: qsTr("Lock")
             iconName: "object-locked"
             onClicked: bar.win.appBackend.lock()

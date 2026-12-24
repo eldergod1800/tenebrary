@@ -119,4 +119,8 @@ impl Target for FolderTarget {
     fn get_blob(&self, name: &str) -> Result<Option<Vec<u8>>> {
         read_opt(&self.blob_path(name)?)
     }
+
+    fn put_plan(&self, bytes: &[u8]) -> Result<bool> {
+        write_atomic(&self.root.join("reminders"), bytes, false).map(|()| true)
+    }
 }

@@ -47,6 +47,7 @@ fun MainScreen() {
     var tab by rememberSaveable { mutableStateOf(Tab.Todos) }
     var editing by rememberSaveable { mutableStateOf<String?>(null) }
     var settings by rememberSaveable { mutableStateOf(false) }
+    var about by rememberSaveable { mutableStateOf(false) }
     val snackbar = remember { SnackbarHostState() }
     val syncing by Pim.syncBusy.collectAsState()
 
@@ -70,6 +71,16 @@ fun MainScreen() {
         EditorScreen(id, onClose = { editing = null }, onSignIn = { editing = null; settings = true })
         return
     }
+    if (about) {
+        BackHandler { about = false }
+        Scaffold(topBar = {
+            TopAppBar(
+                title = { Text("About") },
+                navigationIcon = { IconButton(onClick = { about = false }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
+            )
+        }) { pad -> AboutScreen(Modifier.padding(pad)) }
+        return
+    }
     if (settings) {
         BackHandler { settings = false }
         Scaffold(topBar = {
@@ -77,7 +88,7 @@ fun MainScreen() {
                 title = { Text("Settings") },
                 navigationIcon = { IconButton(onClick = { settings = false }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
             )
-        }) { pad -> SettingsScreen(Modifier.padding(pad)) }
+        }) { pad -> SettingsScreen(Modifier.padding(pad), onAbout = { about = true }) }
         return
     }
 

@@ -12,6 +12,10 @@
 //! GET  /v1/log/{device}?after=N&limit=M {records: [{seq, data (base64)}]}
 //! PUT  /v1/log/{device}/{seq}           201, or 409 if the number is taken
 //! HEAD|GET|PUT /v1/blobs/{name}
+//! PUT  /v1/reminders                    the sealed reminder plan (replaced)
+//! POST /v1/reminders/token              → {token}, a plan token: good only for
+//! GET  /v1/reminders                    … fetching the plan, and
+//! DELETE /v1/reminders/token            … ending itself
 //! ```
 
 use axum::body::Bytes;
@@ -30,6 +34,7 @@ use crate::db::{valid_blob_name, valid_name, DbError, Store};
 const MAX_BODY: usize = 64 << 20;
 const MAX_RECORD: usize = 16 << 20;
 const MAX_HEADER: usize = 1 << 20;
+const MAX_PLAN: usize = 256 << 10;
 
 pub fn router(store: Store) -> Router {
     Router::new()
@@ -41,6 +46,8 @@ pub fn router(store: Store) -> Router {
         .route("/v1/auth", post(set_auth))
         .route("/v1/header", get(get_header).put(put_header))
         .route("/v1/devices", get(devices))
+        .route("/v1/reminders", get(get_plan).put(put_plan))
+        .route("/v1/reminders/token", post(new_plan_token).delete(drop_plan_token))
         .route("/v1/log/{device}", get(read_log))
         .route("/v1/log/{device}/{seq}", put(append))
         .route("/v1/blobs/{name}", get(get_blob).head(head_blob).put(put_blob))
@@ -79,18 +86,32 @@ pub struct Account {
     token: String,
 }
 
+fn bearer(parts: &Parts) -> ApiResult<String> {
+    let v = parts.headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok());
+    let t = v.and_then(|v| v.strip_prefix("Bearer ")).map(str::trim).filter(|t| t.len() == 64);
+    t.map(str::to_string).ok_or_else(unauthorized)
+}
+
+/// Whose reminder plan a plan token may fetch. Such a token opens nothing
+/// else, and a normal session token isn't one.
+pub struct PlanReader {
+    id: i64,
+    token: String,
+}
+
+impl FromRequestParts<Store> for PlanReader {
+    type Rejection = ApiError;
+    async fn from_request_parts(parts: &mut Parts, store: &Store) -> Result<Self, Self::Rejection> {
+        let token = bearer(parts)?;
+        let id = store.plan_token(&token)?.ok_or_else(unauthorized)?;
+        Ok(PlanReader { id, token })
+    }
+}
+
 impl FromRequestParts<Store> for Account {
     type Rejection = ApiError;
     async fn from_request_parts(parts: &mut Parts, store: &Store) -> Result<Self, Self::Rejection> {
-        let token = parts
-            .headers
-            .get(header::AUTHORIZATION)
-            .and_then(|v| v.to_str().ok())
-            .and_then(|v| v.strip_prefix("Bearer "))
-            .map(str::trim)
-            .filter(|t| t.len() == 64)
-            .ok_or_else(unauthorized)?
-            .to_string();
+        let token = bearer(parts)?;
         let id = store.session(&token)?.ok_or_else(unauthorized)?;
         Ok(Account { id, token })
     }
@@ -205,6 +226,30 @@ async fn put_header(State(s): State<Store>, a: Account, body: Bytes) -> ApiResul
         }
     }
     s.set_header(a.id, &body)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn put_plan(State(s): State<Store>, a: Account, body: Bytes) -> ApiResult<StatusCode> {
+    if body.is_empty() || body.len() > MAX_PLAN {
+        return Err(ApiError(StatusCode::PAYLOAD_TOO_LARGE, "reminder plan too large".into()));
+    }
+    s.set_plan(a.id, &body)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn get_plan(State(s): State<Store>, r: PlanReader) -> ApiResult<Response> {
+    match s.plan(r.id)? {
+        Some(p) => Ok(([(header::CONTENT_TYPE, "application/octet-stream")], p).into_response()),
+        None => Ok(StatusCode::NOT_FOUND.into_response()),
+    }
+}
+
+async fn new_plan_token(State(s): State<Store>, a: Account) -> ApiResult<Json<serde_json::Value>> {
+    Ok(Json(json!({ "token": s.new_plan_token(a.id)? })))
+}
+
+async fn drop_plan_token(State(s): State<Store>, r: PlanReader) -> ApiResult<StatusCode> {
+    s.drop_plan_token(&r.token)?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -378,6 +423,43 @@ mod tests {
         assert_eq!(call(&app, "GET", &format!("/v1/blobs/{name}"), Some(&t3), vec![]).await.0, StatusCode::NOT_FOUND);
         let (_, b) = call(&app, "GET", "/v1/devices", Some(&t3), vec![]).await;
         assert_eq!(b, b"[]");
+
+        // Reminder plan: a session writes it, only a plan token reads it,
+        // and a plan token opens nothing else.
+        let (st, b) = call(&app, "POST", "/v1/reminders/token", Some(&token), vec![]).await;
+        assert_eq!(st, StatusCode::OK);
+        let plan = token_of(&b);
+        assert_eq!(call(&app, "GET", "/v1/reminders", Some(&plan), vec![]).await.0, StatusCode::NOT_FOUND);
+        assert_eq!(call(&app, "PUT", "/v1/reminders", Some(&token), b"p1".to_vec()).await.0, StatusCode::NO_CONTENT);
+        assert_eq!(call(&app, "PUT", "/v1/reminders", Some(&token), b"p2".to_vec()).await.0, StatusCode::NO_CONTENT);
+        assert_eq!(call(&app, "PUT", "/v1/reminders", Some(&token), vec![1; MAX_PLAN + 1]).await.0, StatusCode::PAYLOAD_TOO_LARGE);
+        assert_eq!(call(&app, "GET", "/v1/reminders", Some(&plan), vec![]).await.1, b"p2");
+        assert_eq!(call(&app, "GET", "/v1/reminders", None, vec![]).await.0, StatusCode::UNAUTHORIZED);
+        for (m, uri) in [
+            ("PUT", "/v1/reminders".to_string()),
+            ("POST", "/v1/reminders/token".into()),
+            ("GET", "/v1/header".into()),
+            ("PUT", "/v1/header".into()),
+            ("GET", "/v1/devices".into()),
+            ("GET", format!("/v1/log/{dev}")),
+            ("PUT", format!("/v1/log/{dev}/3")),
+            ("GET", format!("/v1/blobs/{name}")),
+            ("PUT", format!("/v1/blobs/{name}")),
+            ("POST", "/v1/logout".into()),
+        ] {
+            assert_eq!(call(&app, m, &uri, Some(&plan), b"x".to_vec()).await.0, StatusCode::UNAUTHORIZED, "{m} {uri}");
+        }
+        let (_, b) = call(&app, "POST", "/v1/reminders/token", Some(&t3), vec![]).await;
+        assert_eq!(call(&app, "GET", "/v1/reminders", Some(&token_of(&b)), vec![]).await.0, StatusCode::NOT_FOUND, "other account");
+        assert_eq!(call(&app, "DELETE", "/v1/reminders/token", Some(&plan), vec![]).await.0, StatusCode::NO_CONTENT);
+        assert_eq!(call(&app, "GET", "/v1/reminders", Some(&plan), vec![]).await.0, StatusCode::UNAUTHORIZED);
+        // sign-out on the server ends these too
+        let code2 = s.invite("third").unwrap();
+        let body = format!(r#"{{"account":"third","invite":"{code2}","kdf":{KDF},"auth_key":"{key}"}}"#);
+        let t4 = token_of(&call(&app, "POST", "/v1/register", None, body.into_bytes()).await.1);
+        let p4 = token_of(&call(&app, "POST", "/v1/reminders/token", Some(&t4), vec![]).await.1);
+        s.revoke_sessions("third").unwrap();
+        assert_eq!(call(&app, "GET", "/v1/reminders", Some(&p4), vec![]).await.0, StatusCode::UNAUTHORIZED);
 
         // Password change, then sign out.
         let new_key = "ef".repeat(32);

@@ -4,7 +4,7 @@
 
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use pim_app::{sync, App};
+use pim_app::{reminders::Access, sync, App};
 use zeroize::Zeroizing;
 
 uniffi::setup_scaffolding!();
@@ -56,6 +56,9 @@ impl PimApp {
         Arc::new(PimApp { app: Mutex::new(App::new(std::path::PathBuf::from(vault_dir), std::path::PathBuf::from(cache_dir))) })
     }
 
+    pub fn about(&self) -> String {
+        pim_app::about::about()
+    }
     pub fn vault_exists(&self) -> bool {
         self.a().vault_exists()
     }
@@ -270,6 +273,15 @@ impl PimApp {
     pub fn sync_disable(&self) {
         self.a().sync_disable()
     }
+    /// This phone's reminder plan, sealed; empty while locked.
+    pub fn plan(&self) -> Vec<u8> {
+        self.a().vault().and_then(sync::plan).unwrap_or_default()
+    }
+    /// Access for reminders while locked: keep it in secure storage.
+    pub fn plan_access(&self, titles: bool) -> R<String> {
+        let h = self.a().background_handle().map_err(fail)?;
+        sync::plan_access(&h, titles).map_err(fail)
+    }
     /// A new phone: downloads the vault from the server and opens it.
     /// Returns the message to show.
     pub fn join_from_server(&self, url: String, account: String, password: String) -> R<String> {
@@ -284,5 +296,43 @@ impl PimApp {
         let (vault, msg) = sync::join(&dir, &url, &account, &pw).map_err(fail)?;
         self.a().set_vault(vault);
         Ok(msg)
+    }
+}
+
+// ── reminders while the vault is locked (no vault needed) ──
+
+#[derive(uniffi::Enum)]
+pub enum PlanFetch {
+    /// Use this plan from now on.
+    New { plan: Vec<u8> },
+    /// The current plan stands.
+    Same,
+    /// No answer from the server; try again later.
+    Offline,
+    /// The access ended: ask for a new one after the next unlock.
+    Ended,
+}
+
+#[uniffi::export]
+pub fn plan_fetch(access: String, current: Vec<u8>) -> PlanFetch {
+    let Some(a) = Access::from_json(&access) else { return PlanFetch::Ended };
+    match sync::plan_fetch(&a, &current) {
+        Ok(Some(plan)) => PlanFetch::New { plan },
+        Ok(None) => PlanFetch::Same,
+        Err(e) if sync::is_signed_out(&e) => PlanFetch::Ended,
+        Err(_) => PlanFetch::Offline,
+    }
+}
+
+/// {"items": […], "next": ms} in time zone `zone`, or "".
+#[uniffi::export]
+pub fn plan_read(access: String, plan: Vec<u8>, zone: String) -> String {
+    Access::from_json(&access).map(|a| a.read(&plan, &zone)).unwrap_or_default()
+}
+
+#[uniffi::export]
+pub fn plan_release(access: String) {
+    if let Some(a) = Access::from_json(&access) {
+        sync::plan_release(&a);
     }
 }

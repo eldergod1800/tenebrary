@@ -415,9 +415,10 @@ QtObject {
                 t.check(dc2.list === "Car" && dc2.due.time === "09:00" && dc2.reminders[0] === 30, "edits saved")
                 t.check(JSON.parse(t.backend.parseRepeat("every monday and thursday")).text === "every monday, thursday", "repeat text")
                 // reminders: due 12/29 9:00 AM, 30 min before → 8:30 AM local
-                const at = new Date(2026, 11, 29, 8, 30).getTime()
+                const [dy, dm, dd] = dc2.due.date.split("-").map(Number)
+                const at = new Date(dy, dm - 1, dd, 8, 30).getTime()
                 const hit = JSON.parse(t.backend.dueReminders(at - 1000, at + 1000))
-                t.check(hit.length === 1 && hit[0].id === c && hit[0].body.indexOf("Due Dec 29 9:00 AM · Car") === 0,
+                t.check(hit.length === 1 && hit[0].id === c && /^Due .+ 9:00 AM · Car$/.test(hit[0].body),
                         "reminder goes off at 8:30: " + JSON.stringify(hit))
                 t.check(JSON.parse(t.backend.dueReminders(at + 1000, at + 60000)).length === 0, "reminder only once")
                 tp.scope = "view:all"
@@ -834,6 +835,13 @@ QtObject {
                     t.check(!t.app.desktopControl.autostart, "and off again")
                 }
                 t.shot("58-settings-background")
+                t.app.showSection("about")
+                t.check(/^\d+\.\d+\.\d+$/.test(t.app.sectionPage.about.version), "About shows the version: " + t.app.sectionPage.about.version)
+                break
+            case 59:
+                t.shot("59-about")
+                break
+            case 60:
                 t.log("DONE failures=" + t.failures)
                 Qt.exit(t.failures === 0 ? 0 : 1)
             }

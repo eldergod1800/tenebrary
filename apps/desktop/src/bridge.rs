@@ -169,6 +169,9 @@ pub mod qobject {
         fn reminders_seen(self: &Backend) -> f64;
         #[qinvokable]
         fn set_reminders_seen(self: &Backend, ms: f64);
+        /// Version, license and donation link for the About page (JSON).
+        #[qinvokable]
+        fn about(self: &Backend) -> QString;
         /// "fri 5pm" → {"date","time","text"} or null.
         #[qinvokable]
         fn parse_due(self: &Backend, text: &QString) -> QString;
@@ -624,6 +627,9 @@ impl qobject::Backend {
 
     pub fn due_reminders(&self, since_ms: f64, now_ms: f64) -> QString {
         q(&self.app.due_reminders(since_ms as i64, now_ms as i64))
+    }
+    pub fn about(&self) -> QString {
+        q(&pim_app::about::about())
     }
     pub fn parse_due(&self, text: &QString) -> QString {
         q(&self.app.parse_due(&s(text)))

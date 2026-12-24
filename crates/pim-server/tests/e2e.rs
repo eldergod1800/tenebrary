@@ -113,3 +113,50 @@ fn two_devices_through_the_server() {
         }
     }
 }
+
+/// A to-do moved on the desktop reaches a phone whose vault is locked.
+#[test]
+fn reminders_reach_a_locked_phone() {
+    use pim_app::{reminders::Access, sync, App};
+    let (url, store, dir) = start_server();
+    let invite = store.invite("me").unwrap();
+    let items = |json: &str| serde_json::from_str::<serde_json::Value>(json).unwrap()["items"].as_array().unwrap().clone();
+
+    let mut desktop = App::new(tmp("desk"), tmp("desk-cache"));
+    desktop.set_vault(Vault::create_with_kdf(desktop.dir(), PW, KdfParams::insecure_for_tests()).unwrap());
+    let mut h = desktop.background_handle().unwrap();
+    sync::setup(&mut h, desktop.dir(), &url, "me", PW, &invite).unwrap();
+    let day = |n: i64| pim_app::today().checked_add(jiff::Span::new().days(n)).unwrap().to_string();
+    let due = |d: String| serde_json::json!({ "due": { "date": d, "time": "17:00" }, "reminders": [0] }).to_string();
+    let id = desktop.quick_add_task("Email the vet", "view:inbox").unwrap();
+    desktop.update_task(&id, &due(day(1))).unwrap();
+    sync::run(&mut h).unwrap();
+
+    // The phone signs in, allows reminders while locked, then locks.
+    let (v, _) = sync::join(&tmp("phone"), &url, "me", PW).unwrap();
+    let access = Access::from_json(&sync::plan_access(&v, true).unwrap()).unwrap();
+    let mine = sync::plan(&v).unwrap();
+    drop(v);
+    let got = items(&access.read(&mine, ""));
+    assert_eq!((got.len(), got[0]["wall"].as_str().unwrap()), (1, format!("{}T17:00", day(1)).as_str()));
+
+    // Moved on the desktop: the locked phone gets the new day.
+    desktop.update_task(&id, &due(day(2))).unwrap();
+    sync::run(&mut h).unwrap();
+    let new = sync::plan_fetch(&access, &mine).unwrap().expect("a new plan");
+    let got = items(&access.read(&new, ""));
+    assert_eq!((got.len(), got[0]["wall"].as_str().unwrap()), (1, format!("{}T17:00", day(2)).as_str()));
+    assert_eq!(got[0]["title"], "Email the vet");
+    assert!(sync::plan_fetch(&access, &new).unwrap().is_none(), "nothing newer");
+
+    // Done on the desktop: no reminder any more.
+    desktop.set_task_done(&id, true).unwrap();
+    sync::run(&mut h).unwrap();
+    let new = sync::plan_fetch(&access, &new).unwrap().expect("a new plan");
+    assert!(items(&access.read(&new, "")).is_empty());
+
+    // Access ended: the phone is told to ask again.
+    sync::plan_release(&access);
+    assert!(sync::is_signed_out(&sync::plan_fetch(&access, &new).unwrap_err()));
+    let _ = std::fs::remove_dir_all(dir);
+}

@@ -15,7 +15,9 @@ use pim_core::{Hlc, Item, Section, Vault};
 use serde_json::{json, Value};
 use uuid::Uuid;
 
+pub mod about;
 mod blocks;
+pub mod reminders;
 pub mod sync;
 
 /// A message for the user.
@@ -607,7 +609,7 @@ impl App {
                 if at > since && at <= now {
                     let when = t.due.as_ref().map(|d| due_text(d, today)).unwrap_or_default();
                     let body = if t.list.is_empty() { format!("Due {when}") } else { format!("Due {when} · {}", t.list) };
-                    out.push((at, json!({ "id": item.id.to_string(), "title": item.title, "body": body, "at": at })));
+                    out.push((at, json!({ "id": item.id.to_string(), "title": item.title, "body": body, "at": at, "wall": reminders::wall(at) })));
                 }
             }
         }
@@ -622,7 +624,7 @@ impl App {
                         if !prog.is_empty() {
                             body = format!("{prog} · {body}");
                         }
-                        out.push((at, json!({ "id": format!("habit:{}", item.id), "title": item.title, "body": body, "at": at })));
+                        out.push((at, json!({ "id": format!("habit:{}", item.id), "title": item.title, "body": body, "at": at, "wall": reminders::wall(at) })));
                     }
                 }
             }
@@ -676,44 +678,9 @@ impl App {
     /// the first reminder left out (0: none known). The text is written for
     /// the day it goes off, not for today. "" while locked.
     pub fn upcoming_reminders(&self, after_ms: i64, days: i64, max: usize) -> String {
-        /// How far ahead habits (which never end) are searched for `next`.
-        const HABIT_DAYS: i64 = 60;
         let Some(v) = &self.vault else { return String::new() };
-        let tz = jiff::tz::TimeZone::system();
-        let day_of = |ms: i64| jiff::Timestamp::from_millisecond(ms).ok().map(|t| t.to_zoned_datetime(tz.clone()).date());
-        let mut all: Vec<(i64, Value)> = Vec::new();
-        for item in v.list(Section::Task, false).unwrap_or_default() {
-            let Fields::Task(t) = &item.fields else { continue };
-            for at in t.reminder_times().into_iter().filter(|at| *at > after_ms) {
-                let Some(day) = day_of(at) else { continue };
-                let when = t.due.as_ref().map(|d| due_text(d, day)).unwrap_or_default();
-                let body = if t.list.is_empty() { format!("Due {when}") } else { format!("Due {when} · {}", t.list) };
-                all.push((at, json!({ "id": item.id.to_string(), "title": item.title, "body": body, "at": at })));
-            }
-        }
-        if let Some(first) = day_of(after_ms) {
-            for item in v.list(Section::Habit, false).unwrap_or_default() {
-                let Some(h) = habit_of(&item) else { continue };
-                let mut day = first;
-                for _ in 0..=days.max(HABIT_DAYS) {
-                    for at in h.reminder_times(day).into_iter().filter(|at| *at > after_ms) {
-                        let mut body = h.schedule.describe();
-                        let prog = h.progress_text(day);
-                        if !prog.is_empty() {
-                            body = format!("{prog} · {body}");
-                        }
-                        all.push((at, json!({ "id": format!("habit:{}", item.id), "title": item.title, "body": body, "at": at })));
-                    }
-                    let Ok(next) = day.tomorrow() else { break };
-                    day = next;
-                }
-            }
-        }
-        all.sort_by_key(|(at, _)| *at);
-        let until = after_ms.saturating_add(days.saturating_mul(86_400_000));
-        let n = all.iter().take(max).take_while(|(at, _)| *at <= until).count();
-        let next = all.get(n).map_or(0, |(at, _)| *at);
-        json!({ "items": all.into_iter().take(n).map(|(_, v)| v).collect::<Vec<_>>(), "next": next }).to_string()
+        let (items, next) = reminders::upcoming(v, after_ms, days, max);
+        json!({ "items": items, "next": next }).to_string()
     }
 
     /// "fri 5pm" → {"date","time","text"} or null.

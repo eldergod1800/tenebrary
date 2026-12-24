@@ -93,10 +93,10 @@ object Pim {
         syncBusy.value = true
         try {
             val r = core.syncNow()
-            if (r.changed) {
-                revision.value++
-                Reminders.schedule(ctx)
-            }
+            if (r.changed) revision.value++
+            // Also without changes: the kept plan notes what was sent.
+            Reminders.schedule(ctx)
+            Locked.renewIfEnded(ctx)
             if (r.conflicts > 0u) {
                 notices.value = if (r.conflicts == 1u) "1 item was changed on two devices: both versions are kept."
                 else "${r.conflicts} items were changed on two devices: both versions are kept."

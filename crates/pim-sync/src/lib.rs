@@ -68,6 +68,11 @@ pub trait Target {
     fn has_blob(&self, name: &str) -> Result<bool>;
     fn put_blob(&self, name: &str, bytes: &[u8]) -> Result<()>;
     fn get_blob(&self, name: &str) -> Result<Option<Vec<u8>>>;
+    /// Replaces the sealed reminder plan. `false`: this target has no place
+    /// for one (an older server).
+    fn put_plan(&self, _bytes: &[u8]) -> Result<bool> {
+        Ok(false)
+    }
 }
 
 /// What one sync round did.
@@ -84,7 +89,12 @@ pub struct Report {
     pub blobs_missing: usize,
     /// The password or security keys were updated from another device.
     pub header_updated: bool,
+    /// How far this device has read each device's log, its own included.
+    pub seen: Seen,
 }
+
+/// Per device, the last record taken into account.
+pub type Seen = std::collections::BTreeMap<Uuid, u64>;
 
 const PAGE: usize = 500;
 
@@ -134,6 +144,7 @@ pub fn sync(vault: &mut Vault, target: &dyn Target) -> Result<Report> {
 
     pull(vault, target, &mut report)?;
     push(vault, target, &mut report)?;
+    report.seen.insert(vault.device_id(), state_u64(vault, target, "seq")?);
 
     if vault.header_dirty()? {
         target.put_header(&vault.header_bytes()?)?;
@@ -174,6 +185,7 @@ fn pull(vault: &mut Vault, target: &dyn Target, report: &mut Report) -> Result<(
                 break;
             }
         }
+        report.seen.insert(device, cursor);
     }
     Ok(())
 }
