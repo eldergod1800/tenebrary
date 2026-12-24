@@ -125,7 +125,7 @@ private class B(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun EditorScreen(id: String, onClose: () -> Unit) {
+fun EditorScreen(id: String, onClose: () -> Unit, onSignIn: () -> Unit) {
     val blocks = remember(id) { mutableStateListOf<B>() }
     var title by remember(id) { mutableStateOf("") }
     var meta by remember(id) { mutableStateOf(JSONObject()) }
@@ -212,54 +212,57 @@ fun EditorScreen(id: String, onClose: () -> Unit) {
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = {},
-                navigationIcon = { IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
-                actions = {
-                    if (journal) {
-                        val rev by Pim.revision.collectAsState()
-                        val starred by produceState(false, rev, id) { value = io { JSONObject(Pim.core.journalEntry(id)).optBoolean("starred") } }
+            Column {
+                TopAppBar(
+                    title = {},
+                    navigationIcon = { IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
+                    actions = {
+                        if (journal) {
+                            val rev by Pim.revision.collectAsState()
+                            val starred by produceState(false, rev, id) { value = io { JSONObject(Pim.core.journalEntry(id)).optBoolean("starred") } }
+                            IconButton(onClick = {
+                                co.launch {
+                                    try {
+                                        io { Pim.core.updateJournal(id, JSONObject().put("starred", !starred).toString()) }
+                                        Pim.changed()
+                                    } catch (e: Exception) {
+                                        Pim.notices.value = e.reason()
+                                    }
+                                }
+                            }) {
+                                Icon(if (starred) Icons.Filled.Star else Icons.Outlined.StarOutline, if (starred) "Unstar" else "Star")
+                            }
+                        }
+                        if (!journal) {
+                        val pinned = meta.optBoolean("pinned")
+                        IconButton(onClick = { setFlag("pinned", !pinned) }) {
+                            Icon(if (pinned) Icons.Filled.PushPin else Icons.Outlined.PushPin, if (pinned) "Unpin" else "Pin")
+                        }
+                        if (memo) {
+                            val arch = meta.optBoolean("archived")
+                            IconButton(onClick = { setFlag("archived", !arch) }) {
+                                Icon(if (arch) Icons.Filled.Unarchive else Icons.Filled.Archive, if (arch) "Unarchive" else "Archive")
+                            }
+                        } else {
+                            val fav = meta.optBoolean("favorite")
+                            IconButton(onClick = { setFlag("favorite", !fav) }) {
+                                Icon(if (fav) Icons.Filled.Star else Icons.Outlined.StarOutline, if (fav) "Unfavorite" else "Favorite")
+                            }
+                        }
+                        }
                         IconButton(onClick = {
                             co.launch {
-                                try {
-                                    io { Pim.core.updateJournal(id, JSONObject().put("starred", !starred).toString()) }
-                                    Pim.changed()
-                                } catch (e: Exception) {
-                                    Pim.notices.value = e.reason()
-                                }
+                                save()
+                                io { Pim.core.deleteItem(id) }
+                                Pim.changed()
+                                Pim.notices.value = "Moved to the trash."
+                                onClose()
                             }
-                        }) {
-                            Icon(if (starred) Icons.Filled.Star else Icons.Outlined.StarOutline, if (starred) "Unstar" else "Star")
-                        }
-                    }
-                    if (!journal) {
-                    val pinned = meta.optBoolean("pinned")
-                    IconButton(onClick = { setFlag("pinned", !pinned) }) {
-                        Icon(if (pinned) Icons.Filled.PushPin else Icons.Outlined.PushPin, if (pinned) "Unpin" else "Pin")
-                    }
-                    if (memo) {
-                        val arch = meta.optBoolean("archived")
-                        IconButton(onClick = { setFlag("archived", !arch) }) {
-                            Icon(if (arch) Icons.Filled.Unarchive else Icons.Filled.Archive, if (arch) "Unarchive" else "Archive")
-                        }
-                    } else {
-                        val fav = meta.optBoolean("favorite")
-                        IconButton(onClick = { setFlag("favorite", !fav) }) {
-                            Icon(if (fav) Icons.Filled.Star else Icons.Outlined.StarOutline, if (fav) "Unfavorite" else "Favorite")
-                        }
-                    }
-                    }
-                    IconButton(onClick = {
-                        co.launch {
-                            save()
-                            io { Pim.core.deleteItem(id) }
-                            Pim.changed()
-                            Pim.notices.value = "Moved to the trash."
-                            onClose()
-                        }
-                    }) { Icon(Icons.Outlined.DeleteOutline, "Delete") }
-                },
-            )
+                        }) { Icon(Icons.Outlined.DeleteOutline, "Delete") }
+                    },
+                )
+                SyncBanner(onSignIn = onSignIn)
+            }
         },
         bottomBar = {
             focused?.takeIf { it.editable }?.let { b ->

@@ -42,6 +42,9 @@ pub enum Error {
     WrongVault,
     #[error("the sync target has no vault yet")]
     NoVault,
+    /// No answer: offline, a VPN is off, or the server is down.
+    #[error("can't reach the server: {0}")]
+    Unreachable(String),
     #[error("sync target: {0}")]
     Target(String),
 }

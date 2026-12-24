@@ -168,7 +168,7 @@ impl HttpTarget {
 }
 
 fn net(e: ureq::Error) -> Error {
-    Error::Target(format!("can't reach the server: {e}"))
+    Error::Unreachable(e.to_string())
 }
 
 fn status_error(res: &mut ureq::http::Response<ureq::Body>) -> Error {

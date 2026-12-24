@@ -158,13 +158,14 @@ fn record(v: &Vault, res: &Result<Report, pim_sync::Error>) -> Outcome {
     match res {
         Ok(r) => {
             let msg = describe(r);
-            set_status(v, json!({ "lastOk": now_ms(), "lastMessage": msg, "lastError": "", "needsSignIn": false }));
+            set_status(v, json!({ "lastOk": now_ms(), "lastMessage": msg, "lastError": "", "needsSignIn": false, "unreachable": false }));
             Ok((r.clone(), msg))
         }
         Err(e) => {
             let msg = friendly(e);
             let signed_out = matches!(e, pim_sync::Error::Unauthorized);
-            set_status(v, json!({ "lastError": msg, "lastErrorAt": now_ms(), "needsSignIn": signed_out }));
+            let unreachable = matches!(e, pim_sync::Error::Unreachable(_));
+            set_status(v, json!({ "lastError": msg, "lastErrorAt": now_ms(), "needsSignIn": signed_out, "unreachable": unreachable }));
             Err(msg)
         }
     }
@@ -177,7 +178,7 @@ pub fn configured(v: &Vault) -> bool {
 }
 
 /// JSON {configured, kind ("server"|"folder"), url, account, lastOk (ms),
-/// lastMessage, lastError, needsSignIn, pending}.
+/// lastMessage, lastError, needsSignIn, unreachable, pending}.
 pub fn info(v: &Vault) -> String {
     let st = status(v);
     let pending = v.sync_pending().map(|p| p.len()).unwrap_or(0);
@@ -187,7 +188,7 @@ pub fn info(v: &Vault) -> String {
         None => json!({ "configured": false }),
     };
     let o = out.as_object_mut().expect("object");
-    for k in ["lastOk", "lastMessage", "lastError", "needsSignIn"] {
+    for k in ["lastOk", "lastMessage", "lastError", "needsSignIn", "unreachable"] {
         o.insert(k.into(), st.get(k).cloned().unwrap_or(Value::Null));
     }
     o.insert("pending".into(), json!(pending));
@@ -306,3 +307,29 @@ pub fn join(dir: &Path, url: &str, account: &str, pw: &str) -> Result<(Vault, St
     }
 }
 
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The phone's "not synced" warning reads these two fields.
+    #[test]
+    fn a_server_that_does_not_answer_is_reported_until_a_round_works() {
+        let dir = std::env::temp_dir().join(format!("pim-app-sync-{}-{}", std::process::id(), now_ms()));
+        let mut v = Vault::create_with_kdf(dir.join("vault"), "test-password", KdfParams::insecure_for_tests()).unwrap();
+        // Port 9 on this machine: nothing listens there.
+        save(&v, &Config::Server { url: "http://127.0.0.1:9".into(), account: "me".into(), token: "t".into() }).unwrap();
+        assert!(run(&mut v).is_err());
+        let i: Value = serde_json::from_str(&info(&v)).unwrap();
+        assert_eq!(i["unreachable"], json!(true));
+        assert!(i["lastError"].as_str().unwrap().starts_with("can't reach the server"), "{i}");
+        assert_eq!(i["needsSignIn"], json!(false));
+
+        // The next round that works clears it.
+        save(&v, &Config::Folder { path: dir.join("target") }).unwrap();
+        run(&mut v).unwrap();
+        let i: Value = serde_json::from_str(&info(&v)).unwrap();
+        assert_eq!((&i["unreachable"], &i["lastError"]), (&json!(false), &json!("")));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}

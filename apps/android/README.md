@@ -53,4 +53,5 @@ In Obtainium, add the repo's address and set **Override source** to
   own text so they fire while it is locked (lost on reboot until Tenebrary is
   opened again).
 - Sync runs on unlock, a few seconds after each change, every 5 minutes
-  while open, and when leaving the app.
+  while open, and when leaving the app. If a round fails, a bar
+  under the title says since when, why, and offers Retry (or Sign in).

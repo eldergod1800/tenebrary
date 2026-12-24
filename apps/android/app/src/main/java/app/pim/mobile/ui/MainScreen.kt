@@ -5,6 +5,7 @@ import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
@@ -66,7 +67,7 @@ fun MainScreen() {
 
     editing?.let { id ->
         BackHandler { editing = null }
-        EditorScreen(id, onClose = { editing = null })
+        EditorScreen(id, onClose = { editing = null }, onSignIn = { editing = null; settings = true })
         return
     }
     if (settings) {
@@ -83,13 +84,16 @@ fun MainScreen() {
     Scaffold(
         snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
-            TopAppBar(
-                title = { Text(tab.label) },
-                actions = {
-                    if (syncing) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                    IconButton(onClick = { settings = true }) { Icon(Icons.Outlined.Settings, "Settings") }
-                },
-            )
+            Column {
+                TopAppBar(
+                    title = { Text(tab.label) },
+                    actions = {
+                        if (syncing) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                        IconButton(onClick = { settings = true }) { Icon(Icons.Outlined.Settings, "Settings") }
+                    },
+                )
+                SyncBanner(onSignIn = { settings = true })
+            }
         },
         bottomBar = {
             NavigationBar {
