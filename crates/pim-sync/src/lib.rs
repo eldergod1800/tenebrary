@@ -23,6 +23,7 @@ pub use folder::FolderTarget;
 pub use http::HttpTarget;
 
 use pim_core::model::BlobRef;
+use pim_core::rotate::Rotation;
 use pim_core::store::{HeaderCheck, Vault};
 use pim_core::sync::{Envelope, Record, Version};
 use pim_core::Hlc;
@@ -43,6 +44,12 @@ pub enum Error {
     Unauthorized,
     #[error("the sync target holds a different vault")]
     WrongVault,
+    /// The vault's key was replaced elsewhere: this device needs the new
+    /// password (see [`receive`]).
+    #[error("the vault password was changed on another device")]
+    PasswordChanged,
+    #[error("the sync target can't replace a vault's key")]
+    CantRekey,
     #[error("the sync target has no vault yet")]
     NoVault,
     /// No answer: offline, a VPN is off, or the server is down.
@@ -71,11 +78,43 @@ pub trait Target {
     fn has_blob(&self, name: &str) -> Result<bool>;
     fn put_blob(&self, name: &str, bytes: &[u8]) -> Result<()>;
     fn get_blob(&self, name: &str) -> Result<Option<Vec<u8>>>;
+    /// Which of the vault's master keys this device uses. A target refuses
+    /// (or hides) records of any other.
+    fn set_epoch(&self, _epoch: u32) {}
+    /// Clears the holding area for [`Target::stage`].
+    /// [`Error::CantRekey`]: this target doesn't support it.
+    fn start_rekey(&self) -> Result<()> {
+        Err(Error::CantRekey)
+    }
+    /// Puts a record aside for [`Target::commit_rekey`].
+    fn stage(&self, _device: Uuid, _seq: u64, _bytes: &[u8]) -> Result<()> {
+        Err(Error::CantRekey)
+    }
+    /// In one step: the staged records become the only ones, and the header
+    /// and sign-in change. `false`, and nothing changes, if a device wrote
+    /// something `seen` doesn't include.
+    fn commit_rekey(&self, _r: &Rekey) -> Result<bool> {
+        Err(Error::CantRekey)
+    }
     /// Replaces the sealed reminder plan. `false`: this target has no place
     /// for one (an older server).
     fn put_plan(&self, _bytes: &[u8]) -> Result<bool> {
         Ok(false)
     }
+}
+
+/// Replaces everything on a target by the same vault under a new key.
+pub struct Rekey<'a> {
+    pub header: &'a [u8],
+    /// The device id the staged records are under, and how many they are.
+    pub device: Uuid,
+    pub records: u64,
+    /// The only attachments to keep.
+    pub blobs: Vec<String>,
+    /// The state of the target that the staged records include.
+    pub seen: &'a Seen,
+    /// The account's new sign-in, for a server.
+    pub auth: Option<(pim_core::crypto::KdfParams, [u8; 32])>,
 }
 
 /// What one sync round did.
@@ -137,9 +176,102 @@ pub fn join(dir: &std::path::Path, target: &dyn Target) -> Result<Uuid> {
     Ok(Vault::adopt_header(dir, &h)?)
 }
 
+/// The target switched to a new key; [`Switch::apply`] makes this device follow.
+pub struct Switch {
+    rotation: Rotation,
+    uploaded: Option<(String, u64)>,
+}
+
+impl Switch {
+    /// Needs the only open handle on the vault. If it fails, unlocking with
+    /// the new password finishes it.
+    pub fn apply(&self, vault: &mut Vault) -> Result<()> {
+        Ok(vault.rotate(&self.rotation, self.uploaded.as_ref().map(|(t, n)| (t.as_str(), *n)))?)
+    }
+}
+
+/// Changes the vault's password and master key: puts everything on the
+/// target again under the new key, then switches the target in one step. An
+/// error means nothing changed, except [`Error::Unreachable`] from the very
+/// last step, when the answer was lost and can't be asked for.
+pub fn change_password(vault: &mut Vault, target: &dyn Target, new_password: &str, auth: Option<(pim_core::crypto::KdfParams, [u8; 32])>) -> Result<Switch> {
+    rekey(vault, target, &|v| Ok(v.new_rotation(new_password)?), auth)
+}
+
+fn rekey(vault: &mut Vault, target: &dyn Target, make: &dyn Fn(&Vault) -> Result<Rotation>, auth: Option<(pim_core::crypto::KdfParams, [u8; 32])>) -> Result<Switch> {
+    target.set_epoch(vault.epoch());
+    target.start_rekey()?;
+    for _ in 0..4 {
+        let report = sync(vault, target)?;
+        if report.unreadable > 0 || report.header_rejected {
+            return Err(Error::Target("some of what the server holds can't be read here, and would be lost. Update Tenebrary on this device and sync first".into()));
+        }
+        let rotation = make(vault)?;
+        target.start_rekey()?;
+        let mut blobs = Vec::new();
+        for b in vault.used_blobs()? {
+            // A damaged one can't be saved by this device; another may have it.
+            let Ok(data) = vault.get_blob(&b) else { continue };
+            let name = rotation.blob_remote_name(&b);
+            target.put_blob(&name, &rotation.seal_blob(&b, &data))?;
+            blobs.push(name);
+        }
+        let mut records = 0;
+        for r in vault.sync_snapshot()? {
+            records += 1;
+            target.stage(rotation.device(), records, &rotation.seal_record(&r)?)?;
+        }
+        let commit = Rekey { header: rotation.header(), device: rotation.device(), records, blobs, seen: &report.seen, auth: auth.clone() };
+        let done = match target.commit_rekey(&commit) {
+            // Did it happen, and only the answer got lost?
+            Err(e @ (Error::Unreachable(_) | Error::Io(_))) => match target.get_header() {
+                Ok(h) if h.as_deref() == Some(rotation.header()) => true,
+                Ok(_) => return Err(Error::Target("the connection dropped, so the password wasn't changed. Try again".into())),
+                Err(_) => return Err(e),
+            },
+            r => r?,
+        };
+        if done {
+            return Ok(Switch { rotation, uploaded: Some((target.id(), records)) });
+        }
+        // Another device wrote something meanwhile: take that in first.
+    }
+    Err(Error::Target("your other devices kept syncing meanwhile. Try again in a minute".into()))
+}
+
+/// The key was replaced on another device: gets the new one with the new
+/// password. `None`: nothing was replaced.
+pub fn receive(vault: &Vault, target: &dyn Target, new_password: &str) -> Result<Option<Switch>> {
+    let Some(h) = target.get_header()? else { return Ok(None) };
+    if Vault::header_vault_id(&h)? != vault.vault_id() {
+        return Err(Error::WrongVault);
+    }
+    if vault.check_remote_header(&h)? != HeaderCheck::Rotated {
+        return Ok(None);
+    }
+    Ok(Some(Switch { rotation: vault.receive_rotation(&h, new_password)?, uploaded: None }))
+}
+
+/// Puts back attachments that only this device has.
+fn recheck_blobs(vault: &Vault, target: &dyn Target, report: &mut Report) -> Result<()> {
+    if !vault.blobs_recheck()? {
+        return Ok(());
+    }
+    for b in vault.used_blobs()? {
+        let name = vault.blob_remote_name(&b);
+        if !target.has_blob(&name)? {
+            target.put_blob(&name, &vault.blob_sealed(&b)?)?;
+            report.blobs_up += 1;
+        }
+        vault.mark_blob_uploaded(&b)?;
+    }
+    Ok(vault.set_blobs_recheck(false)?)
+}
+
 /// One full sync round.
 pub fn sync(vault: &mut Vault, target: &dyn Target) -> Result<Report> {
     let mut report = Report::default();
+    target.set_epoch(vault.epoch());
 
     // Header first: refuse another vault; take a newer password/keys.
     if let Some(h) = target.get_header()? {
@@ -151,6 +283,10 @@ pub fn sync(vault: &mut Vault, target: &dyn Target) -> Result<Report> {
             HeaderCheck::Kept => {}
             HeaderCheck::Taken => report.header_updated = true,
             HeaderCheck::Rejected => report.header_rejected = true,
+            HeaderCheck::Rotated => return Err(Error::PasswordChanged),
+            HeaderCheck::Outdated => {
+                return Err(Error::Target("it holds an old copy from before your last password change (was the server restored from a backup?)".into()))
+            }
         }
     }
 
@@ -162,6 +298,7 @@ pub fn sync(vault: &mut Vault, target: &dyn Target) -> Result<Report> {
         }
     }
     report.seen.insert(vault.device_id(), state_u64(vault, target, "seq")?);
+    recheck_blobs(vault, target, &mut report)?;
 
     if vault.header_dirty()? {
         target.put_header(&vault.header_bytes()?)?;
@@ -332,6 +469,16 @@ struct Sending {
     hash: String,
 }
 
+/// Someone else wrote under this device id after record `seq`: this copy was
+/// restored from a backup, or cloned. Become a new device, and read what the
+/// other one wrote since they parted.
+fn part_ways(vault: &mut Vault, target: &dyn Target, seq: u64) -> Result<()> {
+    let old = vault.device_id();
+    vault.new_device_id()?;
+    set_state_u64(vault, target, &format!("cursor/{old}"), seq)?;
+    set_state_u64(vault, target, "seq", 0)
+}
+
 /// `false`: this device had to take a new id; read the target again, then
 /// push again.
 fn push(vault: &mut Vault, target: &dyn Target, report: &mut Report) -> Result<bool> {
@@ -345,6 +492,10 @@ fn push(vault: &mut Vault, target: &dyn Target, report: &mut Report) -> Result<b
             vault.sync_done(&[vault.open_record(bytes)?.record])?;
             report.sent += 1;
         }
+    }
+    if !target.read_log(vault.device_id(), seq, 1)?.is_empty() {
+        part_ways(vault, target, seq)?;
+        return Ok(false);
     }
     for record in &vault.sync_pending()? {
         if let Record::Item { item, .. } = record {
@@ -363,16 +514,7 @@ fn push(vault: &mut Vault, target: &dyn Target, report: &mut Report) -> Result<b
         set_state_json(vault, target, "sending", &Sending { seq: seq + 1, hash: pim_core::crypto::fingerprint(&sealed) })?;
         match target.append(vault.device_id(), seq + 1, &sealed) {
             Ok(()) => {}
-            Err(Error::Exists) => {
-                // Someone else wrote under this device id: this copy was
-                // restored or cloned. Become a new device, and read what the
-                // other one wrote since they parted.
-                let old = vault.device_id();
-                vault.new_device_id()?;
-                set_state_u64(vault, target, &format!("cursor/{old}"), seq)?;
-                set_state_u64(vault, target, "seq", 0)?;
-                return Ok(false);
-            }
+            Err(Error::Exists) => return part_ways(vault, target, seq).map(|_| false),
             Err(e) => return Err(e),
         }
         seq += 1;

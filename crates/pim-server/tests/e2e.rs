@@ -3,7 +3,7 @@
 use pim_core::crypto::KdfParams;
 use pim_core::model::{Block, Item, RichDoc, Section, Span};
 use pim_core::store::Vault;
-use pim_sync::{connect, join, sync, Error, HttpTarget};
+use pim_sync::{change_password, connect, join, receive, sync, Error, HttpTarget, Target};
 use uuid::Uuid;
 
 fn tmp(name: &str) -> std::path::PathBuf {
@@ -25,6 +25,17 @@ fn start_server() -> (String, pim_server::db::Store, std::path::PathBuf) {
         });
     });
     (format!("http://{}", rx.recv().unwrap()), store, dir)
+}
+
+fn blob_files(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let (mut stack, mut out) = (vec![dir.join("blobs")], Vec::new());
+    while let Some(d) = stack.pop() {
+        for e in std::fs::read_dir(d).unwrap() {
+            let p = e.unwrap().path();
+            if p.is_dir() { stack.push(p) } else { out.push(p) }
+        }
+    }
+    out
 }
 
 const PW: &str = "test-password";
@@ -74,13 +85,38 @@ fn two_devices_through_the_server() {
     assert_eq!(r.changed, 1);
     assert_eq!(a.get(note.id).unwrap().title, "Shopping list");
 
-    // Password change on A: server account and header follow; a new
-    // device signs in with the new password only.
+    // Password change on A: the server switches to a new key in one step,
+    // and signs B out.
     let new_pw = "the-new-vault-passphrase-7";
-    a.change_password(new_pw).unwrap();
-    ta2.change_password(new_pw).unwrap();
-    sync(&mut a, &ta2).unwrap();
-    assert!(sync(&mut b, &tb).unwrap().header_updated);
+    let old_header = a.header_bytes().unwrap();
+    let old_files = blob_files(&dir);
+    let auth = || Some(HttpTarget::new_auth(new_pw).unwrap());
+    let plan_token = ta2.new_plan_token().unwrap().unwrap();
+    change_password(&mut a, &ta2, new_pw, auth()).unwrap().apply(&mut a).unwrap();
+    assert_eq!(sync(&mut a, &ta2).unwrap().sent, 0);
+    assert!(HttpTarget::with_token(&url, "me", &plan_token).unwrap().get_plan().is_err());
+    assert!(blob_files(&dir).iter().all(|f| !old_files.contains(f)));
+    assert!(matches!(sync(&mut b, &tb), Err(Error::Unauthorized)));
+    assert!(tb.sign_in(PW).is_err());
+    tb.sign_in(new_pw).unwrap();
+    // Before B has the new key it can neither read nor write there, whatever
+    // it tries; an app that doesn't know of such keys sends no epoch at all.
+    tb.set_epoch(0);
+    assert!(tb.devices().is_err());
+    assert!(tb.append(b.device_id(), 1, b"old").is_err());
+    assert!(tb.put_header(&old_header).is_err());
+    let (kdf, key) = HttpTarget::new_auth(PW).unwrap();
+    assert!(tb.set_auth(&kdf, &key).is_err());
+    let late = Item::new(Section::Note, "Written before B knew");
+    b.put(&mut late.clone()).unwrap();
+    assert!(matches!(sync(&mut b, &tb), Err(Error::PasswordChanged)));
+    receive(&b, &tb, new_pw).unwrap().unwrap().apply(&mut b).unwrap();
+    let r = sync(&mut b, &tb).unwrap();
+    assert_eq!((r.sent, r.unreadable), (1, 0), "{r:?}");
+    assert_eq!(sync(&mut a, &ta2).unwrap().changed, 1);
+    b.delete(late.id).unwrap();
+    b.purge(late.id).unwrap();
+    sync(&mut b, &tb).unwrap();
     let tc = HttpTarget::new(&url, "me").unwrap();
     assert!(tc.sign_in(PW).is_err());
     tc.sign_in(new_pw).unwrap();
@@ -95,7 +131,7 @@ fn two_devices_through_the_server() {
     assert!(matches!(sync(&mut b, &tb), Err(Error::Unauthorized)));
 
     let accts = store.accounts().unwrap();
-    assert_eq!((accts.len(), accts[0].records, accts[0].blobs), (1, 2, 1));
+    assert_eq!((accts.len(), accts[0].blobs), (1, 1));
 
     // The server holds nothing readable: scan every file it wrote.
     let mut stack = vec![dir];

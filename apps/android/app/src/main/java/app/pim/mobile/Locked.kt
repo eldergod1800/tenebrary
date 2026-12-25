@@ -107,6 +107,14 @@ object Locked {
         if (enabled(ctx) && (prefs(ctx).getBoolean(ENDED, false) || access(ctx) == null)) runCatching { enable(ctx, hidesTitles(ctx)) }
     }
 
+    /** After signing in again: a new password ended the old access as well.
+     *  If this fails, the next unlock tries again. Blocking. */
+    fun renew(ctx: Context) {
+        if (!enabled(ctx)) return
+        prefs(ctx).edit().putBoolean(ENDED, true).commit()
+        renewIfEnded(ctx)
+    }
+
     /** What the plan says for the time zone the phone is in now, or "". */
     private fun read(ctx: Context, plan: ByteArray): String =
         access(ctx)?.let { planRead(it, plan, TimeZone.getDefault().id) } ?: ""

@@ -49,6 +49,10 @@ pub mod qobject {
         #[qsignal]
         fn sync_finished(self: Pin<&mut Backend>, ok: bool, message: QString, conflicts: i32);
 
+        /// A password change that `change_password` accepted ended.
+        #[qsignal]
+        fn password_finished(self: Pin<&mut Backend>, ok: bool, message: QString);
+
         /// A web clip arrived while the vault is locked.
         #[qsignal]
         fn clip_waiting(self: Pin<&mut Backend>);
@@ -447,18 +451,6 @@ impl qobject::Backend {
         self.as_mut().rust_mut().app.lock();
         self.as_mut().set_unlocked(false);
         self.bump();
-    }
-
-    pub fn change_password(mut self: Pin<&mut Self>, current: &QString, new_password: &QString) -> bool {
-        let (cur, new) = (Zeroizing::new(s(current)), Zeroizing::new(s(new_password)));
-        let r = self.as_mut().rust_mut().app.change_password(&cur, &new);
-        match r {
-            Ok(()) => {
-                self.sync_now();
-                true
-            }
-            Err(e) => self.fail(e),
-        }
     }
 
     // ── security keys (desktop only) ──

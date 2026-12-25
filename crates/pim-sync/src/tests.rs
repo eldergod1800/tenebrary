@@ -108,22 +108,205 @@ fn offline_edits_merge_and_converge() {
     assert_eq!(sync(&mut b, &target).unwrap().sent, 0);
 }
 
+const NEW: &str = "a-brand-new-passphrase-42";
+
+fn new_password(v: &mut Vault, target: &dyn Target, pw: &str) -> Result<Switch> {
+    rekey(v, target, &|v| Ok(v.new_rotation_with_kdf(pw, KdfParams::insecure_for_tests())?), None)
+}
+
 #[test]
-fn password_change_reaches_other_devices() {
+fn a_new_password_replaces_everything_and_reaches_other_devices() {
+    let target = FolderTarget::new(tmp("target")).unwrap();
+    let mut a = first_device(&target);
+    let pic = a.put_blob(b"png bytes").unwrap();
+    let mut n = Item::new(Section::Note, "With picture");
+    n.body = RichDoc { blocks: vec![Block::Image { blob: pic.clone(), alt: String::new(), width: None }] };
+    a.put(&mut n).unwrap();
+    let kept = new_note(&mut a, "kept");
+    let purged = new_note(&mut a, "purged");
+    a.add_task_list("Family").unwrap();
+    sync(&mut a, &target).unwrap();
+    let mut b = join_device(&target);
+    let mut c = join_device(&target);
+    sync(&mut b, &target).unwrap();
+    sync(&mut c, &target).unwrap();
+    a.delete(purged).unwrap();
+    a.purge(purged).unwrap();
+    let before = walk(&target_root(&target));
+
+    // B edited something it didn't upload; C has one the others don't know of.
+    edit(&mut b, kept, "b's edit");
+    let only_c = new_note(&mut c, "only c");
+    let s = new_password(&mut a, &target, NEW).unwrap();
+    n.tags = vec!["while-uploading".into()];
+    a.put(&mut n).unwrap();
+    s.apply(&mut a).unwrap();
+    let r = sync(&mut a, &target).unwrap();
+    assert_eq!((r.sent, r.unreadable), (1, 0), "{r:?}");
+    // nothing from before is left
+    let after = walk(&target_root(&target));
+    assert!(before.iter().filter(|p| p.file_name().unwrap() != "header").all(|p| !after.contains(p)));
+
+    for v in [&mut b, &mut c] {
+        assert!(matches!(sync(v, &target), Err(Error::PasswordChanged)));
+        assert!(matches!(receive(v, &target, PW), Err(Error::Core(pim_core::Error::Decrypt))));
+        receive(v, &target, NEW).unwrap().unwrap().apply(v).unwrap();
+        sync(v, &target).unwrap();
+        assert!(receive(v, &target, NEW).unwrap().is_none());
+    }
+    for _ in 0..2 {
+        for v in [&mut a, &mut b, &mut c] {
+            assert_eq!(sync(v, &target).unwrap().unreadable, 0);
+        }
+    }
+    assert_eq!(contents(&a), contents(&b));
+    assert_eq!(contents(&a), contents(&c));
+    assert!(a.get(purged).is_err() && a.get(only_c).is_ok());
+    assert_eq!(a.get(kept).unwrap().body.plain_text().trim(), "b's edit");
+
+    // A new device needs the new password.
+    let d = tmp("dev4");
+    join(&d, &target).unwrap();
+    assert!(Vault::open(&d, PW).is_err());
+    let mut d = Vault::open(&d, NEW).unwrap();
+    sync(&mut d, &target).unwrap();
+    assert_eq!(contents(&a), contents(&d));
+    assert_eq!(d.get_blob(&pic).unwrap(), b"png bytes");
+    // and again, from another device
+    let s = new_password(&mut d, &target, "third-passphrase").unwrap();
+    s.apply(&mut d).unwrap();
+    receive(&a, &target, "third-passphrase").unwrap().unwrap().apply(&mut a).unwrap();
+    sync(&mut a, &target).unwrap();
+    assert_eq!(contents(&a), contents(&d));
+}
+
+/// Fails at the n-th write, or right after the switch.
+struct Cut<'a> {
+    inner: &'a FolderTarget,
+    left: std::cell::Cell<usize>,
+    lose_answer: bool,
+}
+
+impl Cut<'_> {
+    fn step(&self) -> Result<()> {
+        if self.left.get() == 0 {
+            return Err(Error::Unreachable("cut".into()));
+        }
+        self.left.set(self.left.get() - 1);
+        Ok(())
+    }
+}
+
+impl Target for Cut<'_> {
+    fn id(&self) -> String {
+        self.inner.id()
+    }
+    fn set_epoch(&self, e: u32) {
+        self.inner.set_epoch(e)
+    }
+    fn get_header(&self) -> Result<Option<Vec<u8>>> {
+        self.step()?;
+        self.inner.get_header()
+    }
+    fn put_header(&self, b: &[u8]) -> Result<()> {
+        self.step()?;
+        self.inner.put_header(b)
+    }
+    fn devices(&self) -> Result<Vec<Uuid>> {
+        self.step()?;
+        self.inner.devices()
+    }
+    fn read_log(&self, d: Uuid, a: u64, l: usize) -> Result<Vec<(u64, Vec<u8>)>> {
+        self.step()?;
+        self.inner.read_log(d, a, l)
+    }
+    fn append(&self, d: Uuid, s: u64, b: &[u8]) -> Result<()> {
+        self.step()?;
+        self.inner.append(d, s, b)
+    }
+    fn has_blob(&self, n: &str) -> Result<bool> {
+        self.step()?;
+        self.inner.has_blob(n)
+    }
+    fn put_blob(&self, n: &str, b: &[u8]) -> Result<()> {
+        self.step()?;
+        self.inner.put_blob(n, b)
+    }
+    fn get_blob(&self, n: &str) -> Result<Option<Vec<u8>>> {
+        self.step()?;
+        self.inner.get_blob(n)
+    }
+    fn start_rekey(&self) -> Result<()> {
+        self.step()?;
+        self.inner.start_rekey()
+    }
+    fn stage(&self, d: Uuid, s: u64, b: &[u8]) -> Result<()> {
+        self.step()?;
+        self.inner.stage(d, s, b)
+    }
+    fn commit_rekey(&self, r: &Rekey) -> Result<bool> {
+        self.step()?;
+        let done = self.inner.commit_rekey(r)?;
+        if self.lose_answer {
+            return Err(Error::Unreachable("lost answer".into()));
+        }
+        Ok(done)
+    }
+}
+
+#[test]
+fn a_new_password_cut_off_anywhere_loses_nothing() {
+    let mut finished = false;
+    for cut in 0..60 {
+        let target = FolderTarget::new(tmp("target")).unwrap();
+        let mut a = first_device(&target);
+        sync(&mut a, &target).unwrap();
+        let mut b = join_device(&target);
+        sync(&mut b, &target).unwrap();
+        let id = new_note(&mut a, "important");
+        for lose_answer in [false, true] {
+            let t = Cut { inner: &target, left: std::cell::Cell::new(cut), lose_answer };
+            let switched = new_password(&mut a, &t, NEW);
+            // Which password the target has now is the one that works.
+            target.set_epoch(a.epoch());
+            let now = Vault::header_vault_id(&target.get_header().unwrap().unwrap()).is_ok() && receive(&a, &target, NEW).unwrap().is_some();
+            if let Ok(s) = switched {
+                assert!(now);
+                s.apply(&mut a).unwrap();
+                finished = true;
+            } else if now {
+                // This device follows like any other.
+                receive(&a, &target, NEW).unwrap().unwrap().apply(&mut a).unwrap();
+            }
+            for _ in 0..2 {
+                for v in [&mut a, &mut b] {
+                    if matches!(sync(v, &target), Err(Error::PasswordChanged)) {
+                        receive(v, &target, NEW).unwrap().unwrap().apply(v).unwrap();
+                        sync(v, &target).unwrap();
+                    }
+                }
+            }
+            assert!(a.get(id).is_ok() && b.get(id).is_ok(), "cut {cut}");
+            assert_eq!(contents(&a), contents(&b), "cut {cut}");
+            if now {
+                break;
+            }
+        }
+        let _ = std::fs::remove_dir_all(target_root(&target));
+    }
+    assert!(finished);
+}
+
+#[test]
+fn an_old_copy_of_the_target_is_refused() {
     let target = FolderTarget::new(tmp("target")).unwrap();
     let mut a = first_device(&target);
     sync(&mut a, &target).unwrap();
-    let mut b = join_device(&target);
-    sync(&mut b, &target).unwrap();
-    a.change_password("a-brand-new-passphrase-42").unwrap();
-    sync(&mut a, &target).unwrap();
-    let r = sync(&mut b, &target).unwrap();
-    assert!(r.header_updated);
-    // A third device signs in with the new password only.
-    let d = tmp("dev3");
-    join(&d, &target).unwrap();
-    assert!(Vault::open(&d, PW).is_err());
-    Vault::open(&d, "a-brand-new-passphrase-42").unwrap();
+    let old = target.get_header().unwrap().unwrap();
+    new_password(&mut a, &target, NEW).unwrap().apply(&mut a).unwrap();
+    target.put_header(&old).unwrap();
+    assert!(matches!(sync(&mut a, &target), Err(Error::Target(_))));
+    assert_eq!(target.get_header().unwrap().unwrap(), old);
 }
 
 #[test]
@@ -191,6 +374,12 @@ fn edit(v: &mut Vault, id: Uuid, text: &str) {
 }
 
 /// Everything in the vault, trash included, in a comparable order.
+fn edit_if_there(v: &mut Vault, id: Uuid, text: &str) {
+    if v.get(id).is_ok() {
+        edit(v, id, text);
+    }
+}
+
 fn contents(v: &Vault) -> Vec<Item> {
     let mut all: Vec<Item> = Section::ALL.iter().flat_map(|s| v.list(*s, true).unwrap()).collect();
     all.sort_by_key(|i| i.id);
@@ -233,6 +422,9 @@ struct Lossy<'a>(&'a FolderTarget, std::cell::Cell<bool>);
 impl Target for Lossy<'_> {
     fn id(&self) -> String {
         self.0.id()
+    }
+    fn set_epoch(&self, e: u32) {
+        self.0.set_epoch(e)
     }
     fn get_header(&self) -> Result<Option<Vec<u8>>> {
         self.0.get_header()
@@ -284,6 +476,31 @@ fn a_lost_answer_loses_nothing() {
         assert_eq!(title(&b, other), if edit_again { "other, edited before the retry" } else { "other" });
         assert_eq!(contents(&a), contents(&b));
         assert_eq!(contents(&a).len(), 2, "no conflict copies");
+    }
+}
+
+/// A restored device catches up with what it wrote itself since the backup,
+/// also if nothing is edited on it, and its password can be changed.
+#[test]
+fn a_restored_backup_catches_up_by_itself() {
+    for change_first in [false, true] {
+        let target = FolderTarget::new(tmp("target")).unwrap();
+        let mut a = first_device(&target);
+        sync(&mut a, &target).unwrap();
+        let dir = tmp("backup");
+        copy_vault(&a, &dir);
+        let later = new_note(&mut a, "after the backup");
+        sync(&mut a, &target).unwrap();
+        let all = contents(&a);
+        drop(a);
+        let mut back = Vault::open(&dir, PW).unwrap();
+        if change_first {
+            new_password(&mut back, &target, NEW).unwrap().apply(&mut back).unwrap();
+        }
+        sync(&mut back, &target).unwrap();
+        assert!(back.get(later).is_ok(), "change first: {change_first}");
+        assert_eq!(contents(&back), all);
+        assert_eq!(sync(&mut back, &target).unwrap().sent, 0);
     }
 }
 
@@ -363,6 +580,7 @@ fn records_from_before_versions_still_sync() {
             *n += 1;
             let sealed = v.seal_record(&strip(r.clone())).unwrap();
             target.append(v.device_id(), *n, &sealed).unwrap();
+            v.set_sync_state(&format!("{}/seq", target.id()), &n.to_string()).unwrap();
             v.sync_done(&[r]).unwrap();
         }
     };
@@ -429,9 +647,22 @@ fn random_run(seed: u64) {
         sync(&mut d, &target).unwrap();
         devs.push(d);
     }
+    // Password changes: a device that meets one it didn't make follows it.
+    let mut pw = PW.to_string();
+    let round = |d: &mut Vault, t: &dyn Target, pw: &str| -> Result<Report> {
+        match sync(d, t) {
+            Err(Error::PasswordChanged) => {
+                receive(d, &target, pw)?.unwrap().apply(d)?;
+                sync(d, t)
+            }
+            r => r,
+        }
+    };
     for step in 0..40 {
         if step == 25 {
-            let mut d = join_device(&target);
+            let dir = tmp("devN");
+            join(&dir, &target).unwrap();
+            let mut d = Vault::open(&dir, &pw).unwrap();
             sync(&mut d, &target).unwrap();
             devs.push(d);
         }
@@ -449,16 +680,28 @@ fn random_run(seed: u64) {
             }
             6 if rnd(4) == 0 => d.purge(id).unwrap(),
             7 => {
-                let _ = sync(d, &Lossy(&target, true.into()));
+                let _ = round(d, &Lossy(&target, true.into()), &pw);
+            }
+            8 if rnd(3) == 0 => {
+                round(d, &target, &pw).unwrap();
+                pw = format!("password {step}");
+                let s = new_password(d, &target, &pw).unwrap();
+                if rnd(2) == 0 {
+                    edit_if_there(d, id, &format!("during {step}"));
+                }
+                // sometimes the app is closed right before it switches
+                if rnd(4) > 0 {
+                    s.apply(d).unwrap();
+                }
             }
             _ => {
-                sync(d, &target).unwrap();
+                round(d, &target, &pw).unwrap();
             }
         }
     }
     for _ in 0..4 {
         for d in &mut devs {
-            sync(d, &target).unwrap();
+            assert_eq!(round(d, &target, &pw).unwrap().unreadable, 0, "seed {seed}");
         }
     }
     for d in &mut devs {
@@ -545,14 +788,13 @@ fn only_a_genuine_newer_header_is_taken_over() {
     }
 
     // A real change is taken over; the old header put back is not.
-    let new = "a-brand-new-passphrase-42";
     target.put_header(&first).unwrap();
-    a.change_password(new).unwrap();
+    a.add_key_slot("Key", "pim", b"c", b"s", &[7; 32]).unwrap();
     sync(&mut a, &target).unwrap();
     assert!(sync(&mut b, &target).unwrap().header_updated);
     target.put_header(&first).unwrap();
     assert!(!sync(&mut b, &target).unwrap().header_updated);
-    assert!(opens(&b, new) && !opens(&b, PW));
+    assert_eq!(b.key_slots().unwrap().len(), 1);
     assert_ne!(target.get_header().unwrap().unwrap(), first, "the current one is back");
 }
 

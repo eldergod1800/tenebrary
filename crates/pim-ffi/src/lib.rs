@@ -275,7 +275,13 @@ impl PimApp {
     pub fn sync_sign_in(&self, password: String) -> R<SyncResult> {
         let pw = Zeroizing::new(password);
         let mut h = self.a().background_handle().map_err(fail)?;
-        outcome(sync::sign_in(&mut h, &pw))
+        let (out, switch) = sync::sign_in(&mut h, &pw);
+        drop(h);
+        let done = outcome(out)?;
+        let Some(s) = switch else { return Ok(done) };
+        self.a().apply_switch(&s).map_err(fail)?;
+        self.sync_now()?;
+        Ok(done)
     }
     pub fn sync_disable(&self) {
         self.a().sync_disable()

@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use pim_core::crypto::KdfParams;
 use pim_core::Vault;
 use pim_sync::{FolderTarget, HttpTarget, Seen, Target};
-pub use pim_sync::Report;
+pub use pim_sync::{Report, Switch};
 use serde_json::{json, Value};
 
 use crate::reminders::{self, Access};
@@ -88,6 +88,7 @@ fn friendly(e: &pim_sync::Error) -> String {
         pim_sync::Error::WrongVault => {
             "This sync account holds a different vault. On a device with its own vault you can only sync to an empty account; to use the account's vault here, start Tenebrary without a vault and sign in from the first screen.".into()
         }
+        pim_sync::Error::PasswordChanged => "Your vault password was changed on another device. Sign in with the new one.".into(),
         pim_sync::Error::NoVault => "There is no vault on this sync account yet. Set up sync from a device that has your vault first.".into(),
         pim_sync::Error::Core(pim_core::Error::Decrypt) => "Wrong password for this vault.".into(),
         other => other.to_string(),
@@ -135,16 +136,24 @@ fn now_ms() -> u64 {
     pim_core::Hlc::now_millis()
 }
 
-/// Called right after the vault password changed: works out the server
-/// account's new sign-in now (the password is only in memory here) and
-/// queues it for the next round, so it also works if the server is offline.
-pub fn password_changed(v: &Vault, new_password: &str) -> pim_core::Result<()> {
-    if !matches!(load(v), Some(Config::Server { .. })) {
-        return Ok(());
-    }
-    let (kdf, key) = HttpTarget::new_auth(new_password).map_err(|e| pim_core::Error::BadFile(e.to_string()))?;
-    let hex: String = key.iter().map(|b| format!("{b:02x}")).collect();
-    v.set_sync_state(PENDING_AUTH, &json!({ "kdf": kdf, "key": hex }).to_string())
+/// Gives a syncing vault a new password and master key, on a background
+/// handle. The server has switched when this returns; drop the handle, then
+/// have the app follow with [`crate::App::apply_switch`].
+pub fn change_password(v: &mut Vault, new_password: &str) -> Result<Switch, String> {
+    let cfg = load(v).ok_or("Sync isn't set up.")?;
+    let unchanged = |e: &pim_sync::Error| match e {
+        pim_sync::Error::CantRekey => "Your sync server is too old for this: update it first. The password wasn't changed.".to_string(),
+        pim_sync::Error::Unreachable(_) => format!("The password wasn't changed, because your server has to change with it: {}. If Tenebrary asks you to sign in after this, use the new password.", friendly(e)),
+        _ => format!("The password wasn't changed. {}", friendly(e)),
+    };
+    let mut make = || -> Result<Switch, pim_sync::Error> {
+        let auth = match cfg {
+            Config::Server { .. } => Some(HttpTarget::new_auth(new_password)?),
+            Config::Folder { .. } => None,
+        };
+        pim_sync::change_password(v, cfg.target()?.as_ref(), new_password, auth)
+    };
+    make().map_err(|e| unchanged(&e))
 }
 
 /// One round on a background handle: pending sign-in change first, then sync.
@@ -225,7 +234,7 @@ fn record(v: &Vault, res: &Result<Report, pim_sync::Error>) -> Outcome {
         }
         Err(e) => {
             let msg = friendly(e);
-            let signed_out = matches!(e, pim_sync::Error::Unauthorized);
+            let signed_out = matches!(e, pim_sync::Error::Unauthorized | pim_sync::Error::PasswordChanged);
             let unreachable = matches!(e, pim_sync::Error::Unreachable(_));
             set_status(v, json!({ "lastError": msg, "lastErrorAt": now_ms(), "needsSignIn": signed_out, "unreachable": unreachable }));
             Err(msg)
@@ -266,7 +275,13 @@ pub fn has_pending(v: &Vault) -> bool {
 pub fn run(v: &mut Vault) -> Outcome {
     let cfg = load(v).ok_or_else(|| "Sync isn't set up.".to_string())?;
     let res = round(v, &cfg);
-    record(v, &res)
+    let out = record(v, &res);
+    if matches!(res, Err(pim_sync::Error::Unauthorized)) {
+        let msg = "Signed out by your server. Sign in with your vault password. If you changed it on another device, use the new one.";
+        set_status(v, json!({ "lastError": msg }));
+        return Err(msg.into());
+    }
+    out
 }
 
 /// Starts syncing this vault. `url`: https://… (then account + vault
@@ -300,14 +315,34 @@ pub fn setup(v: &mut Vault, dir: &Path, url: &str, account: &str, password: &str
     }
 }
 
-/// The server ended this device's session: sign in again, then sync.
-pub fn sign_in(v: &mut Vault, password: &str) -> Outcome {
-    let Some(Config::Server { url, account, .. }) = load(v) else { return Err("Sync to a server isn't set up.".into()) };
-    let t = HttpTarget::new(&url, &account).and_then(|t| t.sign_in(password).map(|()| t)).map_err(|e| friendly(&e))?;
-    let cfg = Config::Server { url, account, token: t.token().unwrap_or_default() };
-    save(v, &cfg).map_err(|e| e.to_string())?;
-    let res = round(v, &cfg);
-    record(v, &res)
+/// The server ended this device's session, or the password was changed on
+/// another device: sign in again, then sync. With a [`Switch`], drop this
+/// handle, have the app follow with [`crate::App::apply_switch`], and sync.
+pub fn sign_in(v: &mut Vault, password: &str) -> (Outcome, Option<Switch>) {
+    let mut cfg = match load(v) {
+        Some(c) => c,
+        None => return (Err("Sync isn't set up.".into()), None),
+    };
+    let mut make = || -> Result<Option<Switch>, pim_sync::Error> {
+        if let Config::Server { url, account, token } = &mut cfg {
+            let t = HttpTarget::new(url, account)?;
+            t.sign_in(password)?;
+            *token = t.token().unwrap_or_default();
+            save(v, &cfg)?;
+        }
+        pim_sync::receive(v, cfg.target()?.as_ref(), password)
+    };
+    match make() {
+        Ok(Some(s)) => {
+            let r = Ok(Report { header_updated: true, ..Default::default() });
+            (record(v, &r), Some(s))
+        }
+        Ok(None) => {
+            let res = round(v, &cfg);
+            (record(v, &res), None)
+        }
+        Err(e) => (Err(friendly(&e)), None),
+    }
 }
 
 /// Stops syncing on this device (data stays). Ends the server session in
@@ -396,5 +431,42 @@ mod tests {
         let i: Value = serde_json::from_str(&info(&v)).unwrap();
         assert_eq!((&i["unreachable"], &i["lastError"]), (&json!(false), &json!("")));
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_new_password_through_the_app() {
+        let base = std::env::temp_dir().join(format!("pim-app-pw-{}-{}", std::process::id(), now_ms()));
+        let (old, new) = ("the first password", "the second password");
+        let mut a = crate::App::new(base.join("a"), base.join("cache"));
+        a.set_vault(Vault::create_with_kdf(base.join("a"), old, KdfParams::insecure_for_tests()).unwrap());
+        let folder = base.join("target").display().to_string();
+        let mut h = a.background_handle().unwrap();
+        setup(&mut h, &base.join("a"), &folder, "", old, "").unwrap();
+        drop(h);
+        let (v, _) = join(&base.join("b"), &folder, "", old).unwrap();
+        let mut b = crate::App::new(base.join("b"), base.join("cache"));
+        b.set_vault(v);
+
+        assert!(a.change_password("wrong password", new).is_err());
+        a.change_password(old, new).unwrap();
+        assert!(a.check_password(new) && !a.check_password(old));
+        let mut h = a.background_handle().unwrap();
+        run(&mut h).unwrap();
+        drop(h);
+
+        let mut h = b.background_handle().unwrap();
+        assert!(run(&mut h).unwrap_err().contains("changed on another device"));
+        assert!(b.sync_info().contains("\"needsSignIn\":true"));
+        let (out, s) = sign_in(&mut h, old);
+        assert!(out.is_err() && s.is_none());
+        let (out, s) = sign_in(&mut h, new);
+        assert!(out.is_ok());
+        drop(h);
+        b.apply_switch(&s.unwrap()).unwrap();
+        assert!(b.check_password(new) && !b.check_password(old));
+        assert!(b.sync_info().contains("\"needsSignIn\":false"));
+        let mut h = b.background_handle().unwrap();
+        run(&mut h).unwrap();
+        let _ = std::fs::remove_dir_all(base);
     }
 }

@@ -15,6 +15,7 @@ pub mod links;
 pub mod markdown;
 pub mod model;
 pub mod password;
+pub mod rotate;
 pub mod store;
 pub mod sync;
 pub mod tasks;

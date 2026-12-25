@@ -803,10 +803,35 @@ QtObject {
                 break
             }
             case 56: {
-                if (t.backend.syncBusy || t.lastSync === null) { if (++t.waits < 50) t.step--; break }
+                // phases: sync again, then change the password there and back
+                if (t.pwPhase === 0) {
+                    if (t.backend.syncBusy || t.lastSync === null) { if (++t.waits < 50) t.step--; break }
+                    t.waits = 0
+                    t.check(t.lastSync.ok, "same vault can set up the same folder again: " + t.lastSync.message)
+                    t.check(!t.backend.syncHasPending(), "re-setup sent everything again")
+                    t.notesBefore = t.backend.listItems("note", "", false)
+                    t.check(!t.backend.changePassword("not the password", "synced password 3"), "synced: wrong current password refused")
+                    t.pwDone = null
+                    t.lastSync = null
+                    t.check(t.backend.changePassword("new password 2", "synced password 3"), "synced password change starts")
+                    t.pwPhase = 1; t.step--; break
+                }
+                if (t.pwDone === null || t.backend.syncBusy || t.lastSync === null) { if (++t.waits < 80) { t.step--; break } }
                 t.waits = 0
-                t.check(t.lastSync.ok, "same vault can set up the same folder again: " + t.lastSync.message)
-                t.check(!t.backend.syncHasPending(), "re-setup sent everything again")
+                t.check(t.pwDone !== null && t.pwDone.ok, "synced password change finished: " + JSON.stringify(t.pwDone))
+                t.check(t.lastSync !== null && t.lastSync.ok && !t.backend.syncHasPending(), "sync goes on after it: " + JSON.stringify(t.lastSync))
+                const was = t.pwPhase === 1 ? "new password 2" : "synced password 3", now = t.pwPhase === 1 ? "synced password 3" : "new password 2"
+                t.backend.lock()
+                t.check(!t.backend.unlock(was), "synced: old password refused")
+                t.check(t.backend.unlock(now), "synced: new password unlocks")
+                t.check(t.backend.listItems("note", "", false) === t.notesBefore, "synced: notes unchanged")
+                if (t.pwPhase === 1) {
+                    t.pwPhase = 2
+                    t.pwDone = null
+                    t.lastSync = null
+                    t.check(t.backend.changePassword("synced password 3", "new password 2"), "changed back")
+                    t.step--
+                }
                 break
             }
             case 57: {
@@ -1024,6 +1049,13 @@ QtObject {
             images: [{ src: "clip-0", data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==" }] }))
     }
     property var lastSync: null
+    property int pwPhase: 0
+    property var pwDone: null
+    property string notesBefore: ""
+    property Connections pwWatch: Connections {
+        target: t.backend
+        function onPasswordFinished(ok, message) { t.pwDone = { ok: ok, message: message } }
+    }
     property string lockNote: ""
     property string lockTask: ""
     property bool hadAutostart: false

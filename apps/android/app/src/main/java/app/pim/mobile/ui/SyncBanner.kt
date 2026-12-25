@@ -40,7 +40,7 @@ fun SyncBanner(onSignIn: () -> Unit) {
     val last = info.optLong("lastOk", 0)
     val since = if (last > 0) "Not synced since ${moment(LocalContext.current, last)}" else "Not synced yet"
     val why = when {
-        signIn -> "Your server needs you to sign in again."
+        signIn -> "Sign in again. If you changed your vault password, use the new one."
         info.optBoolean("unreachable") -> "Can't reach your server. Check your internet or VPN."
         else -> info.str("lastError")
     }

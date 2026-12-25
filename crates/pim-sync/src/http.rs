@@ -1,5 +1,6 @@
 //! pim-server as sync target, over HTTPS (plain HTTP only to this machine).
 
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -11,6 +12,8 @@ use uuid::Uuid;
 
 use crate::{Error, Result, Target};
 
+/// Names the master key this device uses, so the server never mixes them.
+const EPOCH: &str = "Vault-Epoch";
 const MAX_DOWNLOAD: u64 = 80 << 20;
 
 pub struct HttpTarget {
@@ -18,6 +21,7 @@ pub struct HttpTarget {
     account: String,
     token: Mutex<Option<String>>,
     agent: Agent,
+    epoch: AtomicU32,
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -67,7 +71,7 @@ impl HttpTarget {
             .timeout_global(Some(Duration::from_secs(120)))
             .timeout_connect(Some(Duration::from_secs(15)))
             .build();
-        Ok(HttpTarget { base, account, token: Mutex::new(None), agent: config.into() })
+        Ok(HttpTarget { base, account, token: Mutex::new(None), agent: config.into(), epoch: AtomicU32::new(0) })
     }
 
     pub fn with_token(base: &str, account: &str, token: &str) -> Result<HttpTarget> {
@@ -84,6 +88,10 @@ impl HttpTarget {
 
     fn url(&self, path: &str) -> String {
         format!("{}{path}", self.base)
+    }
+
+    fn epoch(&self) -> String {
+        self.epoch.load(Ordering::Relaxed).to_string()
     }
 
     fn bearer(&self) -> Result<String> {
@@ -138,7 +146,7 @@ impl HttpTarget {
 
     pub fn set_auth(&self, kdf: &KdfParams, key: &[u8; 32]) -> Result<()> {
         let body = json!({ "kdf": kdf, "auth_key": hex(key) });
-        let mut res = self.agent.post(&self.url("/v1/auth")).header("Authorization", &self.bearer()?).send_json(&body).map_err(net)?;
+        let mut res = self.agent.post(&self.url("/v1/auth")).header("Authorization", &self.bearer()?).header(EPOCH, &self.epoch()).send_json(&body).map_err(net)?;
         self.expect_ok(&mut res)
     }
 
@@ -189,7 +197,7 @@ impl HttpTarget {
     }
 
     fn get_bytes(&self, path: &str) -> Result<Option<Vec<u8>>> {
-        let mut res = self.agent.get(&self.url(path)).header("Authorization", &self.bearer()?).call().map_err(net)?;
+        let mut res = self.agent.get(&self.url(path)).header("Authorization", &self.bearer()?).header(EPOCH, &self.epoch()).call().map_err(net)?;
         match res.status().as_u16() {
             200 => Ok(Some(res.body_mut().with_config().limit(MAX_DOWNLOAD).read_to_vec().map_err(net)?)),
             404 => Ok(None),
@@ -203,6 +211,7 @@ impl HttpTarget {
             .agent
             .put(&self.url(path))
             .header("Authorization", &self.bearer()?)
+            .header(EPOCH, &self.epoch())
             .header("Content-Type", "application/octet-stream")
             .send(bytes)
             .map_err(net)?;
@@ -232,6 +241,36 @@ fn status_error(res: &mut ureq::http::Response<ureq::Body>) -> Error {
 impl Target for HttpTarget {
     fn id(&self) -> String {
         format!("server:{}/{}", self.base, self.account)
+    }
+
+    fn set_epoch(&self, epoch: u32) {
+        self.epoch.store(epoch, Ordering::Relaxed);
+    }
+
+    fn start_rekey(&self) -> Result<()> {
+        let mut res = self.agent.post(&self.url("/v1/rekey/start")).header("Authorization", &self.bearer()?).header(EPOCH, &self.epoch()).send_empty().map_err(net)?;
+        if matches!(res.status().as_u16(), 404 | 405) {
+            return Err(Error::CantRekey);
+        }
+        self.expect_ok(&mut res)
+    }
+
+    fn stage(&self, device: Uuid, seq: u64, bytes: &[u8]) -> Result<()> {
+        match self.put_bytes(&format!("/v1/rekey/log/{device}/{seq}"), bytes)? {
+            409 => Err(Error::Exists),
+            _ => Ok(()),
+        }
+    }
+
+    fn commit_rekey(&self, r: &crate::Rekey) -> Result<bool> {
+        let (kdf, key) = r.auth.as_ref().ok_or_else(|| Error::Target("a server needs the new sign-in, too".into()))?;
+        let header = base64::engine::general_purpose::STANDARD.encode(r.header);
+        let body = json!({ "header": header, "device": r.device, "records": r.records, "blobs": r.blobs, "seen": r.seen, "kdf": kdf, "auth_key": hex(key) });
+        let mut res = self.agent.post(&self.url("/v1/rekey/commit")).header("Authorization", &self.bearer()?).header(EPOCH, &self.epoch()).send_json(&body).map_err(net)?;
+        if res.status() == 409 {
+            return Ok(false);
+        }
+        self.expect_ok(&mut res).map(|()| true)
     }
 
     fn get_header(&self) -> Result<Option<Vec<u8>>> {
@@ -271,7 +310,7 @@ impl Target for HttpTarget {
     }
 
     fn has_blob(&self, name: &str) -> Result<bool> {
-        let res = self.agent.head(&self.url(&format!("/v1/blobs/{name}"))).header("Authorization", &self.bearer()?).call().map_err(net)?;
+        let res = self.agent.head(&self.url(&format!("/v1/blobs/{name}"))).header("Authorization", &self.bearer()?).header(EPOCH, &self.epoch()).call().map_err(net)?;
         match res.status().as_u16() {
             200 => Ok(true),
             404 => Ok(false),
@@ -293,6 +332,7 @@ impl Target for HttpTarget {
             .agent
             .put(&self.url("/v1/reminders"))
             .header("Authorization", &self.bearer()?)
+            .header(EPOCH, &self.epoch())
             .header("Content-Type", "application/octet-stream")
             .send(bytes)
             .map_err(net)?;

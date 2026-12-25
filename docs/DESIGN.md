@@ -232,10 +232,27 @@ copy of everything; it can't read, change or invent any. The vault header
 the master key and a revision number: a device takes over a header only if it
 is genuine and newer than its own.
 
-**Changing the password doesn't change the master key.** An old copy of the
-header (a backup) still opens with the old password, and other devices stay
-signed in. The same goes for a removed security key. Replacing the master key
-is not built yet.
+**A new password means a new master key.** An old copy of the header (a
+backup) with the old password, or a removed security key, opens nothing made
+since. It still opens the old data it was copied with; nothing can change that.
+Removing a security key alone doesn't replace the master key: change the
+password as well if the key was lost or stolen.
+
+- The device where the password is changed uploads everything again, sealed
+  under the new key, next to what is there. The server then switches records,
+  header and sign-in in one step, and only if no other device wrote anything
+  meanwhile (else the device syncs and starts over). It ends all other sessions
+  and deletes the old records and attachments.
+- Only then does the device switch its own vault. If it is cut off, unlocking
+  with the new password finishes the job.
+- Every other device has to sign in with the new password. The new header holds
+  the earlier master keys, sealed under the new one, which proves that it is the
+  same vault. Changes not sent yet are kept and sent afterwards.
+- Security keys have to be added again.
+- Requests name the key they are for (`Vault-Epoch`). The server refuses others,
+  so a device or an older version of the app that doesn't know of the new key
+  can't mix old records in.
+- With sync on, the server has to be reachable, and new enough.
 
 ### 4.5 Threat model (summary)
 

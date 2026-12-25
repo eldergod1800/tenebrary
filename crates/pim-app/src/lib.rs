@@ -135,14 +135,31 @@ impl App {
         }
     }
 
-    pub fn change_password(&mut self, current: &str, new_password: &str) -> Res<()> {
+    /// Before a password change: Err says what's wrong.
+    pub fn check_password_change(&self, current: &str, new_password: &str) -> Res<()> {
+        self.v()?;
         pim_core::password::check_new(new_password).map_err(err)?;
-        if Vault::open(&self.dir, current).is_err() {
+        if !self.check_password(current) {
             return Err("The current password is wrong.".into());
         }
-        let v = self.vm()?;
-        v.change_password(new_password).map_err(err)?;
-        sync::password_changed(v, new_password).map_err(err)
+        Ok(())
+    }
+
+    /// New password and master key. Waits for the server if the vault syncs
+    /// (a front end can do that part in the background: [`sync::change_password`]).
+    pub fn change_password(&mut self, current: &str, new_password: &str) -> Res<()> {
+        self.check_password_change(current, new_password)?;
+        if !self.sync_configured() {
+            return self.change(|v| v.change_password(new_password));
+        }
+        let s = sync::change_password(&mut self.background_handle()?, new_password)?;
+        self.apply_switch(&s)
+    }
+
+    /// The sync target uses a new master key: this vault follows. No
+    /// background handle may be open.
+    pub fn apply_switch(&mut self, s: &sync::Switch) -> Res<()> {
+        s.apply(self.vm()?).map_err(|e| e.to_string())
     }
 
     // ── sync (rounds run elsewhere: see `sync`) ──

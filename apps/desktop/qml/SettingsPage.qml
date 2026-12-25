@@ -45,6 +45,16 @@ Kirigami.ScrollablePage {
         function onRevisionChanged() { page.refreshSync() }
         function onSyncBusyChanged() { if (!page.backend.syncBusy) page.refreshSync() }
     }
+    property bool hadKeys: false
+    Connections {
+        target: page.backend
+        function onPasswordFinished(ok, message) {
+            msg.type = ok ? Kirigami.MessageType.Positive : Kirigami.MessageType.Error
+            msg.text = !ok ? message : page.hadKeys ? qsTr("Password changed. Now add your security key again above.") : qsTr("Password changed.")
+            if (ok) { cur.text = ""; next.text = ""; again.text = "" }
+            page.refreshKeys()
+        }
+    }
     Connections {
         target: page.backend
         function onKeyFinished(ok, message) {
@@ -60,7 +70,7 @@ Kirigami.ScrollablePage {
         id: removeDialog
         property var slot: ({})
         title: qsTr("Remove security key?")
-        subtitle: qsTr("“%1” will no longer unlock this vault. Your password and any other keys keep working.").arg(slot.label || "")
+        subtitle: qsTr("“%1” will no longer unlock this vault. Your password and any other keys keep working. If the key was lost or stolen, also change your password, so it can't open a copy of the vault either.").arg(slot.label || "")
         standardButtons: Kirigami.Dialog.Cancel
         customFooterActions: Kirigami.Action {
             text: qsTr("Remove")
@@ -417,21 +427,29 @@ Kirigami.ScrollablePage {
         }
 
         Kirigami.Separator { Kirigami.FormData.isSection: true; Kirigami.FormData.label: qsTr("Change password") }
+        Controls.Label {
+            Layout.fillWidth: true
+            Layout.maximumWidth: Kirigami.Units.gridUnit * 28
+            wrapMode: Text.WordWrap
+            text: page.sync.configured
+                ? qsTr("Also changes the key your data is encrypted with, so an old password or a removed security key opens nothing new. Your other devices ask for the new password, and security keys have to be added again.")
+                : qsTr("Also changes the key your data is encrypted with, so an old password or a removed security key opens nothing new. Security keys have to be added again.")
+        }
         Kirigami.PasswordField { id: cur; Kirigami.FormData.label: qsTr("Current:") }
         Kirigami.PasswordField { id: next; Kirigami.FormData.label: qsTr("New:") }
         Kirigami.PasswordField { id: again; Kirigami.FormData.label: qsTr("Repeat new:") }
         Controls.Button {
             text: qsTr("Change password")
-            enabled: cur.text.length > 0 && next.text.length > 0
+            enabled: cur.text.length > 0 && next.text.length > 0 && !page.backend.syncBusy
             onClicked: {
                 if (next.text !== again.text) {
                     msg.type = Kirigami.MessageType.Error
                     msg.text = qsTr("The new passwords don't match.")
-                } else if (page.backend.changePassword(cur.text, next.text)) {
-                    msg.type = Kirigami.MessageType.Positive
-                    msg.text = qsTr("Password changed.")
-                    cur.text = ""; next.text = ""; again.text = ""
-                } else {
+                    return
+                }
+                page.hadKeys = page.keySlots.length > 0
+                msg.text = ""
+                if (!page.backend.changePassword(cur.text, next.text)) {
                     msg.type = Kirigami.MessageType.Error
                     msg.text = page.backend.lastError
                 }

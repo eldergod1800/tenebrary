@@ -22,30 +22,42 @@ use crate::links;
 use crate::model::{BlobRef, Block, Fields, Hlc, Item, Section};
 use crate::sync::{merge_items, merge_set, relate, Envelope, Record, Relation, Version, ENVELOPE_VERSION};
 
-const VAULT_FILE: &str = "vault.json";
+pub(crate) const VAULT_FILE: &str = "vault.json";
 const HEADER_DIRTY: &str = "sync/header-dirty";
 /// Settings that sync (as string sets).
 const SYNCED_META: [&str; 3] = ["task-lists", "note-folders", "shopping-lists"];
-const DB_FILE: &str = "pim.db";
+pub(crate) const DB_FILE: &str = "pim.db";
 const FORMAT: u32 = 1;
+/// A vault whose master key was replaced: versions before 0.2.12 can't follow.
+pub(crate) const FORMAT_ROTATED: u32 = 2;
 
 #[derive(Serialize, Deserialize)]
-struct VaultHeader {
-    format: u32,
-    vault_id: Uuid,
+pub(crate) struct VaultHeader {
+    pub(crate) format: u32,
+    pub(crate) vault_id: Uuid,
     /// The master key under the password (always present: the fallback).
-    master: WrappedKey,
+    pub(crate) master: WrappedKey,
     /// More ways to unlock (security keys). Older builds ignore this field.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    slots: Vec<KeySlot>,
+    pub(crate) slots: Vec<KeySlot>,
     /// Raised by every change, so an older header is recognized as such.
     #[serde(default)]
-    rev: u64,
+    pub(crate) rev: u64,
+    /// How often the master key was replaced (see [`crate::rotate`]).
+    #[serde(default, skip_serializing_if = "no_epoch")]
+    pub(crate) epoch: u32,
+    /// The earlier master keys, sealed under this one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty", with = "crate::hex::serde_bytes")]
+    pub(crate) previous: Vec<u8>,
     /// Keyed hash of everything else under a key derived from the master
     /// key: only someone who can open the vault can make a header that other
     /// devices take over. Absent: written before 0.2.10.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    mac: Option<String>,
+    pub(crate) mac: Option<String>,
+}
+
+fn no_epoch(e: &u32) -> bool {
+    *e == 0
 }
 
 /// What [`Vault::check_remote_header`] made of the sync target's header.
@@ -57,6 +69,11 @@ pub enum HeaderCheck {
     Taken,
     /// Damaged, altered, or from a device that needs an update: ignored.
     Rejected,
+    /// The master key was replaced on another device: the new password is
+    /// needed ([`Vault::receive_rotation`]). Not checked yet.
+    Rotated,
+    /// From before this device's master key: an old copy of the target.
+    Outdated,
 }
 
 /// JSON with sorted keys, so every device hashes the same bytes.
@@ -87,7 +104,7 @@ fn canonical(v: &serde_json::Value, out: &mut String) {
 }
 
 /// A header's content without its mac, and the mac.
-fn header_parts(bytes: &[u8]) -> Result<(String, Option<blake3::Hash>)> {
+pub(crate) fn header_parts(bytes: &[u8]) -> Result<(String, Option<blake3::Hash>)> {
     let mut v: serde_json::Value = serde_json::from_slice(bytes)?;
     let o = v.as_object_mut().ok_or(Error::Decrypt)?;
     let mac = o.remove("mac").and_then(|m| blake3::Hash::from_hex(m.as_str()?).ok());
@@ -130,36 +147,50 @@ fn slot_aad(vault_id: Uuid, slot_id: Uuid) -> Vec<u8> {
     format!("pim/v1/key-slot/{vault_id}/{slot_id}").into_bytes()
 }
 
-fn read_header(dir: &Path) -> Result<VaultHeader> {
+pub(crate) fn read_header(dir: &Path) -> Result<VaultHeader> {
     let header_path = dir.join(VAULT_FILE);
     if !header_path.exists() {
         return Err(Error::NoVault(dir.display().to_string()));
     }
-    let header: VaultHeader = serde_json::from_slice(&std::fs::read(&header_path)?)?;
-    if header.format != FORMAT {
+    parse_header(&std::fs::read(&header_path)?)
+}
+
+pub(crate) fn parse_header(bytes: &[u8]) -> Result<VaultHeader> {
+    let header: VaultHeader = serde_json::from_slice(bytes)?;
+    if !(FORMAT..=FORMAT_ROTATED).contains(&header.format) {
         return Err(Error::UnsupportedVersion(header.format as u8));
     }
     Ok(header)
 }
 
 /// The header as stored, with its mac.
-fn sealed_header(master: &Key, mut header: VaultHeader) -> Result<Vec<u8>> {
+pub(crate) fn sealed_header(master: &Key, mut header: VaultHeader) -> Result<Vec<u8>> {
     header.mac = None;
     let (content, _) = header_parts(&serde_json::to_vec(&header)?)?;
     header.mac = Some(header_mac(master, &content).to_hex().to_string());
     Ok(serde_json::to_vec_pretty(&header)?)
 }
 
-fn header_mac(master: &Key, content: &str) -> blake3::Hash {
+pub(crate) fn header_mac(master: &Key, content: &str) -> blake3::Hash {
     blake3::keyed_hash(master.subkey("header-mac/v1").as_bytes(), content.as_bytes())
 }
 
+/// The header opened but the database didn't: a password change was cut off
+/// halfway.
+fn interrupted(dir: &Path, e: Error) -> Error {
+    if matches!(e, Error::Decrypt) && dir.join(crate::rotate::NEXT_FILE).exists() {
+        return Error::BadFile("A password change was interrupted. Unlock with the new password to finish it.".into());
+    }
+    e
+}
+
 pub struct Vault {
-    dir: PathBuf,
-    vault_id: Uuid,
-    master: Key,
-    db: Connection,
-    clock: Hlc,
+    pub(crate) dir: PathBuf,
+    pub(crate) vault_id: Uuid,
+    pub(crate) epoch: u32,
+    pub(crate) master: Key,
+    pub(crate) db: Connection,
+    pub(crate) clock: Hlc,
 }
 
 const SCHEMA: &str = "
@@ -230,6 +261,8 @@ impl Vault {
             master: WrappedKey::wrap(&master, password::normalize(password).as_bytes(), kdf)?,
             slots: Vec::new(),
             rev: 0,
+            epoch: 0,
+            previous: Vec::new(),
             mac: None,
         };
         restrict_dir(&dir)?;
@@ -237,7 +270,7 @@ impl Vault {
         let db = open_db(&dir.join(DB_FILE), &master)?;
         db.execute_batch(SCHEMA)?;
         restrict_db_files(&dir)?;
-        let vault = Vault { dir, vault_id, master, db, clock: Hlc::default() };
+        let vault = Vault { dir, vault_id, epoch: 0, master, db, clock: Hlc::default() };
         vault.init_sync()?;
         Ok(vault)
     }
@@ -245,15 +278,19 @@ impl Vault {
     /// Opens an existing vault. A wrong password gives [`Error::Decrypt`].
     pub fn open(dir: impl AsRef<Path>, password: &str) -> Result<Vault> {
         let dir = dir.as_ref().to_path_buf();
-        let header = read_header(&dir)?;
         let nfc = password::normalize(password);
+        if let Some(v) = Self::resume_rotation(&dir, &nfc)? {
+            return Ok(v);
+        }
+        let at = dir.clone();
+        let header = read_header(&dir)?;
         let (master, legacy) = match header.master.unwrap(nfc.as_bytes()) {
             Ok(k) => (k, false),
             // Vaults made before passwords were normalized used the raw bytes.
             Err(Error::Decrypt) if nfc.as_str() != password => (header.master.unwrap(password.as_bytes())?, true),
             Err(e) => return Err(e),
         };
-        let vault = Self::open_with_master(dir, header.vault_id, master)?;
+        let vault = Self::open_with_master(dir, header.vault_id, header.epoch, master).map_err(|e| interrupted(&at, e))?;
         if legacy {
             // Same password, now stored in normalized form so other devices accept it.
             vault.rewrap(&nfc)?;
@@ -277,10 +314,11 @@ impl Vault {
         let mut bytes = crypto::open(&kek, &slot_aad(header.vault_id, slot.id), &slot.sealed)?;
         let arr: [u8; 32] = bytes.as_slice().try_into().map_err(|_| Error::Decrypt)?;
         bytes.zeroize();
-        Self::open_with_master(dir, header.vault_id, Key::from_bytes(arr))
+        let at = dir.clone();
+        Self::open_with_master(dir, header.vault_id, header.epoch, Key::from_bytes(arr)).map_err(|e| interrupted(&at, e))
     }
 
-    fn open_with_master(dir: PathBuf, vault_id: Uuid, master: Key) -> Result<Vault> {
+    pub(crate) fn open_with_master(dir: PathBuf, vault_id: Uuid, epoch: u32, master: Key) -> Result<Vault> {
         // Also tightens vaults created before these checks existed.
         restrict_dir(&dir)?;
         let db = open_db(&dir.join(DB_FILE), &master)?;
@@ -292,7 +330,7 @@ impl Vault {
             })
             .optional()?
             .unwrap_or_default();
-        let mut vault = Vault { dir, vault_id, master, db, clock };
+        let mut vault = Vault { dir, vault_id, epoch, master, db, clock };
         vault.migrate_import_folders()?;
         vault.init_sync()?;
         vault.check_own_header()?;
@@ -603,11 +641,11 @@ impl Vault {
         Ok(())
     }
 
-    /// Re-wraps the master key under a new password. Data is not re-encrypted
-    /// (it is encrypted under the master key, which does not change).
+    /// A new password with a new master key, for a vault that doesn't sync.
+    /// With sync the target has to switch first (see `pim_sync::change_password`).
     pub fn change_password(&mut self, new_password: &str) -> Result<()> {
-        password::check_new(new_password)?;
-        self.rewrap(&password::normalize(new_password))
+        let r = self.new_rotation(new_password)?;
+        self.rotate(&r, None)
     }
 
     /// Writes the header with the master key wrapped under an already
@@ -645,7 +683,7 @@ impl Vault {
     /// A second handle on the same open vault (its own database connection),
     /// e.g. for a background sync thread. No password needed.
     pub fn reopen(&self) -> Result<Vault> {
-        Self::open_with_master(self.dir.clone(), self.vault_id, self.master.clone())
+        Self::open_with_master(self.dir.clone(), self.vault_id, self.epoch, self.master.clone())
     }
 
     fn next_hlc(&mut self) -> Hlc {
@@ -961,6 +999,11 @@ pub struct Applied {
 }
 
 impl Vault {
+    pub(crate) fn init_schema(&self) -> Result<()> {
+        self.db.execute_batch(SCHEMA)?;
+        self.init_sync()
+    }
+
     fn init_sync(&self) -> Result<()> {
         // Added in 0.2.10.
         for col in ["version TEXT", "base_version TEXT", "rough INTEGER NOT NULL DEFAULT 0"] {
@@ -1058,11 +1101,7 @@ impl Vault {
 
     /// The vault id inside a header, or an error if it isn't one.
     pub fn header_vault_id(bytes: &[u8]) -> Result<Uuid> {
-        let h: VaultHeader = serde_json::from_slice(bytes)?;
-        if h.format != FORMAT {
-            return Err(Error::UnsupportedVersion(h.format as u8));
-        }
-        Ok(h.vault_id)
+        Ok(parse_header(bytes)?.vault_id)
     }
 
     /// Looks at the header on the sync target. A newer one that was made by
@@ -1072,6 +1111,11 @@ impl Vault {
         let Ok(remote) = serde_json::from_slice::<VaultHeader>(bytes) else { return Ok(HeaderCheck::Rejected) };
         if remote.vault_id != self.vault_id {
             return Err(Error::BadFile("sync target holds a different vault".into()));
+        }
+        match remote.epoch.cmp(&self.epoch) {
+            std::cmp::Ordering::Greater => return Ok(HeaderCheck::Rotated),
+            std::cmp::Ordering::Less => return Ok(HeaderCheck::Outdated),
+            std::cmp::Ordering::Equal => {}
         }
         let (content, mac) = header_parts(bytes)?;
         let genuine = mac == Some(header_mac(&self.master, &content));
@@ -1108,7 +1152,11 @@ impl Vault {
     /// target already has records under the old id that this copy didn't
     /// write (it was restored from a backup or copied to another machine).
     pub fn new_device_id(&self) -> Result<Uuid> {
-        let (old, id) = (self.device_id(), Uuid::now_v7());
+        self.change_device_id(Uuid::now_v7())
+    }
+
+    pub(crate) fn change_device_id(&self, id: Uuid) -> Result<Uuid> {
+        let old = self.device_id();
         self.meta_set("device-id", &id.to_string())?;
         // What wasn't uploaded yet is the new device's edit: under the old id
         // it would claim to include what the other copy wrote since.
@@ -1182,13 +1230,22 @@ impl Vault {
     /// Everything waiting to be uploaded: changed items, changed synced
     /// settings, and purges.
     pub fn sync_pending(&self) -> Result<Vec<Record>> {
+        self.records(false)
+    }
+
+    /// Everything a new device needs: all items, settings and deletions.
+    pub fn sync_snapshot(&self) -> Result<Vec<Record>> {
+        self.records(true)
+    }
+
+    fn records(&self, all: bool) -> Result<Vec<Record>> {
         let mut out = Vec::new();
         {
             let mut stmt = self.db.prepare(
                 "SELECT i.json, s.version, s.rough FROM sync_items s JOIN items i ON i.id = s.item_id
-                 WHERE s.dirty = 1 ORDER BY i.updated_ms, i.updated_c",
+                 WHERE s.dirty = 1 OR ?1 ORDER BY i.updated_ms, i.updated_c",
             )?;
-            let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, bool>(2)?)))?;
+            let rows = stmt.query_map([all], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, bool>(2)?)))?;
             for row in rows {
                 let (json, version, rough) = row?;
                 let version = version.and_then(|v| serde_json::from_str(&v).ok());
@@ -1196,14 +1253,14 @@ impl Vault {
             }
         }
         for key in SYNCED_META {
-            if self.meta_get(&format!("sync/meta-dirty/{key}"))?.as_deref() == Some("1") {
+            if (all && self.meta_get(key)?.is_some()) || self.meta_get(&format!("sync/meta-dirty/{key}"))?.as_deref() == Some("1") {
                 let value = self.meta_get(key)?.and_then(|j| serde_json::from_str(&j).ok()).unwrap_or(serde_json::json!([]));
                 let hlc = self.meta_get(&format!("sync/meta-hlc/{key}"))?.and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default();
                 let version = self.meta_json(&format!("sync/meta-version/{key}"))?;
                 out.push(Record::Meta { key: key.to_string(), value, hlc, version });
             }
         }
-        let mut stmt = self.db.prepare("SELECT item_id FROM sync_purges")?;
+        let mut stmt = self.db.prepare(if all { "SELECT item_id FROM sync_tombs" } else { "SELECT item_id FROM sync_purges" })?;
         let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
         for id in rows {
             if let Ok(id) = Uuid::parse_str(&id?) {
@@ -1239,25 +1296,15 @@ impl Vault {
         Ok(())
     }
 
-    fn sync_key(&self) -> Key {
-        self.master.subkey("sync/v1/records")
-    }
-
-    fn record_aad(&self) -> Vec<u8> {
-        format!("pim/v1/sync-record/{}", self.vault_id).into_bytes()
-    }
-
     /// Encrypts a record for upload, stamped with this device's id.
     pub fn seal_record(&self, record: &Record) -> Result<Vec<u8>> {
-        let env = Envelope { v: ENVELOPE_VERSION, device: self.device_id(), record: record.clone() };
-        let json = Zeroizing::new(serde_json::to_vec(&env)?);
-        Ok(crypto::seal(&self.sync_key(), &self.record_aad(), &json))
+        seal_record_with(&self.master, self.vault_id, self.device_id(), record)
     }
 
     /// Decrypts a downloaded record. Fails if it was altered or belongs to
     /// another vault.
     pub fn open_record(&self, sealed: &[u8]) -> Result<Envelope> {
-        let json = Zeroizing::new(crypto::open(&self.sync_key(), &self.record_aad(), sealed)?);
+        let json = Zeroizing::new(crypto::open(&self.master.subkey(RECORDS), &record_aad(self.vault_id), sealed)?);
         let env: Envelope = serde_json::from_slice(&json)?;
         if env.v > ENVELOPE_VERSION {
             return Err(Error::UnsupportedVersion(env.v as u8));
@@ -1476,8 +1523,7 @@ impl Vault {
     /// The name an attachment has on the sync target: a keyed hash, so the
     /// target can't tell which file it is from the plaintext hash.
     pub fn blob_remote_name(&self, blob: &BlobRef) -> String {
-        let key = self.master.subkey("sync/v1/blob-name");
-        blake3::keyed_hash(key.as_bytes(), blob.0.as_bytes()).to_hex().to_string()
+        blob_name_with(&self.master, blob)
     }
 
     pub fn has_blob(&self, blob: &BlobRef) -> bool {
@@ -1512,6 +1558,27 @@ impl Vault {
         write_private(&path, sealed)
     }
 
+    /// Attachments used by any item and stored here.
+    pub fn used_blobs(&self) -> Result<Vec<BlobRef>> {
+        let mut out = std::collections::BTreeMap::new();
+        for r in self.sync_snapshot()? {
+            if let Record::Item { item, .. } = r {
+                out.extend(Self::blobs_of(&item).into_iter().filter(|b| self.has_blob(b)).map(|b| (b.0.clone(), b)));
+            }
+        }
+        Ok(out.into_values().collect())
+    }
+
+    /// After another device replaced everything on the target: an attachment
+    /// only this device has must be put there again.
+    pub fn blobs_recheck(&self) -> Result<bool> {
+        Ok(self.meta_get("sync/recheck-blobs")?.as_deref() == Some("1"))
+    }
+
+    pub fn set_blobs_recheck(&self, on: bool) -> Result<()> {
+        self.meta_set("sync/recheck-blobs", if on { "1" } else { "0" })
+    }
+
     pub fn blob_uploaded(&self, blob: &BlobRef) -> Result<bool> {
         Ok(self.db.query_row("SELECT 1 FROM sync_blobs WHERE hash = ?1", [&blob.0], |_| Ok(true)).optional()?.unwrap_or(false))
     }
@@ -1522,15 +1589,41 @@ impl Vault {
     }
 }
 
-fn blob_aad(hash: &str) -> String {
+const RECORDS: &str = "sync/v1/records";
+
+fn record_aad(vault_id: Uuid) -> Vec<u8> {
+    format!("pim/v1/sync-record/{vault_id}").into_bytes()
+}
+
+pub(crate) fn seal_record_with(master: &Key, vault_id: Uuid, device: Uuid, record: &Record) -> Result<Vec<u8>> {
+    let env = Envelope { v: ENVELOPE_VERSION, device, record: record.clone() };
+    let json = Zeroizing::new(serde_json::to_vec(&env)?);
+    Ok(crypto::seal(&master.subkey(RECORDS), &record_aad(vault_id), &json))
+}
+
+pub(crate) fn blob_name_with(master: &Key, blob: &BlobRef) -> String {
+    let key = master.subkey("sync/v1/blob-name");
+    blake3::keyed_hash(key.as_bytes(), blob.0.as_bytes()).to_hex().to_string()
+}
+
+pub(crate) fn blob_aad(hash: &str) -> String {
     format!("pim/v1/blob/{hash}")
 }
 
-fn is_hash(s: &str) -> bool {
+pub(crate) fn is_hash(s: &str) -> bool {
     s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
 }
 
-fn open_db(path: &Path, master: &Key) -> Result<Connection> {
+pub(crate) fn open_db(path: &Path, master: &Key) -> Result<Connection> {
+    let db = connect_db(path, master)?;
+    // busy_timeout: the app's sync thread has its own connection; writers wait
+    // for each other instead of failing.
+    db.execute_batch("PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 10000;")?;
+    Ok(db)
+}
+
+/// A bare connection with the right key.
+pub(crate) fn connect_db(path: &Path, master: &Key) -> Result<Connection> {
     let db = Connection::open(path)?;
     let k = master.subkey("local-db");
     // Raw-key form: SQLCipher uses the 256-bit key as-is (no extra PBKDF).
@@ -1539,10 +1632,12 @@ fn open_db(path: &Path, master: &Key) -> Result<Connection> {
     // Fails here (SQLITE_NOTADB) if the key is wrong.
     db.query_row("SELECT count(*) FROM sqlite_master", [], |_| Ok(()))
         .map_err(|_| Error::Decrypt)?;
-    // busy_timeout: the app's sync thread has its own connection; writers wait
-    // for each other instead of failing.
-    db.execute_batch("PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 10000;")?;
     Ok(db)
+}
+
+/// Changes the key of an open database (raw-key form, as in [`open_db`]).
+pub(crate) fn rekey_pragma(master: &Key) -> Zeroizing<String> {
+    Zeroizing::new(format!("PRAGMA rekey = \"x'{}'\";", crate::hex::encode(master.subkey("local-db").as_bytes())))
 }
 
 /// Makes the vault directory private to its owner (0700 on Unix). Everything
@@ -1559,7 +1654,7 @@ fn restrict_dir(dir: &Path) -> Result<()> {
 
 /// Sets the database and its WAL/SHM side files to 0600 (SQLite creates them
 /// with the process umask, usually 0644).
-fn restrict_db_files(dir: &Path) -> Result<()> {
+pub(crate) fn restrict_db_files(dir: &Path) -> Result<()> {
     #[cfg(unix)]
     for name in [DB_FILE.to_string(), format!("{DB_FILE}-wal"), format!("{DB_FILE}-shm")] {
         use std::os::unix::fs::PermissionsExt;
@@ -1573,7 +1668,7 @@ fn restrict_db_files(dir: &Path) -> Result<()> {
 }
 
 /// Writes a file readable only by the owner (0600 on Unix).
-fn write_private(path: &Path, data: &[u8]) -> Result<()> {
+pub(crate) fn write_private(path: &Path, data: &[u8]) -> Result<()> {
     let tmp = path.with_extension("tmp");
     {
         use std::io::Write;
@@ -1713,10 +1808,10 @@ mod tests {
         assert!(b.put_sealed_blob(&BlobRef("0".repeat(64)), &bytes).is_err(), "wrong hash refused");
         b.put_sealed_blob(&img, &bytes).unwrap();
         assert_eq!(b.get_blob(&img).unwrap(), b"picture bytes");
-        // Header: a password change marks it for upload.
+        // Header: a new security key marks it for upload.
         a.header_uploaded().unwrap();
         assert!(!a.header_dirty().unwrap());
-        a.change_password("another-long-password-9").unwrap();
+        a.add_key_slot("Key", "pim", b"c", b"s", &[7; 32]).unwrap();
         assert!(a.header_dirty().unwrap());
     }
 
@@ -1861,18 +1956,15 @@ mod tests {
         drop(v);
         assert!(matches!(Vault::open_with_key_slot(&dir, id, &[9u8; 32]), Err(Error::Decrypt)));
         assert!(matches!(Vault::open_with_key_slot(&dir, id, &[7u8; 16]), Err(Error::InvalidKey)));
-        // The password still works, and changing it keeps the key slots.
+        // Removing a slot stops it from working; the password still does.
         let mut v = Vault::open(&dir, "test-password").unwrap();
-        v.change_password("another-password").unwrap();
-        assert_eq!(v.key_slots().unwrap().len(), 2);
-        drop(v);
-        assert!(Vault::open_with_key_slot(&dir, id, &secret).is_ok());
-        // Removing a slot stops it from working.
-        let mut v = Vault::open(&dir, "another-password").unwrap();
         v.remove_key_slot(id).unwrap();
         drop(v);
         assert!(matches!(Vault::open_with_key_slot(&dir, id, &secret), Err(Error::NotFound)));
         assert_eq!(Vault::key_slots_at(&dir).unwrap().len(), 1);
+        // A new password means a new master key, which the keys can't open.
+        Vault::open(&dir, "test-password").unwrap().change_password("another-password").unwrap();
+        assert!(Vault::key_slots_at(&dir).unwrap().is_empty());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -1906,6 +1998,8 @@ mod tests {
                 master: WrappedKey::wrap(&v.master, decomposed.as_bytes(), KdfParams::insecure_for_tests()).unwrap(),
                 slots: Vec::new(),
                 rev: 0,
+                epoch: 0,
+                previous: Vec::new(),
                 mac: None,
             };
             write_private(&dir.join(VAULT_FILE), &serde_json::to_vec(&header).unwrap()).unwrap();

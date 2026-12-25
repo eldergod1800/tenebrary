@@ -4,9 +4,9 @@
 
 use std::pin::Pin;
 
-use cxx_qt::Threading;
+use cxx_qt::{CxxQtType, Threading};
 use cxx_qt_lib::QString;
-use pim_app::sync::{self, Outcome};
+use pim_app::sync::{self, Outcome, Switch};
 use pim_core::Vault;
 use zeroize::Zeroizing;
 
@@ -45,6 +45,66 @@ impl qobject::Backend {
         });
     }
 
+    /// Like `spawn_with_handle`, for jobs after which this vault may have to
+    /// follow the server to a new master key (on this thread, which has the
+    /// only handle by then).
+    fn spawn_switch(
+        mut self: Pin<&mut Self>,
+        job: impl FnOnce(&mut Vault) -> (Outcome, Option<Switch>) + Send + 'static,
+        done: impl FnOnce(Pin<&mut Self>, Outcome) + Send + 'static,
+    ) -> Result<(), String> {
+        if *self.sync_busy() {
+            return Err("Tenebrary is syncing right now. Try again in a moment.".into());
+        }
+        let mut h = self.app.background_handle()?;
+        self.as_mut().set_sync_busy(true);
+        let thread = self.qt_thread();
+        std::thread::spawn(move || {
+            let (mut out, switch) = job(&mut h);
+            drop(h);
+            let _ = thread.queue(move |mut this: Pin<&mut qobject::Backend>| {
+                this.as_mut().set_sync_busy(false);
+                if let Some(s) = switch {
+                    if let Err(e) = this.as_mut().rust_mut().app.apply_switch(&s) {
+                        out = Err(if this.app.is_unlocked() { e } else { "The vault was locked before this was finished. Unlock it, then sign in to sync with the new password.".into() });
+                    }
+                    this.as_mut().bump();
+                }
+                done(this.as_mut(), out);
+                this.sync_now();
+            });
+        });
+        Ok(())
+    }
+
+    pub fn change_password(mut self: Pin<&mut Self>, current: &QString, new_password: &QString) -> bool {
+        let (cur, new) = (Zeroizing::new(current.to_string()), Zeroizing::new(new_password.to_string()));
+        if let Err(e) = self.app.check_password_change(&cur, &new) {
+            return self.fail(e);
+        }
+        if !self.app.sync_configured() {
+            return match self.as_mut().rust_mut().app.change_password(&cur, &new) {
+                Ok(()) => {
+                    self.password_finished(true, q(""));
+                    true
+                }
+                Err(e) => self.fail(e),
+            };
+        }
+        let job = move |v: &mut Vault| match sync::change_password(v, &new) {
+            Ok(s) => (Ok((Default::default(), String::new())), Some(s)),
+            Err(e) => (Err(e), None),
+        };
+        let started = self.as_mut().spawn_switch(job, |this, out| match out {
+            Ok(_) => this.password_finished(true, q("")),
+            Err(e) => this.password_finished(false, q(&e)),
+        });
+        match started {
+            Ok(()) => true,
+            Err(e) => self.fail(e),
+        }
+    }
+
     pub fn sync_info(&self) -> QString {
         q(&self.app.sync_info())
     }
@@ -67,9 +127,12 @@ impl qobject::Backend {
         self.spawn_with_handle(move |v| sync::setup(v, &dir, &url, &account, &pw, &invite));
     }
 
-    pub fn sync_sign_in(self: Pin<&mut Self>, password: &QString) {
+    pub fn sync_sign_in(mut self: Pin<&mut Self>, password: &QString) {
         let pw = Zeroizing::new(password.to_string());
-        self.spawn_with_handle(move |v| sync::sign_in(v, &pw));
+        let started = self.as_mut().spawn_switch(move |v| sync::sign_in(v, &pw), |this, out| this.sync_done(out));
+        if let Err(e) = started {
+            self.sync_finished(false, q(&e), 0);
+        }
     }
 
     pub fn sync_disable(mut self: Pin<&mut Self>) {

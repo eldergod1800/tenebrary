@@ -29,7 +29,7 @@ use serde::Deserialize;
 use serde_json::json;
 use uuid::Uuid;
 
-use crate::db::{valid_blob_name, valid_name, DbError, Store};
+use crate::db::{valid_blob_name, valid_name, DbError, Rekey, Store};
 
 const MAX_BODY: usize = 64 << 20;
 const MAX_RECORD: usize = 16 << 20;
@@ -45,6 +45,9 @@ pub fn router(store: Store) -> Router {
         .route("/v1/logout", post(logout))
         .route("/v1/auth", post(set_auth))
         .route("/v1/header", get(get_header).put(put_header))
+        .route("/v1/rekey/start", post(start_rekey))
+        .route("/v1/rekey/log/{device}/{seq}", put(stage))
+        .route("/v1/rekey/commit", post(commit_rekey))
         .route("/v1/devices", get(devices))
         .route("/v1/reminders", get(get_plan).put(put_plan))
         .route("/v1/reminders/token", post(new_plan_token).delete(drop_plan_token))
@@ -76,6 +79,10 @@ fn bad(msg: &str) -> ApiError {
 
 fn unauthorized() -> ApiError {
     ApiError(StatusCode::UNAUTHORIZED, "sign in again".into())
+}
+
+fn password_changed() -> ApiError {
+    ApiError(StatusCode::PRECONDITION_FAILED, "the vault password was changed. Update Tenebrary on this device, then sign in with the new password".into())
 }
 
 type ApiResult<T> = Result<T, ApiError>;
@@ -114,6 +121,23 @@ impl FromRequestParts<Store> for Account {
         let token = bearer(parts)?;
         let id = store.session(&token)?.ok_or_else(unauthorized)?;
         Ok(Account { id, token })
+    }
+}
+
+/// A signed-in device that uses the vault's current master key. One that
+/// doesn't know of a new password yet, or a version of the app that can't
+/// (it doesn't send the header), reads and writes nothing.
+pub struct Current(Account, u32);
+
+impl FromRequestParts<Store> for Current {
+    type Rejection = ApiError;
+    async fn from_request_parts(parts: &mut Parts, store: &Store) -> Result<Self, Self::Rejection> {
+        let a = Account::from_request_parts(parts, store).await?;
+        let theirs = parts.headers.get("vault-epoch").and_then(|v| v.to_str().ok()?.parse::<u32>().ok()).unwrap_or(0);
+        if theirs != store.epoch(a.id)? {
+            return Err(password_changed());
+        }
+        Ok(Current(a, theirs))
     }
 }
 
@@ -198,7 +222,7 @@ struct AuthBody {
     auth_key: String,
 }
 
-async fn set_auth(State(s): State<Store>, a: Account, Json(b): Json<AuthBody>) -> ApiResult<StatusCode> {
+async fn set_auth(State(s): State<Store>, Current(a, _): Current, Json(b): Json<AuthBody>) -> ApiResult<StatusCode> {
     let kdf = check_kdf(&b.kdf)?;
     s.set_auth(a.id, &kdf, &decode_key(&b.auth_key)?)?;
     Ok(StatusCode::NO_CONTENT)
@@ -225,11 +249,52 @@ async fn put_header(State(s): State<Store>, a: Account, body: Bytes) -> ApiResul
             return Err(ApiError(StatusCode::CONFLICT, "this account holds a different vault".into()));
         }
     }
-    s.set_header(a.id, &body)?;
+    if !s.set_header(a.id, &body)? {
+        return Err(password_changed());
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 
-async fn put_plan(State(s): State<Store>, a: Account, body: Bytes) -> ApiResult<StatusCode> {
+async fn start_rekey(State(s): State<Store>, Current(a, _): Current) -> ApiResult<StatusCode> {
+    s.start_rekey(a.id)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn stage(State(s): State<Store>, Current(a, _): Current, Path((device, seq)): Path<(Uuid, u64)>, body: Bytes) -> ApiResult<StatusCode> {
+    check_record(seq, &body)?;
+    Ok(if s.stage(a.id, device, seq, &body)? { StatusCode::CREATED } else { StatusCode::CONFLICT })
+}
+
+#[derive(Deserialize)]
+struct RekeyBody {
+    header: String,
+    device: Uuid,
+    records: u64,
+    blobs: Vec<String>,
+    seen: std::collections::BTreeMap<Uuid, u64>,
+    kdf: serde_json::Value,
+    auth_key: String,
+}
+
+async fn commit_rekey(State(s): State<Store>, Current(a, _): Current, Json(b): Json<RekeyBody>) -> ApiResult<StatusCode> {
+    let header = base64::engine::general_purpose::STANDARD.decode(&b.header).map_err(|_| bad("not a vault header"))?;
+    let id = vault_id_of(&header).ok_or_else(|| bad("not a vault header"))?;
+    if header.len() > MAX_HEADER {
+        return Err(ApiError(StatusCode::PAYLOAD_TOO_LARGE, "header too large".into()));
+    }
+    if s.header(a.id)?.and_then(|h| vault_id_of(&h)).is_some_and(|old| old != id) {
+        return Err(bad("this account holds a different vault"));
+    }
+    for name in &b.blobs {
+        if !s.has_blob(a.id, blob_name(name)?)? {
+            return Err(bad("an attachment is missing"));
+        }
+    }
+    let r = Rekey { header, device: b.device, records: b.records, blobs: b.blobs, seen: b.seen, kdf: check_kdf(&b.kdf)?, auth_key: decode_key(&b.auth_key)? };
+    Ok(if s.commit_rekey(a.id, &a.token, &r)? { StatusCode::NO_CONTENT } else { StatusCode::CONFLICT })
+}
+
+async fn put_plan(State(s): State<Store>, Current(a, _): Current, body: Bytes) -> ApiResult<StatusCode> {
     if body.is_empty() || body.len() > MAX_PLAN {
         return Err(ApiError(StatusCode::PAYLOAD_TOO_LARGE, "reminder plan too large".into()));
     }
@@ -253,7 +318,7 @@ async fn drop_plan_token(State(s): State<Store>, r: PlanReader) -> ApiResult<Sta
     Ok(StatusCode::NO_CONTENT)
 }
 
-async fn devices(State(s): State<Store>, a: Account) -> ApiResult<Json<Vec<Uuid>>> {
+async fn devices(State(s): State<Store>, Current(a, _): Current) -> ApiResult<Json<Vec<Uuid>>> {
     Ok(Json(s.devices(a.id)?))
 }
 
@@ -264,7 +329,7 @@ struct LogQuery {
     limit: Option<usize>,
 }
 
-async fn read_log(State(s): State<Store>, a: Account, Path(device): Path<Uuid>, Query(q): Query<LogQuery>) -> ApiResult<Json<serde_json::Value>> {
+async fn read_log(State(s): State<Store>, Current(a, _): Current, Path(device): Path<Uuid>, Query(q): Query<LogQuery>) -> ApiResult<Json<serde_json::Value>> {
     let limit = q.limit.unwrap_or(500).clamp(1, 1000);
     let b64 = base64::engine::general_purpose::STANDARD;
     let records: Vec<_> = s
@@ -275,17 +340,22 @@ async fn read_log(State(s): State<Store>, a: Account, Path(device): Path<Uuid>, 
     Ok(Json(json!({ "records": records })))
 }
 
-async fn append(State(s): State<Store>, a: Account, Path((device, seq)): Path<(Uuid, u64)>, body: Bytes) -> ApiResult<StatusCode> {
+fn check_record(seq: u64, body: &[u8]) -> ApiResult<()> {
     if seq == 0 || seq > i64::MAX as u64 {
         return Err(bad("bad record number"));
     }
     if body.is_empty() || body.len() > MAX_RECORD {
         return Err(ApiError(StatusCode::PAYLOAD_TOO_LARGE, "record too large".into()));
     }
-    if s.append(a.id, device, seq, &body)? {
-        Ok(StatusCode::CREATED)
-    } else {
-        Ok(StatusCode::CONFLICT)
+    Ok(())
+}
+
+async fn append(State(s): State<Store>, Current(a, epoch): Current, Path((device, seq)): Path<(Uuid, u64)>, body: Bytes) -> ApiResult<StatusCode> {
+    check_record(seq, &body)?;
+    match s.append(a.id, device, seq, &body, epoch)? {
+        Some(true) => Ok(StatusCode::CREATED),
+        Some(false) => Ok(StatusCode::CONFLICT),
+        None => Err(password_changed()),
     }
 }
 
@@ -297,18 +367,18 @@ fn blob_name(name: &str) -> ApiResult<&str> {
     }
 }
 
-async fn head_blob(State(s): State<Store>, a: Account, Path(name): Path<String>) -> ApiResult<StatusCode> {
+async fn head_blob(State(s): State<Store>, Current(a, _): Current, Path(name): Path<String>) -> ApiResult<StatusCode> {
     Ok(if s.has_blob(a.id, blob_name(&name)?)? { StatusCode::OK } else { StatusCode::NOT_FOUND })
 }
 
-async fn get_blob(State(s): State<Store>, a: Account, Path(name): Path<String>) -> ApiResult<Response> {
+async fn get_blob(State(s): State<Store>, Current(a, _): Current, Path(name): Path<String>) -> ApiResult<Response> {
     match s.get_blob(a.id, blob_name(&name)?)? {
         Some(b) => Ok(([(header::CONTENT_TYPE, "application/octet-stream")], b).into_response()),
         None => Ok(StatusCode::NOT_FOUND.into_response()),
     }
 }
 
-async fn put_blob(State(s): State<Store>, a: Account, Path(name): Path<String>, body: Bytes) -> ApiResult<StatusCode> {
+async fn put_blob(State(s): State<Store>, Current(a, _): Current, Path(name): Path<String>, body: Bytes) -> ApiResult<StatusCode> {
     if body.is_empty() {
         return Err(bad("empty attachment"));
     }

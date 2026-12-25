@@ -95,13 +95,13 @@ fun SettingsScreen(modifier: Modifier, onAbout: () -> Unit) {
                     if (pending > 0) Text("$pending change${if (pending == 1) "" else "s"} waiting to upload", style = MaterialTheme.typography.bodySmall)
                     if (info.str("lastError").isNotEmpty()) Text(info.str("lastError"), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                     if (info.optBoolean("needsSignIn")) {
-                        Text("The server ended this phone's session. Sign in again with your vault password.")
+                        Text("Sign in again with your vault password. If you changed it on another device, use the new one.")
                         OutlinedTextField(
                             password, { password = it }, Modifier.fillMaxWidth(), label = { Text("Vault password") }, singleLine = true,
                             visualTransformation = PasswordVisualTransformation(),
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                         )
-                        Button(onClick = { val pw = password; run { Pim.core.syncSignIn(pw).message } }, enabled = password.isNotEmpty() && !working) { Text("Sign in") }
+                        Button(onClick = { val pw = password; run { Pim.core.syncSignIn(pw).message.also { Locked.renew(ctx) } } }, enabled = password.isNotEmpty() && !working) { Text("Sign in") }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(onClick = { co.launch { Pim.syncNow() } }, enabled = !busy) { Text("Sync now") }

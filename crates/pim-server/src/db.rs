@@ -69,6 +69,14 @@ CREATE TABLE IF NOT EXISTS records (
     data    BLOB NOT NULL,
     PRIMARY KEY (account, device, seq)
 );
+-- Records put aside while a device replaces the vault's key.
+CREATE TABLE IF NOT EXISTS staged (
+    account INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    device  TEXT NOT NULL,
+    seq     INTEGER NOT NULL,
+    data    BLOB NOT NULL,
+    PRIMARY KEY (account, device, seq)
+);
 CREATE TABLE IF NOT EXISTS blobs (
     account INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
     name    TEXT NOT NULL,
@@ -116,6 +124,22 @@ pub fn valid_name(name: &str) -> bool {
 
 pub fn valid_blob_name(name: &str) -> bool {
     (16..=128).contains(&name.len()) && name.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+}
+
+/// A vault's new key: see [`Store::commit_rekey`].
+pub struct Rekey {
+    pub header: Vec<u8>,
+    pub device: Uuid,
+    pub records: u64,
+    pub blobs: Vec<String>,
+    pub seen: std::collections::BTreeMap<Uuid, u64>,
+    pub kdf: String,
+    pub auth_key: Vec<u8>,
+}
+
+/// 0 for a header from before keys could be replaced.
+pub fn epoch_of(header: &[u8]) -> u32 {
+    serde_json::from_slice::<serde_json::Value>(header).ok().and_then(|h| h.get("epoch")?.as_u64()).and_then(|e| e.try_into().ok()).unwrap_or(0)
 }
 
 pub struct AccountInfo {
@@ -315,12 +339,96 @@ impl Store {
         Ok(self.conn().query_row("SELECT data FROM headers WHERE account = ?1", [account], |r| r.get(0)).optional()?)
     }
 
-    pub fn set_header(&self, account: i64, data: &[u8]) -> DbResult<()> {
-        self.conn().execute(
+    /// `false`, and nothing changes, if the stored one is for another master key.
+    pub fn set_header(&self, account: i64, data: &[u8]) -> DbResult<bool> {
+        let c = self.conn();
+        if stored_epoch(&c, account)?.is_some_and(|e| e != epoch_of(data)) {
+            return Ok(false);
+        }
+        c.execute(
             "INSERT INTO headers (account, data) VALUES (?1, ?2) ON CONFLICT(account) DO UPDATE SET data = excluded.data",
             params![account, data],
         )?;
+        Ok(true)
+    }
+
+    // ── replacing the vault's key ──
+
+    /// Which of the vault's master keys the account's data is under.
+    pub fn epoch(&self, account: i64) -> DbResult<u32> {
+        Ok(stored_epoch(&self.conn(), account)?.unwrap_or(0))
+    }
+
+    pub fn start_rekey(&self, account: i64) -> DbResult<()> {
+        self.conn().execute("DELETE FROM staged WHERE account = ?1", [account])?;
         Ok(())
+    }
+
+    pub fn stage(&self, account: i64, device: Uuid, seq: u64, data: &[u8]) -> DbResult<bool> {
+        let n = self.conn().execute(
+            "INSERT OR IGNORE INTO staged (account, device, seq, data) VALUES (?1, ?2, ?3, ?4)",
+            params![account, device.to_string(), seq as i64, data],
+        )?;
+        Ok(n == 1)
+    }
+
+    /// The staged records replace all others, with the new header and
+    /// sign-in, in one transaction. Every other session and all plan tokens
+    /// end. `false`, and nothing changes: another device wrote meanwhile, or
+    /// the staged records aren't complete.
+    pub fn commit_rekey(&self, account: i64, token: &str, r: &Rekey) -> DbResult<bool> {
+        let mut c = self.conn();
+        let tx = c.transaction()?;
+        if epoch_of(&r.header) != stored_epoch(&tx, account)?.unwrap_or(0) + 1 {
+            return Ok(false);
+        }
+        let heads: std::collections::BTreeMap<String, u64> = {
+            let mut stmt = tx.prepare("SELECT device, max(seq) FROM records WHERE account = ?1 GROUP BY device")?;
+            let rows = stmt.query_map([account], |x| Ok((x.get(0)?, x.get::<_, i64>(1)? as u64)))?;
+            rows.collect::<Result<_, _>>()?
+        };
+        let seen: std::collections::BTreeMap<String, u64> = r.seen.iter().filter(|(_, n)| **n > 0).map(|(d, n)| (d.to_string(), *n)).collect();
+        let (n, last): (i64, i64) = tx.query_row(
+            "SELECT count(*), coalesce(max(seq), 0) FROM staged WHERE account = ?1 AND device = ?2",
+            params![account, r.device.to_string()],
+            |x| Ok((x.get(0)?, x.get(1)?)),
+        )?;
+        if heads != seen || n as u64 != r.records || last != n {
+            return Ok(false);
+        }
+        tx.execute("DELETE FROM records WHERE account = ?1", [account])?;
+        tx.execute(
+            "INSERT INTO records (account, device, seq, data) SELECT account, device, seq, data FROM staged WHERE account = ?1 AND device = ?2",
+            params![account, r.device.to_string()],
+        )?;
+        tx.execute("DELETE FROM staged WHERE account = ?1", [account])?;
+        tx.execute(
+            "INSERT INTO headers (account, data) VALUES (?1, ?2) ON CONFLICT(account) DO UPDATE SET data = excluded.data",
+            params![account, r.header],
+        )?;
+        tx.execute("UPDATE accounts SET kdf = ?2, verifier = ?3 WHERE id = ?1", params![account, r.kdf, hash(&r.auth_key)])?;
+        tx.execute("DELETE FROM sessions WHERE account = ?1 AND token_hash != ?2", params![account, hash(token.as_bytes())])?;
+        tx.execute("DELETE FROM plan_tokens WHERE account = ?1", [account])?;
+        tx.execute("DELETE FROM plans WHERE account = ?1", [account])?;
+        let gone: Vec<String> = {
+            let keep: std::collections::HashSet<&str> = r.blobs.iter().map(String::as_str).collect();
+            let mut stmt = tx.prepare("SELECT name FROM blobs WHERE account = ?1")?;
+            let names = stmt.query_map([account], |x| x.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?;
+            names.into_iter().filter(|n| !keep.contains(n.as_str())).collect()
+        };
+        for name in &gone {
+            tx.execute("DELETE FROM blobs WHERE account = ?1 AND name = ?2", params![account, name])?;
+        }
+        tx.commit()?;
+        for name in &gone {
+            let _ = std::fs::remove_file(self.blob_path(account, name));
+        }
+        // Overwrites what was deleted, in the log file as well. Best effort.
+        // In memory: the container has nowhere to put temporary files.
+        if let Err(e) = c.execute_batch("PRAGMA temp_store = MEMORY; VACUUM; PRAGMA wal_checkpoint(TRUNCATE);") {
+            eprintln!("couldn't clear the old records' space: {e}");
+        }
+        Ok(true)
     }
 
     // ── reminder plan ──
@@ -395,12 +503,17 @@ impl Store {
     }
 
     /// `false` if that record number is already taken.
-    pub fn append(&self, account: i64, device: Uuid, seq: u64, data: &[u8]) -> DbResult<bool> {
-        let n = self.conn().execute(
+    /// `None`: `epoch` isn't the vault's current master key (any more).
+    pub fn append(&self, account: i64, device: Uuid, seq: u64, data: &[u8], epoch: u32) -> DbResult<Option<bool>> {
+        let c = self.conn();
+        if stored_epoch(&c, account)?.unwrap_or(0) != epoch {
+            return Ok(None);
+        }
+        let n = c.execute(
             "INSERT OR IGNORE INTO records (account, device, seq, data) VALUES (?1, ?2, ?3, ?4)",
             params![account, device.to_string(), seq as i64, data],
         )?;
-        Ok(n == 1)
+        Ok(Some(n == 1))
     }
 
     // ── attachments ──
@@ -444,6 +557,11 @@ impl Store {
             Err(e) => Err(e.into()),
         }
     }
+}
+
+fn stored_epoch(c: &Connection, account: i64) -> DbResult<Option<u32>> {
+    let h: Option<Vec<u8>> = c.query_row("SELECT data FROM headers WHERE account = ?1", [account], |r| r.get(0)).optional()?;
+    Ok(h.map(|h| epoch_of(&h)))
 }
 
 fn new_session(c: &Connection, account: i64) -> DbResult<String> {
