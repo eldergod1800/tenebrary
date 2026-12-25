@@ -1,7 +1,11 @@
 package app.pim.mobile.ui
 
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.runtime.LaunchedEffect
+import kotlinx.coroutines.delay
+import androidx.compose.material.icons.outlined.Archive
+import androidx.compose.material.icons.automirrored.outlined.StickyNote2
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,7 +19,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -27,7 +30,6 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -39,6 +41,7 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -70,31 +73,43 @@ fun NotesScreen(section: String, modifier: Modifier, open: (String) -> Unit) {
     var archived by rememberSaveable(section) { mutableStateOf(false) }
     var searching by rememberSaveable(section) { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
+    var picking by remember { mutableStateOf(false) }
     val ctx = LocalContext.current
     var sameSize by remember { mutableStateOf(MemoLook.sameSize(ctx)) }
     val co = rememberCoroutineScope()
     val memo = section == "memo"
+    // After typing in the folder list, Android gives focus to the first text
+    // field when the list closes, and the keyboard would stay over the notes.
+    var canSearch by remember { mutableStateOf(true) }
+    LaunchedEffect(picking) {
+        if (picking) canSearch = false
+        else if (!canSearch) { delay(400); canSearch = true }
+    }
 
-    val folders by produceState(emptyList<JSONObject>(), rev, section) { value = if (memo) emptyList() else io { Pim.core.noteFolders() }.objects() }
-    val items by produceState(emptyList<JSONObject>(), rev, section, query, folder, archived) {
+    val folders by produceState(emptyList<JSONObject>(), rev, section) { value = if (memo) emptyList() else io { Pim.core.noteFolders() }.objects().also { all -> if (!memo && folder != "*" && folder != "" && all.none { it.str("path") == folder }) folder = "*" } } // renamed or deleted elsewhere
+    // null until loaded: an empty list would lose the place scrolled to
+    val loaded by produceState<List<JSONObject>?>(null, rev, section, query, folder, archived) {
         value = io { if (memo) Pim.core.listItems("memo", query, archived) else Pim.core.listNotes(folder, query) }.objects()
     }
+
+    val items = loaded ?: emptyList()
 
     Box(modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
             if (memo) CaptureBar(Modifier.padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 4.dp))
             if (!memo || searching) {
                 OutlinedTextField(
-                    query, { query = it }, Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                    query, { query = it }, Modifier.focusProperties { canFocus = canSearch }.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
                     placeholder = { Text(if (memo) "Search memos" else "Search notes") },
                     leadingIcon = { Icon(Icons.Filled.Search, null) }, singleLine = true, shape = RoundedCornerShape(16.dp),
                 )
             }
             if (memo) {
                 Row(Modifier.padding(start = 12.dp, end = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    FilterChip(!archived, { archived = false }, { Text("Memos") })
-                    FilterChip(archived, { archived = true }, { Text("Archived") })
-                    Spacer(Modifier.weight(1f))
+                    Picker(
+                        "Memos", listOf(Pick("open", "Memos", Icons.AutoMirrored.Outlined.StickyNote2), Pick("archived", "Archived", Icons.Outlined.Archive)),
+                        setOf(if (archived) "archived" else "open"), { archived = it == "archived" }, Modifier.weight(1f),
+                    )
                     IconButton(onClick = { searching = !searching; if (!searching) query = "" }) {
                         Icon(if (searching) Icons.Filled.Close else Icons.Filled.Search, if (searching) "Close search" else "Search memos")
                     }
@@ -110,23 +125,19 @@ fun NotesScreen(section: String, modifier: Modifier, open: (String) -> Unit) {
                     }
                 }
             } else {
-                Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(folder == "*", { folder = "*" }, { Text("All notes") })
-                    for (f in folders) {
-                        val path = f.str("path")
-                        val indent = "  ".repeat(f.optInt("depth"))
-                        FilterChip(folder == path, { folder = path }, { Text(indent + f.str("name")) })
-                    }
-                }
+                FolderButton(folder, items.size, onClick = { picking = true }, onClear = { folder = "*" }, modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 8.dp))
             }
             PullToRefreshBox(isRefreshing = syncing, onRefresh = { Pim.syncSoon(0) }, modifier = Modifier.weight(1f)) {
-                if (items.isEmpty()) {
+                if (loaded?.isEmpty() == true) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Text(if (query.isNotBlank()) "Nothing matches." else if (memo) "No memos yet." else "No notes here yet.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
-                if (memo) MemoBoard(items, sameSize, open) else LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(12.dp, 4.dp, 12.dp, 88.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(items, key = { it.str("id") }) { item -> NoteCard(item) { open(item.str("id")) } }
+                if (loaded == null) Box(Modifier.fillMaxSize())
+                else if (memo) MemoBoard(items, sameSize, open) else key(folder) { // each folder starts at the top
+                    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(12.dp, 4.dp, 12.dp, 88.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(items, key = { it.str("id") }) { item -> NoteCard(item) { open(item.str("id")) } }
+                    }
                 }
             }
         }
@@ -149,6 +160,7 @@ fun NotesScreen(section: String, modifier: Modifier, open: (String) -> Unit) {
             modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
         ) { Icon(Icons.Filled.Add, if (memo) "New memo" else "New note") }
     }
+    if (picking) FolderSheet(folders, folder, onPick = { folder = it; picking = false }, onDismiss = { picking = false })
 }
 
 @Composable

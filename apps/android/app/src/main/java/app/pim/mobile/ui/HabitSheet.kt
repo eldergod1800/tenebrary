@@ -1,5 +1,13 @@
 package app.pim.mobile.ui
 
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Loop
+import androidx.compose.material.icons.outlined.Repeat
+import androidx.compose.material.icons.outlined.DateRange
+import androidx.compose.material.icons.outlined.Today
+import androidx.compose.material.icons.outlined.Timer
+import androidx.compose.material.icons.outlined.Numbers
+import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -40,7 +48,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -179,11 +186,10 @@ fun HabitSheet(id: String, onDismiss: () -> Unit) {
 
             // Settings
             Text("Goal", style = MaterialTheme.typography.titleSmall)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                for ((g, label) in listOf("check" to "Yes / no", "count" to "A number", "minutes" to "Minutes")) {
-                    FilterChip(goal == g, { patch(JSONObject().put("goal", g)) }, { Text(label) })
-                }
-            }
+            Picker(
+                "Goal", listOf(Pick("check", "Yes / no", Icons.Outlined.CheckCircle), Pick("count", "A number", Icons.Outlined.Numbers), Pick("minutes", "Minutes", Icons.Outlined.Timer)),
+                setOf(goal), { patch(JSONObject().put("goal", it)) },
+            )
             if (goal != "check") {
                 var target by remember(hb.optDouble("rawTarget")) { mutableStateOf(num(hb.optDouble("rawTarget", 1.0))) }
                 var unitText by remember(hb.str("rawUnit")) { mutableStateOf(hb.str("rawUnit")) }
@@ -204,12 +210,23 @@ fun HabitSheet(id: String, onDismiss: () -> Unit) {
             Text("How often", style = MaterialTheme.typography.titleSmall)
             val sched = hb.optJSONObject("schedule") ?: JSONObject().put("kind", "daily")
             val kind = sched.str("kind")
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(kind == "daily", { patch(JSONObject().put("schedule", JSONObject().put("kind", "daily"))) }, { Text("Every day") })
-                FilterChip(kind == "weekdays", { patch(JSONObject().put("schedule", JSONObject().put("kind", "weekdays").put("days", JSONArray(listOf(1, 2, 3, 4, 5))))) }, { Text("Some days") })
-                FilterChip(kind == "per_week", { patch(JSONObject().put("schedule", JSONObject().put("kind", "per_week").put("times", 3))) }, { Text("Times a week") })
-                FilterChip(kind == "every_n_days", { patch(JSONObject().put("schedule", JSONObject().put("kind", "every_n_days").put("n", 2))) }, { Text("Every few days") })
-            }
+            Picker(
+                "How often",
+                listOf(
+                    Pick("daily", "Every day", Icons.Outlined.Today), Pick("weekdays", "Some days", Icons.Outlined.DateRange),
+                    Pick("per_week", "Times a week", Icons.Outlined.Repeat), Pick("every_n_days", "Every few days", Icons.Outlined.Loop),
+                ),
+                setOf(kind),
+                { k ->
+                    val next = JSONObject().put("kind", k)
+                    when (k) {
+                        "weekdays" -> next.put("days", JSONArray(listOf(1, 2, 3, 4, 5)))
+                        "per_week" -> next.put("times", 3)
+                        "every_n_days" -> next.put("n", 2)
+                    }
+                    if (k != kind) patch(JSONObject().put("schedule", next)) // keeps the days set
+                },
+            )
             when (kind) {
                 "weekdays" -> {
                     val on = sched.optJSONArray("days")?.let { a -> List(a.length()) { a.optInt(it) } } ?: emptyList()

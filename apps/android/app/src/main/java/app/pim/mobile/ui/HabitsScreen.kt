@@ -1,12 +1,14 @@
 package app.pim.mobile.ui
 
+import androidx.compose.material.icons.outlined.Archive
+import androidx.compose.material.icons.outlined.Loop
+import androidx.compose.material.icons.outlined.Today
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,14 +22,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -101,12 +101,14 @@ fun HabitsScreen(modifier: Modifier) {
 
     Box(modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
-            Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                for ((key, label) in listOf("today" to "Today", "all" to "All habits", "archived" to "Archived")) {
-                    val n = overview.optInt(key, 0)
-                    FilterChip(scope == key, { scope = key }, { Text(if (n > 0) "$label $n" else label) })
-                }
-            }
+            Picker(
+                "Habits",
+                listOf(
+                    Pick("today", "Today", Icons.Outlined.Today, overview.optInt("today")), Pick("all", "All habits", Icons.Outlined.Loop, overview.optInt("all")),
+                    Pick("archived", "Archived", Icons.Outlined.Archive, overview.optInt("archived")),
+                ),
+                setOf(scope), { scope = it }, Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            )
             PullToRefreshBox(isRefreshing = syncing, onRefresh = { Pim.syncSoon(0) }, modifier = Modifier.weight(1f)) {
                 if (habits.isEmpty()) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {

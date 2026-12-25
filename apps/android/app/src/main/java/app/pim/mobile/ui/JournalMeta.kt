@@ -1,20 +1,18 @@
 package app.pim.mobile.ui
 
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Circle
+import androidx.compose.material.icons.outlined.Circle
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -26,7 +24,6 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
@@ -39,6 +36,7 @@ import kotlinx.coroutines.launch
 import org.json.JSONObject
 
 /** Day, time, mood, place, weather and star of a journal entry. */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun JournalMeta(id: String) {
     val rev by Pim.revision.collectAsState()
@@ -56,22 +54,16 @@ fun JournalMeta(id: String) {
     }
 
     Column(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             AssistChip(onClick = { dialog = "date" }, label = { Text(dayText(e.str("date"))) })
             AssistChip(onClick = { dialog = "time" }, label = { Text(e.str("time").ifEmpty { "Add time" }) })
             AssistChip(onClick = { dialog = "location" }, label = { Text(e.str("location").ifEmpty { "Add place" }) })
             AssistChip(onClick = { dialog = "weather" }, label = { Text(e.str("weather").ifEmpty { "Add weather" }) })
         }
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            val mood = e.optInt("mood")
-            moods.forEachIndexed { i, label ->
-                val m = i + 1
-                FilterChip(
-                    mood == m, { patch(JSONObject().put("mood", if (mood == m) 0 else m)) }, { Text(label) },
-                    colors = FilterChipDefaults.filterChipColors(selectedContainerColor = moodColor(m).copy(alpha = 0.35f)),
-                )
-            }
-        }
+        Picker(
+            "Mood", listOf(Pick("0", "No mood", Icons.Outlined.Circle)) + moods.mapIndexed { i, label -> Pick("${i + 1}", label, Icons.Filled.Circle, tint = moodColor(i + 1)) },
+            setOf("${e.optInt("mood")}"), { patch(JSONObject().put("mood", it.toInt())) },
+        )
     }
 
     dialog?.let { field ->

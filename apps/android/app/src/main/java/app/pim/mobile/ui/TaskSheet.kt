@@ -1,6 +1,11 @@
 package app.pim.mobile.ui
 
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.material.icons.automirrored.outlined.ListAlt
+import androidx.compose.material.icons.outlined.Inbox
+import androidx.compose.material.icons.outlined.Flag
+import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -15,7 +20,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -56,7 +60,7 @@ import androidx.compose.ui.platform.LocalContext
 import java.time.LocalDate
 import java.time.LocalTime
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun TaskSheet(id: String, onDismiss: () -> Unit) {
     val rev by Pim.revision.collectAsState()
@@ -153,7 +157,7 @@ fun TaskSheet(id: String, onDismiss: () -> Unit) {
             fun setDue(date: String, time: String) =
                 patch(JSONObject().put("due", JSONObject().put("date", date).put("time", time.ifEmpty { JSONObject.NULL })))
             Text("Due", style = MaterialTheme.typography.titleSmall)
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (task.str("dueText").isNotEmpty()) {
                     AssistChip(onClick = {}, label = { Text(task.str("dueText")) })
                     TextButton(onClick = { patch(JSONObject().put("due", JSONObject.NULL)) }) { Text("Clear") }
@@ -225,15 +229,11 @@ fun TaskSheet(id: String, onDismiss: () -> Unit) {
                 val hasTime = task.optJSONObject("due")?.let { !it.isNull("time") && it.optString("time").isNotEmpty() } ?: false
                 val options = if (hasTime) listOf(0L to "On time", 15L to "15 min before", 60L to "1 hour before", 1440L to "1 day before")
                 else listOf(0L to "9 AM that day", 1440L to "9 AM the day before")
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    for ((m, label) in options) {
-                        val on = m in current
-                        FilterChip(on, {
-                            val next = if (on) current - m else (current + m).sorted()
-                            patch(JSONObject().put("reminders", org.json.JSONArray(next)))
-                        }, { Text(label) })
-                    }
-                }
+                Picker(
+                    "Remind me", options.map { (m, label) -> Pick("$m", label, Icons.Outlined.Notifications) }, current.map { "$it" }.toSet(),
+                    { k -> val m = k.toLong(); patch(JSONObject().put("reminders", org.json.JSONArray(if (m in current) current - m else (current + m).sorted()))) },
+                    multi = true, none = "No reminder",
+                )
             }
 
             // Repeat
@@ -258,16 +258,15 @@ fun TaskSheet(id: String, onDismiss: () -> Unit) {
 
             // Priority and list
             Text("Priority", style = MaterialTheme.typography.titleSmall)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                for ((p, label) in listOf(0 to "None", 1 to "Low", 2 to "Medium", 3 to "High")) {
-                    FilterChip(task.optInt("priority") == p, { patch(JSONObject().put("priority", p)) }, { Text(label) })
-                }
-            }
+            Picker(
+                "Priority", listOf(0 to "None", 1 to "Low", 2 to "Medium", 3 to "High").map { (p, label) -> Pick("$p", label, Icons.Outlined.Flag, tint = priorityColor(p)) },
+                setOf("${task.optInt("priority")}"), { patch(JSONObject().put("priority", it.toInt())) },
+            )
             Text("List", style = MaterialTheme.typography.titleSmall)
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(task.str("list").isEmpty(), { patch(JSONObject().put("list", "")) }, { Text("Inbox") })
-                for (l in lists) FilterChip(task.str("list") == l, { patch(JSONObject().put("list", l)) }, { Text(l) })
-            }
+            Picker(
+                "List", listOf(Pick("", "Inbox", Icons.Outlined.Inbox)) + lists.map { Pick(it, it, Icons.AutoMirrored.Outlined.ListAlt) },
+                setOf(task.str("list")), { patch(JSONObject().put("list", it)) }, none = task.str("list"),
+            )
 
             // Subtasks
             if (task.str("parent").isEmpty()) {

@@ -1,9 +1,13 @@
 package app.pim.mobile.ui
 
+import androidx.compose.material.icons.automirrored.outlined.ListAlt
+import androidx.compose.material.icons.outlined.Checklist
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.DateRange
+import androidx.compose.material.icons.outlined.Inbox
+import androidx.compose.material.icons.outlined.Today
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -17,7 +21,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -31,11 +34,9 @@ import androidx.compose.material.icons.outlined.ShoppingCart
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -69,6 +70,14 @@ import kotlinx.coroutines.launch
 import org.json.JSONObject
 
 private val views = listOf("view:today" to "Today", "view:inbox" to "Inbox", "view:next7" to "Next 7 days", "view:all" to "All", "view:completed" to "Completed")
+
+private fun viewIcon(key: String) = when (key) {
+    "view:today" -> Icons.Outlined.Today
+    "view:inbox" -> Icons.Outlined.Inbox
+    "view:next7" -> Icons.Outlined.DateRange
+    "view:completed" -> Icons.Outlined.CheckCircle
+    else -> Icons.Outlined.Checklist
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -137,24 +146,18 @@ fun TodosScreen(modifier: Modifier) {
     }
 
     Column(modifier.fillMaxSize().imePadding()) {
-        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            val counts = overview.optJSONObject("views") ?: JSONObject()
-            for ((key, label) in views) {
-                val n = counts.optInt(key.removePrefix("view:"), 0)
-                FilterChip(scope == key, { scope = key }, { Text(if (n > 0 && key != "view:completed") "$label $n" else label) })
-            }
-            // shopping lists last, with a cart
-            for (l in lists.sortedBy { it.optBoolean("shopping") }) {
-                val key = "list:" + l.str("name")
-                val n = l.optInt("count")
+        val counts = overview.optJSONObject("views") ?: JSONObject()
+        Picker(
+            "To-dos",
+            views.map { (key, label) ->
+                Pick(key, label, viewIcon(key), if (key == "view:completed") 0 else counts.optInt(key.removePrefix("view:")))
+            } + lists.sortedBy { it.optBoolean("shopping") }.map { l ->
                 val shop = l.optBoolean("shopping")
-                FilterChip(
-                    scope == key, { scope = key }, { Text(if (shop && n > 0) "${l.str("name")} $n" else l.str("name")) },
-                    leadingIcon = if (shop) ({ Icon(Icons.Outlined.ShoppingCart, "Shopping list", Modifier.size(18.dp)) }) else null,
-                )
-            }
-            AssistChip(onClick = { newList = true }, label = { Text("New list") }, leadingIcon = { Icon(Icons.Filled.Add, null, Modifier.size(18.dp)) })
-        }
+                Pick("list:" + l.str("name"), l.str("name"), if (shop) Icons.Outlined.ShoppingCart else Icons.AutoMirrored.Outlined.ListAlt, l.optInt("count"), group = if (shop) "Shopping lists" else "Lists")
+            },
+            setOf(scope), { scope = it }, Modifier.padding(horizontal = 12.dp, vertical = 8.dp), none = scope.removePrefix("list:"),
+            action = Pick("", "New list", Icons.Filled.Add), onAction = { newList = true },
+        )
         if (shopping) Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp).height(40.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("${tasks.size - ticked} to buy", Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (ticked > 0) TextButton(onClick = {

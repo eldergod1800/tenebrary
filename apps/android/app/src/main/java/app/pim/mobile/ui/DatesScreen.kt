@@ -1,15 +1,19 @@
 package app.pim.mobile.ui
 
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material.icons.outlined.Upcoming
+import androidx.compose.material.icons.outlined.Event
+import androidx.compose.material.icons.outlined.NightsStay
+import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.outlined.Cake
 import android.text.format.DateFormat
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -33,7 +37,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -84,13 +87,13 @@ import java.time.LocalDate
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 
-private class DateKind(val key: String, val many: String, val one: String, val dark: Color, val light: Color)
+private class DateKind(val key: String, val many: String, val one: String, val icon: ImageVector, val dark: Color, val light: Color)
 
 private val kinds = listOf(
-    DateKind("birthday", "Birthdays", "Birthday", Color(0xFFE8A25A), Color(0xFFA05C0C)),
-    DateKind("anniversary", "Anniversaries", "Anniversary", Color(0xFFD07FD6), Color(0xFF9A3FA2)),
-    DateKind("death", "In memory", "In memory", Color(0xFF6EA8FE), Color(0xFF2A68C8)),
-    DateKind("event", "Other", "Other", Color(0xFF5FB3A1), Color(0xFF23766A)),
+    DateKind("birthday", "Birthdays", "Birthday", Icons.Outlined.Cake, Color(0xFFE8A25A), Color(0xFFA05C0C)),
+    DateKind("anniversary", "Anniversaries", "Anniversary", Icons.Outlined.FavoriteBorder, Color(0xFFD07FD6), Color(0xFF9A3FA2)),
+    DateKind("death", "In memory", "In memory", Icons.Outlined.NightsStay, Color(0xFF6EA8FE), Color(0xFF2A68C8)),
+    DateKind("event", "Other", "Other", Icons.Outlined.Event, Color(0xFF5FB3A1), Color(0xFF23766A)),
 )
 
 @Composable
@@ -112,12 +115,12 @@ fun DatesScreen(modifier: Modifier) {
 
     Box(modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
-            Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                for ((key, label) in listOf("all" to "All", "soon" to "Next 30 days") + kinds.map { it.key to it.many }) {
-                    val n = overview.optInt(key, 0)
-                    FilterChip(scope == key, { scope = key }, { Text(if (n > 0) "$label $n" else label) })
-                }
-            }
+            Picker(
+                "Dates",
+                listOf(Pick("all", "All dates", Icons.Outlined.CalendarMonth, overview.optInt("all")), Pick("soon", "Next 30 days", Icons.Outlined.Upcoming, overview.optInt("soon"))) +
+                    kinds.map { Pick(it.key, it.many, it.icon, overview.optInt(it.key), tintOf(it.key), "Kinds") },
+                setOf(scope), { scope = it }, Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            )
             PullToRefreshBox(isRefreshing = syncing, onRefresh = { Pim.syncSoon(0) }, modifier = Modifier.weight(1f)) {
                 if (dates.isEmpty()) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -230,7 +233,7 @@ private fun AddDate(onDone: (String?) -> Unit) {
 
 private val ahead = listOf(0 to "On the day", 1 to "1 day before", 3 to "3 days", 7 to "1 week", 14 to "2 weeks", 30 to "30 days")
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun DateSheet(id: String, onDismiss: () -> Unit) {
     val rev by Pim.revision.collectAsState()
@@ -312,9 +315,7 @@ private fun DateSheet(id: String, onDismiss: () -> Unit) {
                 day ?: "", { day = it }, runCatching { LocalDate.parse(d.str("date")) }.getOrNull(),
                 onDone = { saveTyped() }, onPick = { patch(JSONObject().put("date", it)) },
             )
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                for (k in kinds) FilterChip(d.str("kind") == k.key, { patch(JSONObject().put("kind", k.key)) }, { Text(k.one) })
-            }
+            Picker("Kind", kinds.map { Pick(it.key, it.one, it.icon, tint = tintOf(it.key)) }, setOf(d.str("kind")), { patch(JSONObject().put("kind", it)) })
             val yearly = d.optBoolean("yearly")
             val fixed = d.optBoolean("noYear")
             Row(Modifier.fillMaxWidth().clickable(enabled = !fixed) { patch(JSONObject().put("yearly", !yearly)) }, verticalAlignment = Alignment.CenterVertically) {
@@ -324,11 +325,10 @@ private fun DateSheet(id: String, onDismiss: () -> Unit) {
 
             Text("Remind me", style = MaterialTheme.typography.titleSmall)
             val on = d.optJSONArray("reminders")?.let { a -> List(a.length()) { a.optInt(it) } } ?: emptyList()
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                for ((n, label) in ahead + on.filter { r -> ahead.none { it.first == r } }.map { it to "$it days" }) {
-                    FilterChip(n in on, { patch(JSONObject().put("reminders", JSONArray(if (n in on) on - n else on + n))) }, { Text(label) })
-                }
-            }
+            Picker(
+                "Remind me", (ahead + on.filter { r -> ahead.none { it.first == r } }.map { it to "$it days" }).map { (n, label) -> Pick("$n", label, Icons.Outlined.Notifications) },
+                on.map { "$it" }.toSet(), { k -> val n = k.toInt(); patch(JSONObject().put("reminders", JSONArray(if (n in on) on - n else on + n))) }, multi = true, none = "No reminder",
+            )
             val time = runCatching { LocalTime.parse(d.str("time")) }.getOrDefault(LocalTime.of(9, 0))
             if (on.isNotEmpty()) OutlinedButton(onClick = { pickTime = true }) { Text("At ${time.format(DateTimeFormatter.ofPattern(if (clock24) "HH:mm" else "h:mm a"))}") }
             if (pickTime) {

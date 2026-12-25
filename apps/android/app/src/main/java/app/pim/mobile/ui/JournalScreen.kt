@@ -1,7 +1,9 @@
 package app.pim.mobile.ui
 
+import androidx.compose.material.icons.outlined.StarOutline
+import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.AutoStories
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,7 +17,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Edit
@@ -24,7 +25,6 @@ import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -88,12 +88,14 @@ fun JournalScreen(modifier: Modifier, open: (String) -> Unit) {
                 query, { query = it }, Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
                 placeholder = { Text("Search the journal") }, leadingIcon = { Icon(Icons.Filled.Search, null) }, singleLine = true, shape = RoundedCornerShape(16.dp),
             )
-            Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(scope == "all", { scope = "all" }, { Text("Timeline") })
-                val otd = ov.optInt("onThisDay")
-                FilterChip(scope == "onthisday", { scope = "onthisday" }, { Text(if (otd > 0) "On this day $otd" else "On this day") })
-                FilterChip(scope == "starred", { scope = "starred" }, { Text("Starred") })
-            }
+            Picker(
+                "Journal",
+                listOf(
+                    Pick("all", "Timeline", Icons.Outlined.AutoStories), Pick("onthisday", "On this day", Icons.Outlined.History, ov.optInt("onThisDay")),
+                    Pick("starred", "Starred", Icons.Outlined.StarOutline),
+                ),
+                setOf(scope), { scope = it }, Modifier.padding(horizontal = 12.dp),
+            )
             val streak = ov.optInt("streak")
             Text(
                 buildList {

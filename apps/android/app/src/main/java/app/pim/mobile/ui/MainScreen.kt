@@ -32,6 +32,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -62,6 +63,10 @@ fun MainScreen() {
             }
         }
     }
+
+    // Keeps each tab as it was (folder, search, place in the list) while a
+    // note, Settings or another tab is open.
+    val tabs = rememberSaveableStateHolder()
 
     editing?.let { id ->
         BackHandler { editing = null }
@@ -116,13 +121,13 @@ fun MainScreen() {
         },
     ) { pad ->
         val m = Modifier.padding(pad)
-        when (tab) {
+        tabs.SaveableStateProvider(tab.name) { when (tab) {
             Tab.Todos -> TodosScreen(m)
             Tab.Notes -> NotesScreen("note", m, open = { editing = it })
             Tab.Memos -> NotesScreen("memo", m, open = { editing = it })
             Tab.Habits -> HabitsScreen(m)
             Tab.Journal -> JournalScreen(m, open = { editing = it })
             Tab.Dates -> DatesScreen(m)
-        }
+        } }
     }
 }
