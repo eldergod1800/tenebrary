@@ -413,6 +413,11 @@ fn display_title(it: &Item) -> String {
         return if t.is_empty() { day } else { format!("{day} {t}") };
     }
     let t = it.title.trim();
+    // An important date is nothing without its day.
+    if let Fields::Date(d) = &it.fields {
+        let day = if d.no_year { d.date.get(5..).unwrap_or("") } else { &d.date };
+        return format!("{day} {t}").trim().to_string();
+    }
     if !t.is_empty() {
         return t.to_string();
     }

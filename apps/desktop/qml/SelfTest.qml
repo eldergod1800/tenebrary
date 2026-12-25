@@ -45,6 +45,13 @@ QtObject {
         }
         return found
     }
+    function texts(item, found) {
+        for (const c of item.children || []) {
+            if (c.visible && typeof c.text === "string") found.push(c.text)
+            texts(c, found)
+        }
+        return found
+    }
     function page() { return app.pageStack.currentItem }
 
     readonly property string richHtml:
@@ -1063,14 +1070,47 @@ QtObject {
                 t.check(!JSON.parse(t.backend.clipperInfo()).running, "web clipper off again")
                 break
             }
-            case 73:
+            case 73: {
                 t.shot("73-clipped-note")
+                const ago = n => { const x = new Date(); x.setDate(x.getDate() - n); return (x.getMonth() + 1) + "/" + x.getDate() + "/" + x.getFullYear() }
+                t.app.showSection("date")
+                for (const l of ["Mom's birthday 3/14/1958", "Our wedding 6/12/1999", "Vacation in 12 days", "Quit smoking " + ago(400), "Ann's birthday March 3"])
+                    t.check(!!t.backend.createDate(l), "date added: " + l)
+                t.dateId = t.backend.createDate("Dad passed away " + ago(1000))
+                t.app.showSection("date", t.dateId)
+                break
+            }
+            case 74: {
+                const lp = t.app.pageStack.get(0), dp = t.app.pageStack.get(1)
+                t.check(lp.dates.length === 6 && lp.dates[0].title === "Vacation", "what comes next is first: " + lp.dates.map(x => x.title))
+                t.check(dp.d.since.daysText === "1,000 days" && dp.d.kind === "death" && !!dp.d.next, "counts since and until: " + dp.d.since.calendar)
+                dp.toggleAhead(1)
+                t.check(dp.d.reminders.join() === "0,1,7", "a reminder the day before: " + dp.d.reminders)
+                t.check(t.backend.updateDate(t.dateId, JSON.stringify({ description: "He loved fishing." })), "description saved")
+                dp.setDay("someday")
+                t.check(dp.d.since.days === 1000, "an unreadable day changes nothing")
+                dp.reload()
+                lp.refresh()
+                break
+            }
+            case 75:
+                t.check(t.texts(t.app.pageStack.get(1), []).includes("142 weeks, 6 days") && t.texts(t.app.pageStack.get(1), []).includes("1,000 days"), "days and weeks are on the page")
+                t.shot("75-dates")
+                t.shotLight("75-dates-light")
+                t.app.pageStack.get(0).open(t.app.pageStack.get(0).dates.find(x => x.title === "Ann's birthday").id)
+                break
+            case 76: {
+                const dp = t.app.pageStack.get(1)
+                t.check(dp.d.noYear && !dp.d.since && dp.d.dateText === "March 3", "a birthday without a year")
+                t.shot("76-date-no-year")
                 t.log("DONE failures=" + t.failures)
                 Qt.exit(t.failures === 0 ? 0 : 1)
+            }
             }
         }
     }
     property string clipCode: ""
+    property string dateId: ""
     property var clipAnswers: []
     function sendClip(id, title, code) {
         const x = new XMLHttpRequest()

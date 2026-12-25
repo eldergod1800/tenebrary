@@ -30,6 +30,8 @@ fn main() {
         "qml/HabitDetailPage.qml",
         "qml/JournalPage.qml",
         "qml/JournalEntryPage.qml",
+        "qml/DatesPage.qml",
+        "qml/DateDetailPage.qml",
         "qml/NavItem.qml",
         "qml/SectionLabel.qml",
         "qml/Sidebar.qml",

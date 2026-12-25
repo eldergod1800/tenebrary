@@ -37,6 +37,22 @@ pub(crate) fn wall(at_ms: i64) -> String {
     jiff::Timestamp::from_millisecond(at_ms).map(|t| t.to_zoned_datetime(TimeZone::system()).strftime(WALL).to_string()).unwrap_or_default()
 }
 
+/// Reminders of important dates going off after `after_ms`, on days up to
+/// `to`; one-off dates further ahead too. Worded for the day they go off.
+pub(crate) fn of_dates(v: &Vault, after_ms: i64, to: jiff::civil::Date) -> Vec<(i64, Value)> {
+    let mut out = Vec::new();
+    let Some(from) = jiff::Timestamp::from_millisecond(after_ms).ok().map(|t| t.to_zoned_datetime(TimeZone::system()).date()) else { return out };
+    for item in v.list(Section::Date, false).unwrap_or_default() {
+        let Fields::Date(d) = &item.fields else { continue };
+        for f in d.firings(from, to) {
+            let Some(at) = d.fires_at(f.fire).filter(|at| *at > after_ms) else { continue };
+            let body = crate::dates::reminder_text(d, f);
+            out.push((at, json!({ "id": format!("date:{}", item.id), "title": item.title, "body": body, "at": at, "wall": wall(at) })));
+        }
+    }
+    out
+}
+
 /// Reminders after `after_ms`, soonest first: at most `max` within `days`
 /// days, and when the first one left out is due (0 = nothing left out).
 /// Texts are worded for the day a reminder goes off.
@@ -72,6 +88,10 @@ pub(crate) fn upcoming(v: &Vault, after_ms: i64, days: i64, max: usize) -> (Vec<
                 day = next;
             }
         }
+    }
+    // A year and a bit: every yearly date comes by once, so `next` is right.
+    if let Some(to) = day_of(after_ms.saturating_add(400 * 86_400_000)) {
+        all.extend(of_dates(v, after_ms, to));
     }
     all.sort_by_key(|(at, _)| *at);
     let until = after_ms.saturating_add(days.saturating_mul(86_400_000));

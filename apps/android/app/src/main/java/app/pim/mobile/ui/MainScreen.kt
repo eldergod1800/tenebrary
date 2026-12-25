@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.StickyNote2
 import androidx.compose.material.icons.outlined.AutoStories
+import androidx.compose.material.icons.outlined.Cake
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Loop
@@ -36,7 +37,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import app.pim.mobile.Pim
 
-enum class Tab(val label: String) { Todos("To-dos"), Notes("Notes"), Memos("Memos"), Habits("Habits"), Journal("Journal") }
+enum class Tab(val label: String) { Todos("To-dos"), Notes("Notes"), Memos("Memos"), Habits("Habits"), Journal("Journal"), Dates("Dates") }
 
 @Composable
 fun MainScreen() {
@@ -104,6 +105,7 @@ fun MainScreen() {
                                     Tab.Memos -> Icons.AutoMirrored.Outlined.StickyNote2
                                     Tab.Habits -> Icons.Outlined.Loop
                                     Tab.Journal -> Icons.Outlined.AutoStories
+                                    Tab.Dates -> Icons.Outlined.Cake
                                 },
                                 contentDescription = null,
                             )
@@ -120,6 +122,7 @@ fun MainScreen() {
             Tab.Memos -> NotesScreen("memo", m, open = { editing = it })
             Tab.Habits -> HabitsScreen(m)
             Tab.Journal -> JournalScreen(m, open = { editing = it })
+            Tab.Dates -> DatesScreen(m)
         }
     }
 }

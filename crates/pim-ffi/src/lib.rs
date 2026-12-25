@@ -230,6 +230,28 @@ impl PimApp {
         self.a().update_journal(&id, &patch).map_err(fail)
     }
 
+    // ── important dates ──
+
+    pub fn date_overview(&self) -> String {
+        self.a().date_overview()
+    }
+    /// scope: all, soon, birthday, anniversary, death, event.
+    pub fn list_dates(&self, scope: String, query: String) -> String {
+        self.a().list_dates(&scope, &query)
+    }
+    pub fn date_detail(&self, id: String) -> String {
+        self.a().date_detail(&id)
+    }
+    pub fn create_date(&self, line: String) -> R<String> {
+        self.a().create_date(&line).map_err(fail)
+    }
+    pub fn parse_date(&self, text: String) -> String {
+        self.a().parse_date(&text)
+    }
+    pub fn update_date(&self, id: String, patch: String) -> R<()> {
+        self.a().update_date(&id, &patch).map_err(fail)
+    }
+
     // ── trash ──
 
     pub fn delete_item(&self, id: String) -> R<()> {

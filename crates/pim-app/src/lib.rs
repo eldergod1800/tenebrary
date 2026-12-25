@@ -19,6 +19,7 @@ pub mod about;
 mod blocks;
 #[cfg(feature = "clipper")]
 pub mod clipper;
+mod dates;
 pub mod reminders;
 pub mod sync;
 
@@ -738,6 +739,7 @@ impl App {
                 }
             }
         }
+        out.extend(reminders::of_dates(v, since, today).into_iter().filter(|(at, _)| *at <= now));
         out.sort_by_key(|(at, _)| *at);
         Value::Array(out.into_iter().map(|(_, v)| v).collect()).to_string()
     }
@@ -777,6 +779,9 @@ impl App {
                     h.reminder_times(day).into_iter().for_each(&mut consider);
                 }
             }
+        }
+        if let Ok(to) = today.checked_add(jiff::Span::new().days(400)) {
+            reminders::of_dates(v, after_ms, to).into_iter().for_each(|(at, _)| consider(at));
         }
         best.unwrap_or(0)
     }

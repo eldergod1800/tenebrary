@@ -53,7 +53,8 @@ Rectangle {
                 { key: "memo", label: qsTr("Memos"), icon: "knotes-symbolic" },
                 { key: "task", label: qsTr("To-dos"), icon: "view-task" },
                 { key: "habit", label: qsTr("Habits"), icon: "view-statistics" },
-                { key: "journal", label: qsTr("Journal"), icon: "view-pim-journal" }
+                { key: "journal", label: qsTr("Journal"), icon: "view-pim-journal" },
+                { key: "date", label: qsTr("Dates"), icon: "view-calendar-birthday" }
             ]
             delegate: NavItem {
                 required property var modelData

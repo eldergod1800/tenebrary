@@ -49,7 +49,7 @@ object Reminders {
 
     fun createChannel(ctx: Context) {
         val ch = NotificationChannel(CHANNEL, "Reminders", NotificationManager.IMPORTANCE_HIGH)
-        ch.description = "To-do and habit reminders"
+        ch.description = "To-do, habit and date reminders"
         ctx.getSystemService(NotificationManager::class.java).createNotificationChannel(ch)
     }
 

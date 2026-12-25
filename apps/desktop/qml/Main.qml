@@ -54,6 +54,9 @@ Kirigami.ApplicationWindow {
         case "journal":
             sectionPage = pageStack.push(Qt.resolvedUrl("JournalPage.qml"), { backend: backend, window: root, openId: openId || "" })
             break
+        case "date":
+            sectionPage = pageStack.push(Qt.resolvedUrl("DatesPage.qml"), { backend: backend, window: root, openId: openId || "" })
+            break
         case "trash":
             sectionPage = pageStack.push(Qt.resolvedUrl("TrashPage.qml"), { backend: backend })
             break
@@ -207,6 +210,7 @@ Kirigami.ApplicationWindow {
             if (!backend.unlocked || key === "show" || key === "unlock" || key === "clip") return
             if (key === "missed") root.showSection("task")
             else if (key.startsWith("habit:")) root.showSection("habit", key.slice(6))
+            else if (key.startsWith("date:")) root.showSection("date", key.slice(5))
             else root.showSection("task", key)
         }
     }
@@ -359,6 +363,7 @@ Kirigami.ApplicationWindow {
     Shortcut { sequence: "Ctrl+3"; enabled: backend.unlocked; onActivated: root.showSection("task") }
     Shortcut { sequence: "Ctrl+4"; enabled: backend.unlocked; onActivated: root.showSection("habit") }
     Shortcut { sequence: "Ctrl+5"; enabled: backend.unlocked; onActivated: root.showSection("journal") }
+    Shortcut { sequence: "Ctrl+6"; enabled: backend.unlocked; onActivated: root.showSection("date") }
     Shortcut { sequence: "Ctrl+L"; enabled: backend.unlocked; onActivated: backend.lock() }
     Shortcut { sequence: "Ctrl+Q"; onActivated: Qt.quit() }
 

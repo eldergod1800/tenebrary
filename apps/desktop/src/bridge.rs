@@ -313,6 +313,23 @@ pub mod qobject {
         /// "yesterday", "dec 20", "12/20"… → "YYYY-MM-DD", or "".
         #[qinvokable]
         fn parse_journal_date(self: &Backend, text: &QString) -> QString;
+
+        // ── Important dates ──
+        /// {"all","soon","birthday","anniversary","death","event"}
+        #[qinvokable]
+        fn date_overview(self: &Backend) -> QString;
+        /// scope: "all" | "soon" | a kind. What comes next is first.
+        #[qinvokable]
+        fn list_dates(self: &Backend, scope: &QString, query: &QString) -> QString;
+        #[qinvokable]
+        fn date_detail(self: &Backend, id: &QString) -> QString;
+        /// "Mom's birthday 3/14/1958" → id
+        #[qinvokable]
+        fn create_date(self: Pin<&mut Backend>, line: &QString) -> QString;
+        /// patch keys: title, description, date (as typed), kind, yearly,
+        /// reminders ([days ahead]), time, tags.
+        #[qinvokable]
+        fn update_date(self: Pin<&mut Backend>, id: &QString, patch: &QString) -> bool;
     }
 
     impl cxx_qt::Threading for Backend {}
@@ -717,6 +734,26 @@ impl qobject::Backend {
     pub fn update_habit(self: Pin<&mut Self>, id: &QString, patch: &QString) -> bool {
         let (i, p) = (s(id), s(patch));
         self.act(move |a| a.update_habit(&i, &p))
+    }
+
+    // ── important dates ──
+
+    pub fn date_overview(&self) -> QString {
+        q(&self.app.date_overview())
+    }
+    pub fn list_dates(&self, scope: &QString, query: &QString) -> QString {
+        q(&self.app.list_dates(&s(scope), &s(query)))
+    }
+    pub fn date_detail(&self, id: &QString) -> QString {
+        q(&self.app.date_detail(&s(id)))
+    }
+    pub fn create_date(self: Pin<&mut Self>, line: &QString) -> QString {
+        let l = s(line);
+        self.act_s(move |a| a.create_date(&l))
+    }
+    pub fn update_date(self: Pin<&mut Self>, id: &QString, patch: &QString) -> bool {
+        let (i, p) = (s(id), s(patch));
+        self.act(move |a| a.update_date(&i, &p))
     }
 
     // ── journal ──

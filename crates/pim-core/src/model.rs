@@ -7,7 +7,7 @@
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-/// The five separate sections.
+/// The separate sections.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Section {
@@ -16,11 +16,13 @@ pub enum Section {
     Task,
     Habit,
     Journal,
+    /// Important dates.
+    Date,
 }
 
 impl Section {
-    pub const ALL: [Section; 5] =
-        [Section::Note, Section::Memo, Section::Task, Section::Habit, Section::Journal];
+    pub const ALL: [Section; 6] =
+        [Section::Note, Section::Memo, Section::Task, Section::Habit, Section::Journal, Section::Date];
 
     pub fn as_str(self) -> &'static str {
         match self {
@@ -29,6 +31,7 @@ impl Section {
             Section::Task => "task",
             Section::Habit => "habit",
             Section::Journal => "journal",
+            Section::Date => "date",
         }
     }
 
@@ -40,6 +43,7 @@ impl Section {
             Section::Task => "To-dos",
             Section::Habit => "Habits",
             Section::Journal => "Journal",
+            Section::Date => "Important dates",
         }
     }
 
@@ -257,6 +261,7 @@ pub enum Fields {
     Task(crate::tasks::TaskFields),
     Habit(crate::habits::HabitFields),
     Journal(crate::journal::JournalFields),
+    Date(crate::dates::DateFields),
 }
 
 impl Fields {
@@ -267,6 +272,7 @@ impl Fields {
             Section::Task => Fields::Task(Default::default()),
             Section::Habit => Fields::Habit(Default::default()),
             Section::Journal => Fields::Journal(Default::default()),
+            Section::Date => Fields::Date(Default::default()),
         }
     }
 
@@ -277,6 +283,7 @@ impl Fields {
             Fields::Task(_) => Section::Task,
             Fields::Habit(_) => Section::Habit,
             Fields::Journal(_) => Section::Journal,
+            Fields::Date(_) => Section::Date,
         }
     }
 }
