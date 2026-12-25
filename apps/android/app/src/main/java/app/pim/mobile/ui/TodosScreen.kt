@@ -27,6 +27,13 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.Repeat
+import androidx.compose.material.icons.outlined.ShoppingCart
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -76,6 +83,23 @@ fun TodosScreen(modifier: Modifier) {
     val overview by produceState(JSONObject(), rev) { value = io { Pim.core.taskOverview() }.obj() }
     val tasks by produceState(emptyList<JSONObject>(), rev, scope) { value = io { Pim.core.listTasks(scope, "") }.objects() }
 
+    val lists = overview.optJSONArray("lists")?.toString()?.objects() ?: emptyList()
+    val shopping = lists.any { it.optBoolean("shopping") && scope == "list:" + it.str("name") }
+    val ticked = if (shopping) tasks.count { it.optBoolean("done") } else 0
+    var newList by rememberSaveable { mutableStateOf(false) }
+
+    fun toggle(t: JSONObject, done: Boolean) {
+        co.launch {
+            try {
+                val msg = io { Pim.core.setTaskDone(t.str("id"), done) }
+                if (msg.isNotEmpty()) Pim.notices.value = msg
+                Pim.changed()
+            } catch (e: Exception) {
+                Pim.notices.value = e.reason()
+            }
+        }
+    }
+
     // tasks and, under each open one, its subtasks: (depth, task)
     val rows = remember(tasks) {
         buildList {
@@ -119,17 +143,36 @@ fun TodosScreen(modifier: Modifier) {
                 val n = counts.optInt(key.removePrefix("view:"), 0)
                 FilterChip(scope == key, { scope = key }, { Text(if (n > 0 && key != "view:completed") "$label $n" else label) })
             }
-            val lists = overview.optJSONArray("lists")
-            if (lists != null) for (i in 0 until lists.length()) {
-                val l = lists.getJSONObject(i)
+            // shopping lists last, with a cart
+            for (l in lists.sortedBy { it.optBoolean("shopping") }) {
                 val key = "list:" + l.str("name")
-                FilterChip(scope == key, { scope = key }, { Text(l.str("name")) })
+                val n = l.optInt("count")
+                val shop = l.optBoolean("shopping")
+                FilterChip(
+                    scope == key, { scope = key }, { Text(if (shop && n > 0) "${l.str("name")} $n" else l.str("name")) },
+                    leadingIcon = if (shop) ({ Icon(Icons.Outlined.ShoppingCart, "Shopping list", Modifier.size(18.dp)) }) else null,
+                )
             }
+            AssistChip(onClick = { newList = true }, label = { Text("New list") }, leadingIcon = { Icon(Icons.Filled.Add, null, Modifier.size(18.dp)) })
+        }
+        if (shopping) Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp).height(40.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("${tasks.size - ticked} to buy", Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (ticked > 0) TextButton(onClick = {
+                co.launch {
+                    try {
+                        val n = io { Pim.core.clearTicked(scope.removePrefix("list:")) }.toInt()
+                        Pim.notices.value = if (n == 1) "1 item moved to the trash." else "$n items moved to the trash."
+                        Pim.changed()
+                    } catch (e: Exception) {
+                        Pim.notices.value = e.reason()
+                    }
+                }
+            }) { Text("Clear ticked ($ticked)") }
         }
         PullToRefreshBox(isRefreshing = syncing, onRefresh = { Pim.syncSoon(0) }, modifier = Modifier.weight(1f)) {
             if (tasks.isEmpty()) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text(if (scope == "view:completed") "Nothing completed yet." else "Nothing to do here.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(if (scope == "view:completed") "Nothing completed yet." else if (shopping) "Nothing to buy." else "Nothing to do here.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
             LazyColumn(Modifier.fillMaxSize()) {
@@ -138,17 +181,7 @@ fun TodosScreen(modifier: Modifier) {
                         open = t.str("id")
                         // opening a folded task also unfolds its subtasks
                         if (t.optBoolean("collapsed") && t.optInt("subtasks") > 0) collapse(t, false)
-                    }, onCollapse = { collapse(t, !t.optBoolean("collapsed")) }, onToggle = { done ->
-                        co.launch {
-                            try {
-                                val msg = io { Pim.core.setTaskDone(t.str("id"), done) }
-                                if (msg.isNotEmpty()) Pim.notices.value = msg
-                                Pim.changed()
-                            } catch (e: Exception) {
-                                Pim.notices.value = e.reason()
-                            }
-                        }
-                    })
+                    }, onCollapse = { collapse(t, !t.optBoolean("collapsed")) }, onToggle = { done -> toggle(t, done) }, shopping = shopping)
                     HorizontalDivider(Modifier.padding(start = 72.dp + 28.dp * depth))
                 }
             }
@@ -157,7 +190,7 @@ fun TodosScreen(modifier: Modifier) {
             Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 OutlinedTextField(
                     line, { line = it }, Modifier.weight(1f),
-                    placeholder = { Text("Add a task: “Call mom fri 5pm !2”") },
+                    placeholder = { Text(if (shopping) "Add an item" else "Add a task: “Call mom fri 5pm !2”") },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                     keyboardActions = KeyboardActions(onDone = { add() }),
@@ -165,6 +198,39 @@ fun TodosScreen(modifier: Modifier) {
                 IconButton(onClick = { add() }, enabled = line.isNotBlank()) { Icon(Icons.AutoMirrored.Filled.Send, "Add") }
             }
         }
+    }
+
+    if (newList) {
+        var name by rememberSaveable { mutableStateOf("") }
+        var shop by rememberSaveable { mutableStateOf(shopping) }
+        AlertDialog(
+            onDismissRequest = { newList = false },
+            title = { Text("New list") },
+            text = {
+                Column {
+                    OutlinedTextField(name, { name = it }, label = { Text("List name") }, singleLine = true)
+                    Row(Modifier.fillMaxWidth().clickable { shop = !shop }, verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(shop, { shop = it })
+                        Text("Shopping list")
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = name.isNotBlank(), onClick = {
+                    co.launch {
+                        try {
+                            val n = io { Pim.core.addTaskList(name).also { if (shop) Pim.core.setShoppingList(it, true) } }
+                            Pim.changed()
+                            scope = "list:$n"
+                            newList = false
+                        } catch (e: Exception) {
+                            Pim.notices.value = e.reason()
+                        }
+                    }
+                }) { Text("Create") }
+            },
+            dismissButton = { TextButton(onClick = { newList = false }) { Text("Cancel") } },
+        )
     }
 
     open?.let { id -> TaskSheet(id, onDismiss = { open = null }) }
@@ -184,9 +250,10 @@ fun TaskCheck(done: Boolean, priority: Int, onToggle: (Boolean) -> Unit) {
 }
 
 @Composable
-private fun TaskRow(t: JSONObject, depth: Int, onOpen: () -> Unit, onCollapse: () -> Unit, onToggle: (Boolean) -> Unit) {
+private fun TaskRow(t: JSONObject, depth: Int, onOpen: () -> Unit, onCollapse: () -> Unit, onToggle: (Boolean) -> Unit, shopping: Boolean = false) {
     val done = t.optBoolean("done")
-    Row(Modifier.fillMaxWidth().clickable(onClick = onOpen).padding(start = 28.dp * depth, end = 16.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+    // in the store the whole row ticks; the (i) opens it
+    Row(Modifier.fillMaxWidth().clickable(onClick = { if (shopping) onToggle(!done) else onOpen() }).padding(start = 28.dp * depth, end = 16.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         // the arrow's space stays, so the checkboxes line up
         Box(Modifier.width(36.dp).height(44.dp), contentAlignment = Alignment.Center) {
             if (t.optInt("subtasks") > 0) {
@@ -214,7 +281,7 @@ private fun TaskRow(t: JSONObject, depth: Int, onOpen: () -> Unit, onCollapse: (
             }
             val bits = buildList {
                 t.str("dueText").takeIf { it.isNotEmpty() }?.let { add(it) }
-                if (depth == 0) t.str("list").takeIf { it.isNotEmpty() }?.let { add(it) }
+                if (depth == 0 && !shopping) t.str("list").takeIf { it.isNotEmpty() }?.let { add(it) }
             }
             if (bits.isNotEmpty() || t.str("repeat").isNotEmpty()) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -230,5 +297,6 @@ private fun TaskRow(t: JSONObject, depth: Int, onOpen: () -> Unit, onCollapse: (
                 }
             }
         }
+        if (shopping) IconButton(onClick = onOpen) { Icon(Icons.Outlined.Info, "Details", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
     }
 }

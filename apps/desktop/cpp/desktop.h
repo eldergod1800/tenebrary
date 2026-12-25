@@ -12,7 +12,9 @@
 #include <QDBusMessage>
 #include <QDBusReply>
 #include <QDBusVariant>
+#include <QDateTime>
 #include <QDir>
+#include <QEvent>
 #include <QFile>
 #include <QGuiApplication>
 #include <QIcon>
@@ -90,6 +92,8 @@ class Desktop : public QObject
     Q_PROPERTY(bool locked READ locked WRITE setLocked NOTIFY changed)
     Q_PROPERTY(bool trayShown READ trayShown NOTIFY changed)
     Q_PROPERTY(bool keepRunning READ keepRunning WRITE setKeepRunning NOTIFY changed)
+    /// Lock after this many minutes without using the app; 0 = never.
+    Q_PROPERTY(int autoLockMinutes READ autoLockMinutes WRITE setAutoLockMinutes NOTIFY changed)
     Q_PROPERTY(bool autostart READ autostart WRITE setAutostart NOTIFY changed)
 
 public:
@@ -104,6 +108,11 @@ public:
             else if (request == QLatin1String("show"))
                 Q_EMIT showRequested();
         });
+        // Compared by the clock, so time asleep counts too.
+        m_idleCheck.setInterval(5000);
+        connect(&m_idleCheck, &QTimer::timeout, this, &Desktop::checkIdle);
+        m_autoLock = QSettings().value(QStringLiteral("autoLockMinutes"), 0).toInt();
+        qApp->installEventFilter(this);
         // At login the tray may appear after us. Qt remembers its first
         // answer to "is there a tray?", so don't ask Qt until there is one.
         m_trayWait.setInterval(2000);
@@ -136,6 +145,8 @@ public:
         if (locked == m_locked)
             return;
         m_locked = locked;
+        used();
+        watchIdle();
         updateTray();
         Q_EMIT changed();
     }
@@ -148,6 +159,43 @@ public:
     {
         QSettings().setValue(QStringLiteral("keepRunning"), on);
         Q_EMIT changed();
+    }
+
+    int autoLockMinutes() const { return m_autoLock; }
+    void setAutoLockMinutes(int minutes)
+    {
+        m_autoLock = qMax(0, minutes);
+        QSettings().setValue(QStringLiteral("autoLockMinutes"), m_autoLock);
+        used();
+        watchIdle();
+        Q_EMIT changed();
+    }
+    /// Self-test: as if the app was last used `ms` ago.
+    Q_INVOKABLE void pretendIdle(double ms) { m_lastUsed -= qint64(ms); }
+
+    bool eventFilter(QObject *, QEvent *e) override
+    {
+        switch (e->type()) {
+        case QEvent::KeyPress:
+        case QEvent::InputMethod:
+        case QEvent::MouseButtonPress:
+        case QEvent::MouseMove:
+        case QEvent::Wheel:
+        case QEvent::TouchBegin:
+        case QEvent::TouchUpdate:
+        case QEvent::TabletMove:
+        case QEvent::TabletPress:
+            // Back after the time was up (the computer slept): lock, but not
+            // while this event is on its way to a page.
+            if (idleTooLong())
+                QTimer::singleShot(0, this, &Desktop::checkIdle);
+            else
+                used();
+            break;
+        default:
+            break;
+        }
+        return false;
     }
 
     /// True the first time the window is hidden, to explain it once.
@@ -187,6 +235,7 @@ Q_SIGNALS:
     void showRequested();
     void quickMemoRequested();
     void lockRequested();
+    void autoLockRequested();
     void quitRequested();
 
 private:
@@ -208,6 +257,29 @@ private:
         return QStringLiteral("[Desktop Entry]\nType=Application\nName=Tenebrary\nComment=Reminders in the background\nExec=\"%1\" --background\n"
                               "Icon=tenebrary\nTerminal=false\n")
             .replace(QLatin1String("%1"), exec);
+    }
+
+    void used() { m_lastUsed = QDateTime::currentMSecsSinceEpoch(); }
+    void watchIdle()
+    {
+        if (m_autoLock > 0 && !m_locked)
+            m_idleCheck.start();
+        else
+            m_idleCheck.stop();
+    }
+    bool idleTooLong()
+    {
+        if (m_autoLock <= 0 || m_locked)
+            return false;
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        if (now < m_lastUsed)
+            m_lastUsed = now; // the clock was set back
+        return now - m_lastUsed >= qint64(m_autoLock) * 60000;
+    }
+    void checkIdle()
+    {
+        if (idleTooLong())
+            Q_EMIT autoLockRequested();
     }
 
     static bool trayHost()
@@ -249,12 +321,15 @@ private:
     {
         if (!m_tray)
             return;
-        m_tray->setToolTip(m_locked ? tr("Tenebrary (locked: no reminders)") : tr("Tenebrary"));
+        m_tray->setToolTip(m_locked ? tr("Tenebrary (locked)") : tr("Tenebrary"));
         m_lock->setEnabled(!m_locked);
     }
 
     bool m_active = false;
     bool m_locked = true;
+    int m_autoLock = 0;
+    qint64 m_lastUsed = 0;
+    QTimer m_idleCheck;
     QTimer m_trayWait;
     std::unique_ptr<QMenu> m_menu; // outlives the tray icon that shows it
     std::unique_ptr<QSystemTrayIcon> m_tray;

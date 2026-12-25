@@ -147,6 +147,13 @@ impl PimApp {
     pub fn add_task_list(&self, name: String) -> R<String> {
         self.a().add_task_list(&name).map_err(fail)
     }
+    pub fn set_shopping_list(&self, name: String, on: bool) -> R<()> {
+        self.a().set_shopping_list(&name, on).map_err(fail)
+    }
+    /// Moves a shopping list's ticked items to the trash; returns how many.
+    pub fn clear_ticked(&self, list: String) -> R<u32> {
+        self.a().clear_ticked(&list).map(|n| n as u32).map_err(fail)
+    }
     pub fn tasks_calendar(&self, from: String, to: String) -> String {
         self.a().tasks_calendar(&from, &to)
     }

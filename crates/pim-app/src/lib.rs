@@ -365,11 +365,12 @@ impl App {
         let Some(v) = &self.vault else { return "{}".into() };
         let items = v.list(Section::Task, false).unwrap_or_default();
         let today = today();
+        let shopping = v.shopping_lists().unwrap_or_default();
         let count = |view: View| {
-            items.iter().filter(|i| matches!(&i.fields, Fields::Task(t) if t.parent.is_none() && view.includes(t, today))).count()
+            items.iter().filter(|i| matches!(&i.fields, Fields::Task(t) if t.parent.is_none() && in_view(view, t, today, &shopping))).count()
         };
         let lists: Vec<Value> =
-            v.task_lists().unwrap_or_default().into_iter().map(|(name, count)| json!({ "name": name, "count": count })).collect();
+            v.task_lists().unwrap_or_default().into_iter().map(|(name, count)| json!({ "shopping": shopping.contains(&name), "name": name, "count": count })).collect();
         json!({
             "views": {
                 "inbox": count(View::Inbox), "today": count(View::Today), "next7": count(View::Next7),
@@ -383,6 +384,10 @@ impl App {
     /// scope: "view:today|inbox|next7|all|completed" or "list:<name>".
     /// JSON array of top-level tasks, each with its subtasks (any depth) in
     /// "subtaskItems" and "collapsed" when they are folded away.
+    ///
+    /// Shopping lists are lists that keep their ticked items, below the open
+    /// ones, until [`App::clear_ticked`]. Those items stay out of All and
+    /// Completed (a search there still finds them).
     pub fn list_tasks(&self, scope: &str, query: &str) -> String {
         use pim_core::tasks::{sort_key, View};
         let Some(v) = &self.vault else { return "[]".into() };
@@ -393,6 +398,10 @@ impl App {
             v.search(query, Some(Section::Task)).unwrap_or_default().iter().map(|i| i.id).collect()
         };
         let today = today();
+        let shopping = v.shopping_lists().unwrap_or_default();
+        let shop = scope.strip_prefix("list:").is_some_and(|n| shopping.contains(n));
+        // searching: look everywhere
+        let hidden = if query.trim().is_empty() { shopping } else { Default::default() };
         let mut list: Vec<&Item> = all
             .iter()
             .filter(|i| matches.contains(&i.id))
@@ -402,13 +411,19 @@ impl App {
                     return false;
                 }
                 if let Some(name) = scope.strip_prefix("list:") {
-                    t.list == name && t.is_open()
+                    t.list == name && (shop || t.is_open())
                 } else {
-                    View::parse(scope.strip_prefix("view:").unwrap_or(scope)).unwrap_or(View::All).includes(t, today)
+                    in_view(View::parse(scope.strip_prefix("view:").unwrap_or(scope)).unwrap_or(View::All), t, today, &hidden)
                 }
             })
             .collect();
-        if scope == "view:completed" {
+        if shop {
+            // open ones as they were added, then the last ticked first
+            list.sort_by_key(|i| match &i.fields {
+                Fields::Task(t) if !t.is_open() => (true, u64::MAX - t.done_ms.unwrap_or(0)),
+                _ => (false, i.created.millis),
+            });
+        } else if scope == "view:completed" {
             list.sort_by_key(|i| std::cmp::Reverse(match &i.fields { Fields::Task(t) => t.done_ms.unwrap_or(0), _ => 0 }));
         } else {
             list.sort_by(|a, b| match (&a.fields, &b.fields) {
@@ -417,7 +432,23 @@ impl App {
             });
         }
         let collapsed = v.collapsed_tasks().unwrap_or_default();
-        Value::Array(list.into_iter().map(|i| task_tree(i, &all, &collapsed, today)).collect()).to_string()
+        let mut out: Vec<Value> = list.iter().map(|i| task_tree(i, &all, &collapsed, today)).collect();
+        if scope == "view:today" {
+            // Repeating ones ticked today stay until midnight, crossed out.
+            for i in all.iter().filter(|i| matches.contains(&i.id) && !list.iter().any(|x| x.id == i.id)) {
+                let Fields::Task(t) = &i.fields else { continue };
+                if t.parent.is_none() && t.ticked_on(today) {
+                    let mut j = task_json(i, &all, today);
+                    j["done"] = json!(true);
+                    j["dueText"] = json!(format!("Next: {}", j["dueText"].as_str().unwrap_or("")));
+                    j["subtaskItems"] = json!([]);
+                    j["subtasks"] = json!(0);
+                    j["collapsed"] = json!(false);
+                    out.push(j);
+                }
+            }
+        }
+        Value::Array(out).to_string()
     }
 
     /// Folds a task's subtasks away in lists, or shows them again.
@@ -432,6 +463,14 @@ impl App {
         use pim_core::tasks::{parse_quick_add, Due};
         let today = today();
         let q_ = parse_quick_add(line, today);
+        let shopping = self.vault.as_ref().and_then(|v| v.shopping_lists().ok()).unwrap_or_default();
+        if let Some(name) = scope.strip_prefix("list:").filter(|n| shopping.contains(*n)) {
+            return self.add_to_shopping(name, line);
+        }
+        if let Some(name) = q_.list.as_ref().filter(|n| shopping.contains(*n)) {
+            let item = line.replacen(&format!("~\"{name}\""), "", 1).replacen(&format!("~{name}"), "", 1);
+            return self.add_to_shopping(name, &item);
+        }
         if q_.title.trim().is_empty() {
             return Err("Type what the task is.".into());
         }
@@ -462,6 +501,52 @@ impl App {
         Ok(item.id.to_string())
     }
 
+    /// Exactly as typed: "Sun dried tomatoes" has no due date. Something
+    /// already on the list isn't added twice; if ticked, it's put back.
+    fn add_to_shopping(&mut self, list: &str, text: &str) -> Res<String> {
+        let title = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        if title.is_empty() {
+            return Err("Type what to buy.".into());
+        }
+        self.change(|v| {
+            let same = v.list(Section::Task, false)?.into_iter().find(|i| {
+                matches!(&i.fields, Fields::Task(t) if t.list == list && t.parent.is_none()) && i.title.to_lowercase() == title.to_lowercase()
+            });
+            let mut item = same.unwrap_or_else(|| Item::new(Section::Task, &title));
+            let id = item.id.to_string();
+            let Fields::Task(t) = &mut item.fields else { return Ok(id) };
+            if t.list == list && t.is_open() {
+                return Ok(id);
+            }
+            t.list = list.to_string();
+            t.reopen();
+            v.put(&mut item).map(|()| id)
+        })
+    }
+
+    pub fn set_shopping_list(&mut self, name: &str, on: bool) -> Res<()> {
+        self.change(|v| v.set_shopping_list(name, on))
+    }
+
+    /// Moves a shopping list's ticked items to the trash; returns how many.
+    pub fn clear_ticked(&mut self, list: &str) -> Res<usize> {
+        self.change(|v| {
+            if !v.shopping_lists()?.contains(list) {
+                return Ok(0);
+            }
+            let ticked: Vec<Uuid> = v
+                .list(Section::Task, false)?
+                .into_iter()
+                .filter(|i| matches!(&i.fields, Fields::Task(t) if t.list == list && t.parent.is_none() && !t.is_open()))
+                .map(|i| i.id)
+                .collect();
+            for id in &ticked {
+                v.delete(*id)?;
+            }
+            Ok(ticked.len())
+        })
+    }
+
     /// Ticks a task (repeating ones move to their next date) or reopens it.
     /// Returns a message to show, e.g. "Next: Sun, Dec 27" (or "").
     pub fn set_task_done(&mut self, id: &str, done: bool) -> Res<String> {
@@ -473,7 +558,7 @@ impl App {
             let mut item = v.get(id)?;
             if let Fields::Task(t) = &mut item.fields {
                 if done {
-                    if let Completed::Rescheduled(d) = t.complete(Hlc::now_millis(), today) {
+                    if let Completed::Rescheduled(d) = t.complete(Hlc::now_millis(), jiff::ZonedDateTime::now().datetime()) {
                         msg = format!("Next: {}", due_text(&d, today));
                     }
                 } else {
@@ -526,6 +611,7 @@ impl App {
                 }
                 if let Some(d) = p.get("due") {
                     let had_time = has_time(t);
+                    t.ticked = None; // a new date: nothing to take back
                     t.due = serde_json::from_value::<Option<Due>>(d.clone()).ok().flatten().filter(|d| d.date().is_some());
                     remind_at_new_time(t, had_time);
                 }
@@ -1363,6 +1449,7 @@ fn task_json(item: &Item, all: &[Item], today: jiff::civil::Date) -> Value {
         "priority": t.priority,
         "status": match t.status { Status::Open => "open", Status::Done => "done", Status::WontDo => "wontdo" },
         "done": !t.is_open(),
+        "tickedToday": t.ticked_on(today),
         "doneMs": t.done_ms,
         "due": t.due.as_ref().map(|d| json!({ "date": d.date, "time": d.time })),
         "dueText": t.due.as_ref().map(|d| due_text(d, today)).unwrap_or_default(),
@@ -1375,6 +1462,17 @@ fn task_json(item: &Item, all: &[Item], today: jiff::civil::Date) -> Value {
         "subtasksDone": subs_done,
         "parent": t.parent.map(|p| p.to_string()),
     })
+}
+
+/// All and Completed leave out what is on `hidden` (shopping) lists.
+fn in_view(
+    view: pim_core::tasks::View,
+    t: &pim_core::tasks::TaskFields,
+    today: jiff::civil::Date,
+    hidden: &std::collections::BTreeSet<String>,
+) -> bool {
+    use pim_core::tasks::View;
+    view.includes(t, today) && !(matches!(view, View::All | View::Completed) && hidden.contains(&t.list))
 }
 
 fn has_time(t: &pim_core::tasks::TaskFields) -> bool {
@@ -1541,6 +1639,61 @@ mod tests {
         let r = a.quick_add_task("Water plants every sunday", "view:inbox").unwrap();
         assert!(a.set_task_done(&r, true).unwrap().starts_with("Next: "));
         assert!(a.next_reminder_ms(0) == 0, "no reminders set");
+    }
+
+    #[test]
+    fn ticked_repeats_stay_in_today() {
+        let mut a = app();
+        let id = a.quick_add_task("Water plants every day", "view:today").unwrap();
+        let old = json(&a.task_detail(&id))["due"].clone();
+        a.quick_add_task("Call Bob", "view:today").unwrap();
+        assert!(a.set_task_done(&id, true).unwrap().starts_with("Next: "));
+        let l = json(&a.list_tasks("view:today", ""));
+        assert_eq!((l.as_array().unwrap().len(), &l[1]["id"], &l[1]["done"], &l[1]["dueText"]), (2, &json!(id), &json!(true), &json!("Next: Tomorrow")));
+        assert_eq!(json(&a.task_overview())["views"]["today"], 1, "not counted");
+        assert_eq!(json(&a.list_tasks("view:all", "")).as_array().unwrap().iter().filter(|t| t["done"] == true).count(), 0);
+        // tapped again: as before
+        a.set_task_done(&id, false).unwrap();
+        let d = json(&a.task_detail(&id));
+        assert_eq!((&d["due"], &d["historyCount"], &d["tickedToday"]), (&old, &json!(0), &json!(false)));
+        // a new date picked after ticking: nothing to take back
+        a.set_task_done(&id, true).unwrap();
+        a.update_task(&id, r#"{"due":{"date":"2030-01-01","time":null}}"#).unwrap();
+        assert_eq!(json(&a.list_tasks("view:today", "")).as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn shopping_lists() {
+        let mut a = app();
+        let titles = |a: &App, scope: &str, q: &str| -> Vec<String> {
+            serde_json::from_str::<Vec<Value>>(&a.list_tasks(scope, q)).unwrap().iter().map(|t| t["title"].as_str().unwrap().into()).collect()
+        };
+        a.add_task_list("Non food").unwrap();
+        a.set_shopping_list("Non food", true).unwrap();
+        let sun = a.quick_add_task("Sun dried tomatoes 5pm !2 #x", "list:Non food").unwrap();
+        let d: Value = serde_json::from_str(&a.task_detail(&sun)).unwrap();
+        assert_eq!((d["title"].as_str(), &d["due"], &d["tags"]), (Some("Sun dried tomatoes 5pm !2 #x"), &Value::Null, &json!([])), "as typed");
+        let soap = a.quick_add_task("Soap today ~\"Non food\"", "view:today").unwrap();
+        a.quick_add_task("Call Bob", "view:inbox").unwrap();
+        assert_eq!(titles(&a, "list:Non food", ""), ["Sun dried tomatoes 5pm !2 #x", "Soap today"]);
+        assert_eq!(titles(&a, "view:all", ""), ["Call Bob"]);
+        assert_eq!(titles(&a, "view:all", "soap"), ["Soap today"], "search finds it");
+        a.set_task_done(&sun, true).unwrap();
+        assert_eq!(titles(&a, "list:Non food", ""), ["Soap today", "Sun dried tomatoes 5pm !2 #x"], "ticked ones stay, below");
+        assert!(titles(&a, "view:completed", "").is_empty());
+        let ov: Value = serde_json::from_str(&a.task_overview()).unwrap();
+        assert_eq!((&ov["views"]["all"], &ov["views"]["completed"]), (&json!(1), &json!(0)));
+        assert_eq!(ov["lists"], json!([{ "name": "Non food", "count": 1, "shopping": true }]));
+        // typed again: put back, not doubled
+        assert_eq!(a.quick_add_task("sun dried  tomatoes 5pm !2 #x", "list:Non food").unwrap(), sun);
+        assert_eq!(titles(&a, "list:Non food", "").len(), 2);
+        a.set_task_done(&soap, true).unwrap();
+        assert_eq!(a.clear_ticked("Non food").unwrap(), 1);
+        assert_eq!(titles(&a, "list:Non food", ""), ["Sun dried tomatoes 5pm !2 #x"]);
+        // an ordinary list again
+        a.set_shopping_list("Non food", false).unwrap();
+        assert_eq!(titles(&a, "view:all", "").len(), 2);
+        assert_eq!(a.clear_ticked("Non food").unwrap(), 0, "never clears an ordinary list");
     }
 
     #[test]

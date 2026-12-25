@@ -100,6 +100,16 @@ Kirigami.Page {
             }
         },
         Kirigami.Action {
+            icon.name: "edit-undo"
+            text: qsTr("Undo today's tick")
+            visible: !!page.t.tickedToday
+            onTriggered: {
+                editor.save()
+                page.backend.setTaskDone(page.itemId, false)
+                page.reload()
+            }
+        },
+        Kirigami.Action {
             icon.name: "dialog-cancel"
             text: qsTr("Won't do")
             displayHint: Kirigami.DisplayHint.AlwaysHide

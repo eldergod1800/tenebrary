@@ -63,6 +63,13 @@ object Pim {
         scope.launch { Reminders.schedule(ctx) }
     }
 
+    /** What open screens still have to save, e.g. a title being typed. */
+    val drafts = java.util.concurrent.CopyOnWriteArraySet<suspend () -> Unit>()
+
+    suspend fun saveDrafts() = withContext(Dispatchers.Main) {
+        for (save in drafts) runCatching { save() }
+    }
+
     fun lock() {
         loop?.cancel()
         syncJob?.cancel()

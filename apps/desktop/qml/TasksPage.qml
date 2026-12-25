@@ -50,6 +50,27 @@ Kirigami.Page {
     Kirigami.ColumnView.maximumWidth: calendarMode ? 1100 : 600
     Kirigami.ColumnView.preferredWidth: calendarMode ? 820 : 460
 
+    // a shopping list keeps its ticked items at the bottom until cleared
+    readonly property bool shopping: scope.startsWith("list:") && isShopping(scope.slice(5))
+    readonly property int ticked: shopping ? tasks.filter(t => t.done).length : 0
+    function isShopping(name) { return (overview.lists || []).some(l => l.name === name && l.shopping) }
+    function setShopping(name, on) {
+        if (!backend.setShoppingList(name, on)) applicationWindow().showPassiveNotification(backend.lastError)
+        refresh()
+    }
+    function clearTicked() {
+        const n = Number(backend.clearTicked(scope.slice(5)))
+        if (n > 0) applicationWindow().showPassiveNotification(n === 1 ? qsTr("1 item moved to the trash") : qsTr("%1 items moved to the trash").arg(n))
+        refresh()
+    }
+    // the sidebar: ordinary lists, then the shopping lists under a heading
+    readonly property var sidebarLists: {
+        const all = (overview.lists || []).map((l, i) => ({ name: l.name, count: l.count, shopping: l.shopping, color: i, heading: false }))
+        const shop = all.filter(l => l.shopping)
+        if (shop.length) shop[0].heading = true
+        return all.filter(l => !l.shopping).concat(shop)
+    }
+
     function refresh() {
         const y = list.contentY
         overview = JSON.parse(backend.taskOverview())
@@ -161,15 +182,24 @@ Kirigami.Page {
                 spacing: 2
                 interactive: contentHeight > height
                 boundsBehavior: Flickable.StopAtBounds
-                model: page.overview.lists
-                delegate: ScopeRow {
+                model: page.sidebarLists
+                // the open list stays in view
+                currentIndex: page.sidebarLists.findIndex(l => "list:" + l.name === page.scope)
+                onCountChanged: Qt.callLater(() => { if (currentIndex >= 0) positionViewAtIndex(currentIndex, ListView.Contain) })
+                onCurrentIndexChanged: Qt.callLater(() => { if (currentIndex >= 0) positionViewAtIndex(currentIndex, ListView.Contain) })
+                Controls.ScrollBar.vertical: Controls.ScrollBar { id: listsBar }
+                delegate: ColumnLayout {
                     required property var modelData
-                    required property int index
-                    scopeKey: "list:" + modelData.name
-                    label: modelData.name
-                    swatch: page.listColors[index % page.listColors.length]
-                    n: modelData.count
-                    listName: modelData.name
+                    width: ListView.view.width - (listsBar.size < 1 ? listsBar.width + 2 : 0)
+                    spacing: 2
+                    SectionLabel { visible: modelData.heading; text: qsTr("Shopping") }
+                    ScopeRow {
+                        scopeKey: "list:" + modelData.name
+                        label: modelData.name
+                        swatch: page.listColors[modelData.color % page.listColors.length]
+                        n: modelData.count
+                        listName: modelData.name
+                    }
                 }
             }
         }
@@ -203,12 +233,21 @@ Kirigami.Page {
                 Controls.Label {
                     Layout.fillWidth: true
                     text: page.scope === "view:today" || page.calendarMode ? new Date().toLocaleDateString(Qt.locale(), "dddd, MMMM d")
+                        : page.shopping ? qsTr("%1 to buy").arg(page.tasks.length - page.ticked)
                         : page.tasks.length === 1 ? qsTr("1 task") : qsTr("%1 tasks").arg(page.tasks.length)
                     color: Ink.textFaint
                     elide: Text.ElideRight
                 }
+                InkButton {
+                    visible: page.ticked > 0
+                    text: qsTr("Clear ticked")
+                    onClicked: page.clearTicked()
+                    Controls.ToolTip.text: qsTr("Move the ticked items to the trash")
+                    Controls.ToolTip.visible: hovered
+                }
                 // List | Calendar
                 Rectangle {
+                    visible: !page.shopping
                     implicitWidth: seg.implicitWidth + 6
                     implicitHeight: seg.implicitHeight + 6
                     radius: Ink.radiusSmall + 1
@@ -246,6 +285,13 @@ Kirigami.Page {
                     Controls.Menu {
                         id: moreMenu
                         Controls.MenuItem { text: qsTr("New list…"); icon.name: "list-add"; onTriggered: { listDialog.mode = "new"; listDialog.target = ""; listDialog.open() } }
+                        Controls.MenuItem {
+                            enabled: page.scope.startsWith("list:")
+                            checkable: true
+                            checked: page.shopping
+                            text: qsTr("Use as a shopping list")
+                            onTriggered: page.setShopping(page.scope.slice(5), !page.shopping)
+                        }
                         Controls.MenuSeparator {}
                         Controls.MenuItem { text: qsTr("Import from OpenTodo…"); icon.name: "document-import"; onTriggered: { importDialog.kind = "opentodo"; importDialog.open() } }
                     }
@@ -279,17 +325,18 @@ Kirigami.Page {
                 }
                 placeholderText: page.calendarMode && calendarLoader.item
                     ? qsTr("Add a task on %1…").arg(new Date(calendarLoader.item.selected + "T12:00:00").toLocaleDateString(Qt.locale(), "ddd, MMM d"))
+                    : page.shopping ? qsTr("Add an item…")
                     : qsTr("Add a task — try “Pay rent tomorrow 5pm !high #home every month”")
                 onAccepted: page.quickAdd()
                 Controls.ToolTip.text: qsTr("Dates: today, tomorrow, fri, next week, in 3 days, dec 29, 1/15 · Times: 5pm, 17:30, noon\nPriority: !1 !2 !3 (or !low !med !high) · Tags: #home · List: ~Bills or ~\"Long name\"\nRepeat: daily, every monday and thursday, every weekday, every 3 days, monthly")
-                Controls.ToolTip.visible: activeFocus && text.length === 0
+                Controls.ToolTip.visible: activeFocus && text.length === 0 && !page.shopping
                 Controls.ToolTip.delay: 600
             }
             Kirigami.SearchField {
                 id: search
                 visible: !page.calendarMode
                 Layout.fillWidth: true
-                placeholderText: qsTr("Search tasks…")
+                placeholderText: page.shopping ? qsTr("Search this list…") : qsTr("Search tasks…")
                 onTextChanged: page.refresh()
             }
             Loader {
@@ -369,8 +416,9 @@ Kirigami.Page {
                     text: search.text ? qsTr("No tasks match")
                         : page.scope === "view:today" ? qsTr("Nothing due today")
                         : page.scope === "view:completed" ? qsTr("Nothing completed yet")
+                        : page.shopping ? qsTr("Nothing to buy")
                         : qsTr("No tasks here")
-                    explanation: search.text || page.scope === "view:completed" ? "" : qsTr("Type a task in the box above and press Enter.")
+                    explanation: search.text || page.scope === "view:completed" ? "" : page.shopping ? qsTr("Type an item in the box above and press Enter.") : qsTr("Type a task in the box above and press Enter.")
                 }
             }
           }
@@ -382,12 +430,14 @@ Kirigami.Page {
     function groupOf(t) {
         if (!t) return ""
         if (t.done) return "done"
+        if (shopping) return "none"
         if (t.overdue) return "overdue"
         if (t.dueToday) return "today"
         if (t.dueText) return "later"
         return "none"
     }
     function groupLabel(g) {
+        if (shopping) return g === "done" ? qsTr("Ticked") : qsTr("To buy")
         return { overdue: qsTr("Overdue"), today: qsTr("Today"), later: qsTr("Upcoming"), none: qsTr("No date"), done: qsTr("Completed") }[g] || ""
     }
     function colorOfList(name) {
@@ -404,7 +454,6 @@ Kirigami.Page {
         property int n: 0
         property string listName: ""
         text: label
-        width: ListView.view ? ListView.view.width : implicitWidth
         selected: page.scope === scopeKey
         count: n > 0 ? String(n) : ""
         onClicked: page.scope = scopeKey
@@ -426,6 +475,12 @@ Kirigami.Page {
         property string name: ""
         function popupFor(n) { name = n; popup() }
         Controls.MenuItem { icon.name: "edit-rename"; text: qsTr("Rename…"); onTriggered: { listDialog.mode = "rename"; listDialog.target = listMenu.name; listDialog.open() } }
+        Controls.MenuItem {
+            checkable: true
+            checked: page.isShopping(listMenu.name)
+            text: qsTr("Use as a shopping list")
+            onTriggered: page.setShopping(listMenu.name, !page.isShopping(listMenu.name))
+        }
         Controls.MenuItem { icon.name: "edit-delete"; text: qsTr("Delete list…"); onTriggered: { deleteListDialog.name = listMenu.name; deleteListDialog.open() } }
     }
 
@@ -435,18 +490,30 @@ Kirigami.Page {
         property string target: ""
         title: mode === "new" ? qsTr("New list") : qsTr("Rename list")
         standardButtons: Kirigami.Dialog.Ok | Kirigami.Dialog.Cancel
-        onOpened: { listName.text = mode === "rename" ? target : ""; listName.selectAll(); listName.forceActiveFocus() }
+        onOpened: { listName.text = mode === "rename" ? target : ""; listName.selectAll(); shopBox.checked = false; listName.forceActiveFocus() }
         onAccepted: {
             const r = mode === "new" ? page.backend.addTaskList(listName.text)
                     : (listName.text.trim() === target ? target : page.backend.renameTaskList(target, listName.text))
+            if (r && mode === "new" && shopBox.checked) page.backend.setShoppingList(r, true)
             if (r) { page.refresh(); page.scope = "list:" + r }
             else applicationWindow().showPassiveNotification(page.backend.lastError)
         }
-        Controls.TextField {
-            id: listName
-            implicitWidth: Kirigami.Units.gridUnit * 16
-            placeholderText: qsTr("List name")
-            onAccepted: listDialog.accept()
+        ColumnLayout {
+            spacing: Kirigami.Units.largeSpacing
+            Controls.TextField {
+                id: listName
+                Layout.fillWidth: true
+                Layout.preferredWidth: Kirigami.Units.gridUnit * 16
+                placeholderText: qsTr("List name")
+                onAccepted: listDialog.accept()
+            }
+            Controls.CheckBox {
+                id: shopBox
+                visible: listDialog.mode === "new"
+                text: qsTr("Shopping list")
+                Controls.ToolTip.text: qsTr("Ticked items stay at the bottom until you clear them, and nothing here shows in All or Completed.")
+                Controls.ToolTip.visible: hovered
+            }
         }
     }
 

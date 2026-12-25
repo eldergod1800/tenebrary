@@ -7,7 +7,7 @@
 //! "every 3 days after completion until 2027-06-30"), the same grammar
 //! OpenTodo stores, so its tasks import without losing their rhythm.
 
-use jiff::civil::{Date, Time, Weekday};
+use jiff::civil::{Date, DateTime, Time, Weekday};
 use jiff::ToSpan;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -39,6 +39,16 @@ pub struct TaskFields {
     /// Completion times of a repeating task's earlier occurrences.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub history: Vec<u64>,
+    /// A repeating task's latest tick, so it can be shown and taken back.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ticked: Option<Ticked>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Ticked {
+    pub at: u64,
+    /// The date that was ticked off.
+    pub due: Due,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -308,16 +318,22 @@ impl TaskFields {
     }
 
     /// Marks the task done. Repeating tasks move to their next occurrence
-    /// instead, recording the completion. `today` is the local date.
-    pub fn complete(&mut self, now_ms: u64, today: Date) -> Completed {
+    /// instead, recording the completion. `now` is the local time.
+    pub fn complete(&mut self, now_ms: u64, now: DateTime) -> Completed {
         if let (Some(rep), Some(due)) = (self.repeat.clone(), self.due.clone()) {
             if let Some(d) = due.date() {
-                let (anchor, after) = if rep.from_completion { (today, today) } else { (d, d.max(today.yesterday().unwrap_or(today)).min(d.max(today))) };
-                // From the due date: skip past occurrences only up to the
-                // first one after the old due date (TickTick behavior: an
-                // overdue daily task moves to the next day after its due
-                // date, not to today).
-                let after = if rep.from_completion { after } else { d };
+                // The next date from now: dates missed meanwhile are skipped.
+                // Late, with today's time still to come: that one is next.
+                let today = now.date();
+                let still_today = d < today && due.time().is_some_and(|t| t > now.time());
+                let (anchor, after) = if rep.from_completion {
+                    (today, today)
+                } else if still_today {
+                    (d, today.yesterday().unwrap_or(today))
+                } else {
+                    (d, d.max(today))
+                };
+                self.ticked = Some(Ticked { at: now_ms, due: due.clone() });
                 // "for N times": this completion was the last one
                 let used_up = rep.count.is_some_and(|c| self.history.len() as u32 + 1 >= c);
                 if let Some(next) = rep.next_after(anchor, after).filter(|_| !used_up) {
@@ -351,7 +367,25 @@ impl TaskFields {
         self.reminders.iter().map(|m| base - m * 60_000).collect()
     }
 
+    /// Whether this open repeating task was ticked on `day` (local date).
+    pub fn ticked_on(&self, day: Date) -> bool {
+        self.is_open()
+            && self.ticked.as_ref().is_some_and(|k| {
+                jiff::Timestamp::from_millisecond(k.at as i64).is_ok_and(|t| t.to_zoned_datetime(jiff::tz::TimeZone::system()).date() == day)
+            })
+    }
+
+    /// Reopens a done task. A repeating one gets the date back that was
+    /// ticked last.
     pub fn reopen(&mut self) {
+        if let Some(k) = self.ticked.take() {
+            if self.is_open() || self.done_ms == Some(k.at) {
+                self.due = Some(k.due);
+                if self.history.last() == Some(&k.at) {
+                    self.history.pop();
+                }
+            }
+        }
         self.status = Status::Open;
         self.done_ms = None;
     }
@@ -951,27 +985,48 @@ mod tests {
         assert_eq!(until.next_after(today(), date(2026, 12, 21)), None);
     }
 
+    fn noon() -> DateTime {
+        today().at(12, 0, 0, 0)
+    }
+
     #[test]
     fn completing() {
         // one-off
         let mut t = TaskFields::default();
-        assert_eq!(t.complete(5, today()), Completed::Done);
+        assert_eq!(t.complete(5, noon()), Completed::Done);
         assert_eq!((t.status, t.done_ms), (Status::Done, Some(5)));
-        // repeating from due date: overdue weekly task moves one step from its due date
+        // repeating from due date: an overdue one skips the dates it missed
         let mut t = TaskFields { due: Some(Due::on(date(2026, 12, 7))), repeat: Some(Repeat::every(Freq::Weekly, 1)), ..Default::default() };
-        assert_eq!(t.complete(9, today()), Completed::Rescheduled(Due::on(date(2026, 12, 14))));
+        assert_eq!(t.complete(9, noon()), Completed::Rescheduled(Due::on(date(2026, 12, 21))));
         assert!(t.is_open() && t.history == [9]);
+        // taken back
+        t.reopen();
+        assert!(t.is_open() && t.history.is_empty() && t.ticked.is_none() && t.due == Some(Due::on(date(2026, 12, 7))));
+        // a late daily one: tomorrow, unless today's time is still to come
+        let daily = |h: Option<i8>| {
+            let d = date(2026, 12, 17);
+            let due = h.map_or(Due::on(d), |h| Due::at(d, Time::new(h, 0, 0, 0).unwrap()));
+            let mut t = TaskFields { due: Some(due), repeat: Some(Repeat::every(Freq::Daily, 1)), ..Default::default() };
+            t.complete(9, noon());
+            t.due.unwrap().date
+        };
+        assert_eq!((daily(None).as_str(), daily(Some(8)).as_str(), daily(Some(20)).as_str()), ("2026-12-21", "2026-12-21", "2026-12-20"));
+        // ticked early: the one after
+        let mut t = TaskFields { due: Some(Due::on(date(2026, 12, 25))), repeat: Some(Repeat::every(Freq::Weekly, 1)), ..Default::default() };
+        assert_eq!(t.complete(9, noon()), Completed::Rescheduled(Due::on(date(2027, 1, 1))));
         // repeating from completion
         let mut r = Repeat::every(Freq::Daily, 3);
         r.from_completion = true;
         let mut t = TaskFields { due: Some(Due::at(date(2026, 12, 1), Time::new(8, 0, 0, 0).unwrap())), repeat: Some(r), ..Default::default() };
-        assert_eq!(t.complete(9, today()), Completed::Rescheduled(Due { date: "2026-12-23".into(), time: Some("08:00".into()) }));
+        assert_eq!(t.complete(9, noon()), Completed::Rescheduled(Due { date: "2026-12-23".into(), time: Some("08:00".into()) }));
         // until reached
         let mut r = Repeat::every(Freq::Daily, 1);
         r.until = Some("2026-12-20".into());
         let mut t = TaskFields { due: Some(Due::on(today())), repeat: Some(r), ..Default::default() };
-        assert_eq!(t.complete(9, today()), Completed::Finished);
+        assert_eq!(t.complete(9, noon()), Completed::Finished);
         assert_eq!(t.status, Status::Done);
+        t.reopen();
+        assert!(t.is_open() && t.history.is_empty() && t.due == Some(Due::on(today())));
     }
 
     #[test]
@@ -1072,8 +1127,8 @@ mod tests {
     fn rule_count_and_quick_add() {
         // "for 2 times": the second completion ends it
         let mut t = TaskFields { due: Some(Due::on(today())), repeat: parse_rule("every day for 2 times"), ..Default::default() };
-        assert!(matches!(t.complete(1, today()), Completed::Rescheduled(_)));
-        assert_eq!(t.complete(2, today()), Completed::Finished);
+        assert!(matches!(t.complete(1, noon()), Completed::Rescheduled(_)));
+        assert_eq!(t.complete(2, noon()), Completed::Finished);
         assert_eq!(t.status, Status::Done);
 
         let q = parse_quick_add("Homelab updates every 1st saturday !2", today());

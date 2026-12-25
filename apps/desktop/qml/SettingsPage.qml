@@ -126,10 +126,25 @@ Kirigami.ScrollablePage {
             Layout.maximumWidth: Kirigami.Units.gridUnit * 30
             wrapMode: Text.Wrap
             color: Ink.textMuted
-            text: qsTr("Reminders come while Tenebrary is running and unlocked. After you log in it tells you it's locked; once you unlock it, it shows any you missed. While it runs in the tray the vault stays unlocked until you lock it.")
+            text: qsTr("Reminders come while Tenebrary is running and unlocked. After you log in it tells you it's locked; once you unlock it, it shows any you missed. While it runs in the tray the vault stays unlocked until you lock it, or until it locks itself (see Vault).")
         }
 
         Kirigami.Separator { Kirigami.FormData.isSection: true; Kirigami.FormData.label: qsTr("Vault") }
+        Controls.ComboBox {
+            Kirigami.FormData.label: qsTr("Lock by itself:")
+            readonly property var minutes: [0, 1, 5, 15, 30, 60, 240]
+            model: [qsTr("Never"), qsTr("After 1 minute"), qsTr("After 5 minutes"), qsTr("After 15 minutes"), qsTr("After 30 minutes"), qsTr("After 1 hour"), qsTr("After 4 hours")]
+            currentIndex: Math.max(0, minutes.indexOf(page.desktop.autoLockMinutes))
+            onActivated: index => page.desktop.autoLockMinutes = minutes[index]
+        }
+        Controls.Label {
+            Layout.fillWidth: true
+            Layout.maximumWidth: Kirigami.Units.gridUnit * 30
+            visible: page.desktop.autoLockMinutes > 0
+            wrapMode: Text.Wrap
+            color: Ink.textMuted
+            text: qsTr("Counted from when you last used Tenebrary. Reminders it already knows about still come while it's locked like this, with their titles; changes from your other devices wait until you unlock. If you lock it yourself, reminders wait too.")
+        }
         Controls.Label {
             Kirigami.FormData.label: qsTr("Location:")
             text: page.backend.vaultPath

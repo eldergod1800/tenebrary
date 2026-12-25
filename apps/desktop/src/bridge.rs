@@ -75,6 +75,10 @@ pub mod qobject {
         #[qinvokable]
         fn join_from_server(self: Pin<&mut Backend>, url: &QString, account: &QString, password: &QString);
 
+        /// The vault is about to lock: save what is being typed.
+        #[qsignal]
+        fn about_to_lock(self: Pin<&mut Backend>);
+
         /// A security-key operation ended. ok=false: message says why.
         #[qsignal]
         fn key_finished(self: Pin<&mut Backend>, ok: bool, message: QString);
@@ -164,6 +168,9 @@ pub mod qobject {
         /// [{id,title,body,at}], oldest first.
         #[qinvokable]
         fn due_reminders(self: &Backend, since_ms: f64, now_ms: f64) -> QString;
+        /// The next two weeks': JSON {items:[{id,title,body,at}], next}.
+        #[qinvokable]
+        fn upcoming_reminders(self: &Backend, after_ms: f64) -> QString;
         /// Reminders up to when (ms) were already shown here; 0 = unknown.
         #[qinvokable]
         fn reminders_seen(self: &Backend) -> f64;
@@ -186,6 +193,11 @@ pub mod qobject {
         fn rename_task_list(self: Pin<&mut Backend>, from: &QString, to: &QString) -> QString;
         #[qinvokable]
         fn delete_task_list(self: Pin<&mut Backend>, name: &QString) -> bool;
+        #[qinvokable]
+        fn set_shopping_list(self: Pin<&mut Backend>, name: &QString, on: bool) -> bool;
+        /// Ticked items of a shopping list go to the trash. How many, or "".
+        #[qinvokable]
+        fn clear_ticked(self: Pin<&mut Backend>, list: &QString) -> QString;
         #[qinvokable]
         fn trash_items(self: &Backend) -> QString;
         /// Creates an item; returns its id.
@@ -409,6 +421,9 @@ impl qobject::Backend {
     }
 
     pub fn lock(mut self: Pin<&mut Self>) {
+        if self.app.is_unlocked() {
+            self.as_mut().about_to_lock();
+        }
         self.as_mut().rust_mut().app.lock();
         self.as_mut().set_unlocked(false);
         self.bump();
@@ -628,6 +643,9 @@ impl qobject::Backend {
     pub fn due_reminders(&self, since_ms: f64, now_ms: f64) -> QString {
         q(&self.app.due_reminders(since_ms as i64, now_ms as i64))
     }
+    pub fn upcoming_reminders(&self, after_ms: f64) -> QString {
+        q(&self.app.upcoming_reminders(after_ms as i64, 14, 500))
+    }
     pub fn about(&self) -> QString {
         q(&pim_app::about::about())
     }
@@ -655,6 +673,14 @@ impl qobject::Backend {
     pub fn delete_task_list(self: Pin<&mut Self>, name: &QString) -> bool {
         let n = s(name);
         self.act(move |a| a.delete_task_list(&n))
+    }
+    pub fn set_shopping_list(self: Pin<&mut Self>, name: &QString, on: bool) -> bool {
+        let n = s(name);
+        self.act(move |a| a.set_shopping_list(&n, on))
+    }
+    pub fn clear_ticked(self: Pin<&mut Self>, list: &QString) -> QString {
+        let l = s(list);
+        self.act_s(move |a| a.clear_ticked(&l).map(|n| n.to_string()))
     }
 
     // ── habits ──

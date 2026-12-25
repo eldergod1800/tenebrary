@@ -25,7 +25,7 @@ use crate::sync::{merge_items, merge_set, Envelope, Record, ENVELOPE_VERSION};
 const VAULT_FILE: &str = "vault.json";
 const HEADER_DIRTY: &str = "sync/header-dirty";
 /// Settings that sync (as string sets).
-const SYNCED_META: [&str; 2] = ["task-lists", "note-folders"];
+const SYNCED_META: [&str; 3] = ["task-lists", "note-folders", "shopping-lists"];
 const DB_FILE: &str = "pim.db";
 const FORMAT: u32 = 1;
 
@@ -385,6 +385,20 @@ impl Vault {
         Ok(out)
     }
 
+    /// Lists used for shopping (see `pim_app::App::list_tasks`).
+    pub fn shopping_lists(&self) -> Result<std::collections::BTreeSet<String>> {
+        Ok(self.meta_get("shopping-lists")?.and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default())
+    }
+
+    pub fn set_shopping_list(&mut self, name: &str, on: bool) -> Result<()> {
+        let mut set = self.shopping_lists()?;
+        let changed = if on { set.insert(name.to_string()) } else { set.remove(name) };
+        if changed {
+            self.meta_set_synced("shopping-lists", &serde_json::to_string(&set)?)?;
+        }
+        Ok(())
+    }
+
     pub fn add_task_list(&mut self, name: &str) -> Result<String> {
         let name = name.trim().to_string();
         if name.is_empty() {
@@ -404,6 +418,10 @@ impl Vault {
         let lists = self.saved_task_lists()?.into_iter().map(|l| if l == from { to.clone() } else { l }).chain([to.clone()]).collect();
         self.save_task_lists(lists)?;
         self.retarget_tasks(from, &to)?;
+        if to != from && self.shopping_lists()?.contains(from) {
+            self.set_shopping_list(from, false)?;
+            self.set_shopping_list(&to, true)?;
+        }
         Ok(to)
     }
 
@@ -411,6 +429,7 @@ impl Vault {
     pub fn delete_task_list(&mut self, name: &str) -> Result<()> {
         let lists = self.saved_task_lists()?.into_iter().filter(|l| l != name).collect();
         self.save_task_lists(lists)?;
+        self.set_shopping_list(name, false)?;
         self.retarget_tasks(name, "")
     }
 
@@ -1310,7 +1329,9 @@ mod tests {
         n.body = RichDoc { blocks: vec![Block::Paragraph { content: vec![Span::plain("milk")] }] };
         a.put(&mut n).unwrap();
         a.add_task_list("Errands").unwrap();
+        a.set_shopping_list("Errands", true).unwrap();
         exchange(&mut a, &mut b);
+        assert!(b.shopping_lists().unwrap().contains("Errands"));
         assert_eq!(b.get(n.id).unwrap().title, "Groceries");
         assert!(b.task_lists().unwrap().iter().any(|l| l.0 == "Errands"));
         // Nothing pending on B: what it received isn't a local change.
@@ -1477,9 +1498,12 @@ mod tests {
         v.put(&mut t).unwrap();
         v.add_task_list("Errands").unwrap();
         assert_eq!(v.task_lists().unwrap(), [("Bills".into(), 1), ("Errands".into(), 0)]);
+        v.set_shopping_list("Bills", true).unwrap();
         v.rename_task_list("Bills", "Money").unwrap();
+        assert_eq!(v.shopping_lists().unwrap().into_iter().collect::<Vec<_>>(), ["Money"], "renamed along");
         assert!(matches!(&v.get(t.id).unwrap().fields, Fields::Task(f) if f.list == "Money"));
         v.delete_task_list("Money").unwrap();
+        assert!(v.shopping_lists().unwrap().is_empty());
         let back = v.get(t.id).unwrap();
         assert!(!back.deleted && matches!(&back.fields, Fields::Task(f) if f.list.is_empty()));
         assert_eq!(v.task_lists().unwrap(), [("Errands".into(), 0)]);

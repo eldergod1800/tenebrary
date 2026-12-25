@@ -29,6 +29,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -79,6 +80,24 @@ fun HabitSheet(id: String, onDismiss: () -> Unit) {
         val cur = h ?: return
         title?.trim()?.let { if (it.isNotEmpty() && it != cur.str("title")) patch(JSONObject().put("title", it)) }
         note?.let { if (it != cur.str("noteToday")) habitAct(id, "", "note", it) }
+    }
+
+    DisposableEffect(id) {
+        val draft: suspend () -> Unit = {
+            val cur = h
+            val new = title?.trim().orEmpty()
+            if (cur != null && new.isNotEmpty() && new != cur.str("title")) {
+                io { Pim.core.updateHabit(id, JSONObject().put("title", new).toString()) }
+                Pim.changed()
+            }
+            val n = note
+            if (cur != null && n != null && n != cur.str("noteToday")) {
+                io { Pim.core.habitCheck(id, "", "note", n) }
+                Pim.changed()
+            }
+        }
+        Pim.drafts.add(draft)
+        onDispose { Pim.drafts.remove(draft) }
     }
 
     ModalBottomSheet(onDismissRequest = { saveText(); onDismiss() }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {

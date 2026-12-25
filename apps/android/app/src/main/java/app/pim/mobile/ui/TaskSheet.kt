@@ -24,6 +24,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -88,6 +89,18 @@ fun TaskSheet(id: String, onDismiss: () -> Unit) {
         if (new.isNotEmpty() && new != cur.str("title")) patch(JSONObject().put("title", new))
     }
 
+    DisposableEffect(id) {
+        val draft: suspend () -> Unit = {
+            val new = title?.trim().orEmpty()
+            if (new.isNotEmpty() && new != t?.str("title")) {
+                io { Pim.core.updateTask(id, JSONObject().put("title", new).toString()) }
+                Pim.changed()
+            }
+        }
+        Pim.drafts.add(draft)
+        onDispose { Pim.drafts.remove(draft) }
+    }
+
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(onDismissRequest = { saveTitle(); onDismiss() }, sheetState = sheet) {
         val task = t
@@ -118,6 +131,17 @@ fun TaskSheet(id: String, onDismiss: () -> Unit) {
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                     keyboardActions = KeyboardActions(onDone = { saveTitle() }),
                 )
+            }
+            if (task.optBoolean("tickedToday")) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Ticked today. This is the next one.", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                    TextButton(onClick = {
+                        co.launch {
+                            runCatching { io { Pim.core.setTaskDone(id, false) } }.onFailure { Pim.notices.value = it.reason() }
+                            Pim.changed()
+                        }
+                    }) { Text("Undo") }
+                }
             }
             if (task.str("parentTitle").isNotEmpty()) {
                 Text("Subtask of “${task.str("parentTitle")}”", style = MaterialTheme.typography.bodySmall)

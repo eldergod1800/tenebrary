@@ -170,8 +170,11 @@ fun EditorScreen(id: String, onClose: () -> Unit, onSignIn: () -> Unit) {
         delay(800)
         save()
     }
+    val draft: suspend () -> Unit = remember(id) { { save() } }
     DisposableEffect(id) {
+        Pim.drafts.add(draft)
         onDispose {
+            Pim.drafts.remove(draft)
             // Last save outlives the screen.
             val t = title
             val p = payload()

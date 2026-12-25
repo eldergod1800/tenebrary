@@ -63,6 +63,8 @@ ColumnLayout {
     onTitleChanged: markDirty()
     Component.onCompleted: load()
     Component.onDestruction: save()
+    // by the time the page closes, the vault is locked
+    Connections { target: editor.backend; function onAboutToLock() { editor.save() } }
 
     Timer {
         id: saveTimer

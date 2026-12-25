@@ -80,6 +80,7 @@ Kirigami.Page {
     Component.onDestruction: saveText()
     Connections {
         target: page.backend
+        function onAboutToLock() { page.saveText() }
         function onRevisionChanged() { reloadTimer.restart() }
     }
     Timer { id: reloadTimer; interval: 250; onTriggered: page.reload() }

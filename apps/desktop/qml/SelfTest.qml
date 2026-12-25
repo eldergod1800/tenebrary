@@ -864,13 +864,116 @@ QtObject {
             case 59:
                 t.shot("59-about")
                 break
-            case 60:
+            case 60: {
+                t.app.showSection("task")
+                const tp = t.app.pageStack.get(0)
+                for (const n of ["Groceries", "Household", "Computer"]) {
+                    t.backend.addTaskList(n)
+                    t.backend.setShoppingList(n, true)
+                }
+                tp.scope = "list:Groceries"
+                for (const x of ["Sun dried tomatoes", "Eggs", "Milk", "Bread"]) t.backend.quickAddTask(x, tp.scope)
+                t.backend.quickAddTask("Paper towels ~Household", "view:today")
+                tp.refresh()
+                t.check(tp.shopping && tp.tasks.length === 4 && tp.tasks.every(x => !x.dueText), "shopping list takes items as typed")
+                tp.toggleDone(tp.tasks[1])
+                t.check(tp.tasks.length === 4 && tp.tasks[3].title === "Eggs" && tp.ticked === 1, "ticked item stays, at the bottom")
+                t.check(tp.sidebarLists.filter(l => l.heading).length === 1 && tp.sidebarLists.find(l => l.heading).name === "Computer", "one Shopping heading")
+                t.check(!JSON.parse(t.backend.listTasks("view:all", "")).some(x => x.title === "Milk"), "not in All")
+                break
+            }
+            case 61: {
+                t.shot("60-shopping")
+                t.shotLight("60-shopping-light")
+                const tp = t.app.pageStack.get(0)
+                tp.toggleDone(tp.tasks[3])
+                t.check(tp.ticked === 0 && tp.tasks.length === 4, "tapped again: back on the list")
+                tp.toggleDone(tp.tasks[0])
+                tp.clearTicked()
+                t.check(tp.tasks.length === 3 && tp.ticked === 0, "ticked items cleared")
+                tp.setShopping("Groceries", false)
+                t.check(!tp.shopping && tp.tasks.length === 3, "an ordinary list again")
+                break
+            }
+            case 62: {
+                // a ticked repeat stays in Today, crossed out
+                const tp = t.app.pageStack.get(0)
+                tp.scope = "view:today"
+                const id = t.backend.quickAddTask("Change furnace filter every month", tp.scope)
+                tp.refresh()
+                tp.toggleDone(tp.tasks.find(x => x.id === id))
+                const k = tp.tasks[tp.tasks.length - 1]
+                t.check(k.id === id && k.done && k.dueText.indexOf("Next: ") === 0, "ticked repeat stays in Today: " + k.dueText)
+                break
+            }
+            case 63: {
+                t.shot("62-ticked-repeat")
+                const tp = t.app.pageStack.get(0)
+                const k = tp.tasks[tp.tasks.length - 1]
+                tp.toggleDone(k)
+                const again = tp.tasks.find(x => x.id === k.id)
+                t.check(again && !again.done && again.dueToday, "ticked by mistake: the date is back")
+                // locks by itself; the last words typed are kept
+                t.app.showSection("note")
+                t.lockNote = t.backend.createItem("note", "Half typed")
+                t.app.showSection("note", t.lockNote)
+                const at = new Date(Date.now() + 3 * 86400000)
+                t.lockTask = t.backend.quickAddTask("Dentist", "view:inbox")
+                t.backend.updateTask(t.lockTask, JSON.stringify({ due: { date: t.isoDay(3), time: "09:00" }, reminders: [0] }))
+                break
+            }
+            case 64: {
+                const ed = t.findEditor(t.app.pageStack.currentItem)
+                t.check(ed && ed.itemId === t.lockNote, "note open")
+                ed.textArea.insert(0, "Last words")
+                const d = t.app.desktopControl
+                d.autoLockMinutes = 5
+                d.pretendIdle(4 * 60000)
+                t.waits = 0
+                break
+            }
+            case 65:
+                // the check runs every 5 s
+                if (t.waits++ < 12) { t.step--; break }
+                t.check(t.backend.unlocked, "4 of 5 minutes: still open")
+                t.app.desktopControl.pretendIdle(61000)
+                // typed just before it locks
+                t.findEditor(t.app.pageStack.currentItem).textArea.insert(0, "Very ")
+                t.waits = 0
+                break
+            case 66: {
+                if (t.backend.unlocked && t.waits++ < 14) { t.step--; break }
+                t.check(!t.backend.unlocked, "5 minutes unused: locked")
+                t.check((t.app.lockedPlan || []).some(r => r.id === t.lockTask && r.title === "Dentist"), "its reminders are kept")
+                break
+            }
+            case 67: {
+                t.check(t.backend.unlock("new password 2"), "unlock after auto-lock")
+                t.check(t.backend.loadItem(t.lockNote).indexOf("Very Last words") >= 0, "last words saved before locking")
+                t.app.startReminders()
+                t.check(t.app.lockedPlan === null, "kept reminders dropped once unlocked")
+                t.app.desktopControl.pretendIdle(0)
+                t.check(t.backend.unlocked, "unlocking starts the count again")
+                // by hand: no reminders kept
+                t.backend.lock()
+                t.check(t.app.lockedPlan === null, "locked by hand keeps nothing")
+                t.backend.unlock("new password 2")
+                t.app.showSection("settings")
+                break
+            }
+            case 68:
+                t.shot("66-settings-lock")
+                t.app.desktopControl.autoLockMinutes = 0
+                break
+            case 69:
                 t.log("DONE failures=" + t.failures)
                 Qt.exit(t.failures === 0 ? 0 : 1)
             }
         }
     }
     property var lastSync: null
+    property string lockNote: ""
+    property string lockTask: ""
     property bool hadAutostart: false
     property int waits: 0
     property Connections syncWatch: Connections {

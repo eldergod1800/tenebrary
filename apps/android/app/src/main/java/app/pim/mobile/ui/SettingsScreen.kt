@@ -2,6 +2,7 @@ package app.pim.mobile.ui
 
 import android.text.format.DateUtils
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -13,6 +14,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -31,6 +34,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.fragment.app.FragmentActivity
+import app.pim.mobile.AutoLock
 import app.pim.mobile.Biometric
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -126,10 +130,11 @@ fun SettingsScreen(modifier: Modifier, onAbout: () -> Unit) {
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Security", style = MaterialTheme.typography.titleMedium)
-                Text("Tenebrary locks itself 5 minutes after you leave it. Reminders for the next two weeks still arrive while it's locked.", style = MaterialTheme.typography.bodySmall)
+                AutoLockSetting()
+                Text("Reminders for the next two weeks still arrive while it's locked.", style = MaterialTheme.typography.bodySmall)
                 FingerprintSetting()
                 if (info.str("kind") == "server") LockedRemindersSetting()
-                OutlinedButton(onClick = { Pim.lock() }) { Text("Lock now") }
+                OutlinedButton(onClick = { co.launch { Pim.saveDrafts(); Pim.lock() } }) { Text("Lock now") }
             }
         }
         Card(onClick = onAbout, Modifier.fillMaxWidth()) {
@@ -139,6 +144,30 @@ fun SettingsScreen(modifier: Modifier, onAbout: () -> Unit) {
             }
         }
         Text("Rich formatting, tables and pictures are edited on the desktop.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+/** How long after leaving the app the vault locks. */
+@Composable
+private fun AutoLockSetting() {
+    val ctx = LocalContext.current.applicationContext
+    var minutes by remember { mutableStateOf(AutoLock.minutes(ctx)) }
+    var open by remember { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text("Lock after I leave the app", Modifier.weight(1f))
+        Box {
+            TextButton(onClick = { open = true }) { Text(AutoLock.label(minutes)) }
+            DropdownMenu(open, { open = false }) {
+                for (m in AutoLock.choices) DropdownMenuItem(text = { Text(AutoLock.label(m)) }, onClick = {
+                    AutoLock.set(ctx, m)
+                    minutes = m
+                    open = false
+                })
+            }
+        }
+    }
+    if (minutes == AutoLock.NEVER) {
+        Text("Anyone holding your unlocked phone can open Tenebrary. It still locks when Android closes the app or the phone restarts.", style = MaterialTheme.typography.bodySmall)
     }
 }
 

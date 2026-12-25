@@ -70,6 +70,8 @@ Kirigami.ApplicationWindow {
 
     Connections {
         target: backend
+        // fields that save when left: leave the one being typed in
+        function onAboutToLock() { if (root.activeFocusItem) root.contentItem.forceActiveFocus() }
         function onUnlockedChanged() {
             // Set explicitly: Kirigami assigns drawerOpen itself, which
             // breaks a binding, so the sidebar could stay after a lock.
@@ -114,6 +116,7 @@ Kirigami.ApplicationWindow {
         onShowRequested: root.showWindow()
         onQuickMemoRequested: root.quickMemo()
         onLockRequested: backend.lock()
+        onAutoLockRequested: root.autoLock()
         onQuitRequested: Qt.quit()
     }
     readonly property var desktopControl: desktop
@@ -166,6 +169,17 @@ Kirigami.ApplicationWindow {
     property bool remindersReady: false
     property real remindersSince: 0
     property real remindersSaved: 0
+    // Locked by itself (not by the user): the reminders known at that moment
+    // stay in memory, so they still come. Locking by hand stops them.
+    property var lockedPlan: null
+    function autoLock() {
+        if (!backend.unlocked) return
+        const from = remindersReady ? remindersSince : Date.now()
+        const plan = JSON.parse(backend.upcomingReminders(from)).items
+        remindersSince = from
+        backend.lock()
+        lockedPlan = plan
+    }
     function afterUnlock() {
         if (!backend.unlocked) return
         if (memoAfterUnlock) { memoAfterUnlock = false; quickMemoWin.present() }
@@ -179,7 +193,9 @@ Kirigami.ApplicationWindow {
         reminderWait.stop()
         if (!backend.unlocked || remindersReady) return
         const now = Date.now(), seen = backend.remindersSeen()
-        remindersSince = seen > 0 && seen <= now ? seen : now - 60000
+        const shown = lockedPlan ? remindersSince : 0 // while it was locked
+        lockedPlan = null
+        remindersSince = Math.max(shown, seen > 0 && seen <= now ? seen : now - 60000)
         remindersSaved = 0
         remindersReady = true
     }
@@ -205,19 +221,21 @@ Kirigami.ApplicationWindow {
     Timer {
         interval: 20000
         repeat: true
-        running: backend.unlocked && root.remindersReady
+        running: backend.unlocked ? root.remindersReady : root.lockedPlan !== null
         triggeredOnStart: true
         onTriggered: {
             const now = Date.now()
             // the self-test must never pop up notifications on the real desktop
             if (root.selfTesting) return
-            const due = JSON.parse(backend.dueReminders(root.remindersSince, now))
+            const due = backend.unlocked ? JSON.parse(backend.dueReminders(root.remindersSince, now))
+                : root.lockedPlan.filter(r => r.at > root.remindersSince && r.at <= now)
             for (const n of root.reminderNotices(due, now))
                 // They stay on screen until closed or clicked.
                 // No notification service: leave the time where it is and
                 // try them all again next round.
                 if (!notifier.notify(n.title, n.body, n.key, true)) return
             root.remindersSince = now
+            if (!backend.unlocked) return
             if (due.length > 0 || now - root.remindersSaved > 300000) {
                 backend.setRemindersSeen(now)
                 root.remindersSaved = now
