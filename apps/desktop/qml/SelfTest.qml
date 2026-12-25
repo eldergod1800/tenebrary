@@ -965,11 +965,60 @@ QtObject {
                 t.shot("66-settings-lock")
                 t.app.desktopControl.autoLockMinutes = 0
                 break
-            case 69:
+            case 69: {
+                // web clipper: off, turned on, a clip, a wrong code
+                const sp = t.app.pageStack.currentItem
+                t.check(!sp.clipper.enabled && !sp.clipper.running, "web clipper is off at first")
+                t.backend.clipperEnable(true)
+                sp.newClipCode()
+                t.clipCode = sp.clipCode
+                t.check(sp.clipper.running && t.clipCode.length === 39, "web clipper on, with a pairing code " + sp.clipper.error)
+                t.sendClip("clip-selftest-0001", "Clipped page", t.clipCode)
+                t.sendClip("clip-selftest-0002", "Wrong code", "AAAA-BBBB")
+                break
+            }
+            case 70:
+                if (t.clipAnswers.length < 2 && t.waits++ < 20) { t.step--; break }
+                t.check(t.clipAnswers.some(a => a === "Clipped page 200") && t.clipAnswers.some(a => a === "Wrong code 401"), "clip saved, wrong code refused: " + t.clipAnswers)
+                t.check(JSON.parse(t.backend.listNotes("Web clips", "")).length === 1, "the clip is a note in its folder")
+                t.shot("70-settings-clipper")
+                t.shotLight("70-settings-clipper-light")
+                t.backend.lock()
+                t.clipAnswers = []; t.waits = 0
+                t.sendClip("clip-selftest-0003", "While locked", t.clipCode)
+                t.sendClip("clip-selftest-0003", "While locked", t.clipCode)
+                break
+            case 71:
+                if (t.clipAnswers.length < 2 && t.waits++ < 20) { t.step--; break }
+                t.check(t.clipAnswers.every(a => a === "While locked 202"), "locked: the clip waits: " + t.clipAnswers)
+                t.backend.unlock("new password 2")
+                t.waits = 0
+                break
+            case 72: {
+                const clips = JSON.parse(t.backend.listNotes("Web clips", ""))
+                if (clips.length < 2 && t.waits++ < 10) { t.step--; break }
+                t.check(clips.length === 2, "saved once after unlocking: " + clips.length)
+                t.app.showSection("note", clips.find(c => c.title === "Clipped page").id)
+                t.backend.clipperEnable(false)
+                t.check(!JSON.parse(t.backend.clipperInfo()).running, "web clipper off again")
+                break
+            }
+            case 73:
+                t.shot("73-clipped-note")
                 t.log("DONE failures=" + t.failures)
                 Qt.exit(t.failures === 0 ? 0 : 1)
             }
         }
+    }
+    property string clipCode: ""
+    property var clipAnswers: []
+    function sendClip(id, title, code) {
+        const x = new XMLHttpRequest()
+        x.onreadystatechange = () => { if (x.readyState === XMLHttpRequest.DONE) t.clipAnswers = t.clipAnswers.concat([title + " " + x.status]) }
+        x.open("POST", "http://127.0.0.1:" + JSON.parse(backend.clipperInfo()).port + "/v1/clip")
+        x.setRequestHeader("Authorization", "Bearer " + code)
+        x.send(JSON.stringify({ id: id, title: title, url: "https://example.com/trip", folder: "Web clips", tags: ["web"], comment: "For Saturday",
+            html: "<h2>Packing</h2><p>Bring <strong>water</strong> and a <a href=\"https://example.com/map\">map</a>.</p><ul><li>Tent</li><li>Stove</li></ul>" }))
     }
     property var lastSync: null
     property string lockNote: ""

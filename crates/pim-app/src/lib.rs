@@ -17,6 +17,8 @@ use uuid::Uuid;
 
 pub mod about;
 mod blocks;
+#[cfg(feature = "clipper")]
+pub mod clipper;
 pub mod reminders;
 pub mod sync;
 
@@ -420,8 +422,9 @@ impl App {
         if shop {
             // open ones as they were added, then the last ticked first
             list.sort_by_key(|i| match &i.fields {
-                Fields::Task(t) if !t.is_open() => (true, u64::MAX - t.done_ms.unwrap_or(0)),
-                _ => (false, i.created.millis),
+                Fields::Task(t) if !t.is_open() => (true, u64::MAX - t.done_ms.unwrap_or(0), i.id),
+                // ids are made in order, for two added at the same moment
+                _ => (false, i.created.millis, i.id),
             });
         } else if scope == "view:completed" {
             list.sort_by_key(|i| std::cmp::Reverse(match &i.fields { Fields::Task(t) => t.done_ms.unwrap_or(0), _ => 0 }));

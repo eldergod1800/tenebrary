@@ -49,6 +49,24 @@ pub mod qobject {
         #[qsignal]
         fn sync_finished(self: Pin<&mut Backend>, ok: bool, message: QString, conflicts: i32);
 
+        /// A web clip arrived while the vault is locked.
+        #[qsignal]
+        fn clip_waiting(self: Pin<&mut Backend>);
+        /// Web clipper: listen again if it was turned on before.
+        #[qinvokable]
+        fn clipper_start(self: Pin<&mut Backend>);
+        /// JSON {enabled, paired, running, port, error}.
+        #[qinvokable]
+        fn clipper_info(self: &Backend) -> QString;
+        #[qinvokable]
+        fn clipper_enable(self: Pin<&mut Backend>, on: bool);
+        /// Makes a new pairing code and returns it (it's not kept).
+        #[qinvokable]
+        fn clipper_new_code(self: Pin<&mut Backend>) -> QString;
+        /// Stores clips that came while locked; returns how many.
+        #[qinvokable]
+        fn save_waiting_clips(self: Pin<&mut Backend>) -> i32;
+
         /// JSON {configured, kind ("server"|"folder"), url, account, lastOk
         /// (ms), lastMessage, lastError, needsSignIn, pending}.
         #[qinvokable]
@@ -306,6 +324,7 @@ pub struct BackendRust {
     sync_busy: bool,
     /// The vault and everything the screens ask of it (shared with Android).
     pub(crate) app: App,
+    pub(crate) clips: crate::clipping::Clips,
 }
 
 impl Default for BackendRust {
@@ -323,6 +342,7 @@ impl Default for BackendRust {
             key_busy: false,
             sync_busy: false,
             app: App::new(dir, ram),
+            clips: Default::default(),
         }
     }
 }

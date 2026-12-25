@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/pim-core", "crates/pim-sync", "crates/pim-app", "crates/pim-ffi", "crates/pim-server", "apps/desktop"]
 
 [workspace.package]
-version = "0.2.10"
+version = "0.2.11"
 edition = "2021"
 license = "GPL-3.0-or-later"
 rust-version = "1.80"

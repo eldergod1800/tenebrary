@@ -18,8 +18,12 @@ Kirigami.ScrollablePage {
     property var sync: ({ configured: false })
     function refreshSync() { sync = JSON.parse(backend.syncInfo()) }
     readonly property bool syncToFolder: /^(\/|~\/)/.test(syncUrl.text.trim())
-    Component.onCompleted: { refreshKeys(); refreshSync() }
-    onVisibleChanged: if (visible) { refreshKeys(); refreshSync() }
+    property var clipper: ({ enabled: false })
+    property string clipCode: "" // shown once, right after it's made
+    function refreshClipper() { clipper = JSON.parse(backend.clipperInfo()) }
+    function newClipCode() { clipCode = backend.clipperNewCode(); refreshClipper() }
+    Component.onCompleted: { refreshKeys(); refreshSync(); refreshClipper() }
+    onVisibleChanged: if (visible) { refreshKeys(); refreshSync(); refreshClipper() } else clipCode = ""
 
     function ago(ms) {
         if (!ms) return qsTr("never")
@@ -127,6 +131,62 @@ Kirigami.ScrollablePage {
             wrapMode: Text.Wrap
             color: Ink.textMuted
             text: qsTr("Reminders come while Tenebrary is running and unlocked. After you log in it tells you it's locked; once you unlock it, it shows any you missed. While it runs in the tray the vault stays unlocked until you lock it, or until it locks itself (see Vault).")
+        }
+
+        Kirigami.Separator { Kirigami.FormData.isSection: true; Kirigami.FormData.label: qsTr("Web clipper") }
+        Controls.CheckBox {
+            text: qsTr("Let my browser send clips to Tenebrary")
+            checked: page.clipper.enabled
+            onToggled: {
+                page.backend.clipperEnable(checked)
+                page.refreshClipper()
+                if (page.clipper.enabled && !page.clipper.paired) page.newClipCode()
+                if (!page.clipper.enabled) page.clipCode = ""
+                checked = Qt.binding(() => page.clipper.enabled)
+            }
+        }
+        RowLayout {
+            Kirigami.FormData.label: qsTr("Pairing code:")
+            visible: page.clipper.enabled
+            Layout.fillWidth: true
+            Controls.TextField {
+                id: clipCodeField
+                visible: page.clipCode !== ""
+                Layout.fillWidth: true
+                Layout.minimumWidth: Kirigami.Units.gridUnit * 20
+                readOnly: true
+                font.family: "monospace"
+                text: page.clipCode
+            }
+            Controls.Button {
+                visible: page.clipCode !== ""
+                text: qsTr("Copy")
+                icon.name: "edit-copy"
+                onClicked: { clipCodeField.selectAll(); clipCodeField.copy(); clipCodeField.deselect() }
+            }
+            Controls.Button {
+                visible: page.clipCode === ""
+                text: qsTr("Make a new code")
+                onClicked: page.newClipCode()
+            }
+        }
+        Controls.Label {
+            Layout.fillWidth: true
+            Layout.maximumWidth: Kirigami.Units.gridUnit * 30
+            wrapMode: Text.Wrap
+            color: Ink.textMuted
+            text: page.clipCode !== ""
+                  ? qsTr("Paste this into the options of the Tenebrary Clipper extension now: it's shown only once. Codes made earlier no longer work.")
+                  : page.clipper.enabled
+                    ? qsTr("The extension can only add clips; it can't read anything here. A new code replaces the old one.")
+                    : qsTr("Save web pages as notes with the Tenebrary Clipper extension. Only programs on this computer that have the pairing code can add clips, and none can read your notes this way.")
+        }
+        Kirigami.InlineMessage {
+            Layout.fillWidth: true
+            Layout.maximumWidth: Kirigami.Units.gridUnit * 30
+            type: Kirigami.MessageType.Error
+            visible: (page.clipper.error || "") !== ""
+            text: page.clipper.error || ""
         }
 
         Kirigami.Separator { Kirigami.FormData.isSection: true; Kirigami.FormData.label: qsTr("Vault") }

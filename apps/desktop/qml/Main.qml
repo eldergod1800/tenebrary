@@ -71,6 +71,10 @@ Kirigami.ApplicationWindow {
     Connections {
         target: backend
         // fields that save when left: leave the one being typed in
+        function onClipWaiting() {
+            if (!root.selfTesting)
+                notifier.notify(qsTr("A web clip is waiting"), qsTr("Unlock Tenebrary to save it. It's lost if you quit first."), "clip", true)
+        }
         function onAboutToLock() { if (root.activeFocusItem) root.contentItem.forceActiveFocus() }
         function onUnlockedChanged() {
             // Set explicitly: Kirigami assigns drawerOpen itself, which
@@ -93,6 +97,7 @@ Kirigami.ApplicationWindow {
     // icon or a notification brings the window back.
     readonly property bool startHidden: Qt.application.arguments.indexOf("--background") >= 0
     visible: !startHidden
+    Component.onCompleted: if (!selfTesting) backend.clipperStart()
     onClosing: close => {
         if (!selfTesting && desktop.keepRunning && desktop.trayShown) {
             close.accepted = false
@@ -160,7 +165,7 @@ Kirigami.ApplicationWindow {
         id: notifier
         onActivated: key => {
             root.showWindow()
-            if (!backend.unlocked || key === "show" || key === "unlock") return
+            if (!backend.unlocked || key === "show" || key === "unlock" || key === "clip") return
             if (key === "missed") root.showSection("task")
             else if (key.startsWith("habit:")) root.showSection("habit", key.slice(6))
             else root.showSection("task", key)
@@ -183,6 +188,9 @@ Kirigami.ApplicationWindow {
     function afterUnlock() {
         if (!backend.unlocked) return
         if (memoAfterUnlock) { memoAfterUnlock = false; quickMemoWin.present() }
+        notifier.withdraw("clip")
+        const clips = backend.saveWaitingClips()
+        if (clips > 0) root.showPassiveNotification(clips === 1 ? qsTr("Saved 1 web clip") : qsTr("Saved %1 web clips").arg(clips))
         // Sync first, so tasks already done on another device don't come
         // up as missed. Offline or slow: go ahead after 15 s.
         autoSync(true)

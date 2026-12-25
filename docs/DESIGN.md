@@ -277,6 +277,19 @@ Metadata hardening (later): pad blob sizes to buckets; batch uploads.
 - **A record that can't be read** is set aside, reported, and tried again once
   a day and after an update. The rest syncs.
 
+### Web clips
+
+The browser extension (`apps/clipper`) sends clips to the desktop app over HTTP
+on 127.0.0.1, off by default. HTTP, because a sandboxed browser can't start a
+native helper. It is write-only: a clip can be added, nothing can be read.
+Every request needs a pairing code (160 random bits, stored as a hash), web
+page origins and foreign `Host` names are refused, and no CORS header is ever
+sent. Another program running as the same user could copy the code from the
+browser's profile; it could then add notes, not read any. Clip content is
+untrusted: size and nesting are limited before parsing, only text formatting
+survives, links lead to the web only, pictures must be raster images. Clips
+that arrive while the vault is locked wait in memory, never on disk.
+
 ### Reminders on a locked phone
 
 A phone can't sync while its vault is locked, so a reminder changed elsewhere

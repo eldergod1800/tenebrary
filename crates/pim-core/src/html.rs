@@ -788,6 +788,23 @@ pub fn from_html(html: &str, opts: &HtmlOptions, default_font: Option<&str>) -> 
     RichDoc { blocks }
 }
 
+/// How deeply the elements of a page are nested (counted without recursion).
+pub fn depth(html: &str) -> usize {
+    use ego_tree::iter::Edge;
+    let doc = Html::parse_document(html);
+    let (mut now, mut max) = (0usize, 0usize);
+    for e in doc.tree.root().traverse() {
+        match e {
+            Edge::Open(_) => {
+                now += 1;
+                max = max.max(now);
+            }
+            Edge::Close(_) => now -= 1,
+        }
+    }
+    max
+}
+
 fn strip_font(blocks: &mut [Block], df: &str) {
     let fix = |i: &mut Inline| {
         for s in i.iter_mut() {

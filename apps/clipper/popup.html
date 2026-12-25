@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Tenebrary Clipper</title><link rel="stylesheet" href="style.css">
+<style>body { width: 340px; padding: 6px 16px 14px; }</style></head>
+<body>
+<form id="form">
+  <label>Title <input type="text" id="title" autocomplete="off"></label>
+  <label>Save
+    <select id="mode">
+      <option value="article">Article</option>
+      <option value="selection">Selection</option>
+      <option value="page">Whole page</option>
+      <option value="link">Link only</option>
+    </select></label>
+  <label class="check" id="picturesRow"><input type="checkbox" id="pictures"> Include pictures</label>
+  <label>Folder <input type="text" id="folder" autocomplete="off" placeholder="No folder"></label>
+  <label>Tags, separated by commas <input type="text" id="tags" autocomplete="off"></label>
+  <label>Your note <textarea id="comment"></textarea></label>
+  <div class="row"><button type="button" class="quiet" id="options">Options</button><button id="save">Save</button></div>
+</form>
+<p class="msg" id="msg" role="status"></p>
+<script type="module" src="popup.js"></script>
+</body></html>

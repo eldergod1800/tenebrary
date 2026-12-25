@@ -1,6 +1,7 @@
 //! pim-core: everything in pim that must behave the same on every platform.
 //! See `docs/DESIGN.md`.
 
+pub mod clip;
 pub mod crypto;
 pub mod error;
 pub mod export;
