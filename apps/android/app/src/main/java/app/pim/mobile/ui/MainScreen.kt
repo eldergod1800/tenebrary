@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.StickyNote2
 import androidx.compose.material.icons.outlined.AutoStories
 import androidx.compose.material.icons.outlined.CheckCircle
@@ -17,7 +16,6 @@ import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Loop
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.NavigationBar
@@ -26,7 +24,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -41,7 +38,6 @@ import app.pim.mobile.Pim
 
 enum class Tab(val label: String) { Todos("To-dos"), Notes("Notes"), Memos("Memos"), Habits("Habits"), Journal("Journal") }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MainScreen() {
     var tab by rememberSaveable { mutableStateOf(Tab.Todos) }
@@ -73,22 +69,12 @@ fun MainScreen() {
     }
     if (about) {
         BackHandler { about = false }
-        Scaffold(topBar = {
-            TopAppBar(
-                title = { Text("About") },
-                navigationIcon = { IconButton(onClick = { about = false }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
-            )
-        }) { pad -> AboutScreen(Modifier.padding(pad)) }
+        Scaffold(topBar = { BandBar("About", onBack = { about = false }) }) { pad -> AboutScreen(Modifier.padding(pad)) }
         return
     }
     if (settings) {
         BackHandler { settings = false }
-        Scaffold(topBar = {
-            TopAppBar(
-                title = { Text("Settings") },
-                navigationIcon = { IconButton(onClick = { settings = false }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
-            )
-        }) { pad -> SettingsScreen(Modifier.padding(pad), onAbout = { about = true }) }
+        Scaffold(topBar = { BandBar("Settings", onBack = { settings = false }) }) { pad -> SettingsScreen(Modifier.padding(pad), onAbout = { about = true }) }
         return
     }
 
@@ -96,13 +82,10 @@ fun MainScreen() {
         snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
             Column {
-                TopAppBar(
-                    title = { Text(tab.label) },
-                    actions = {
-                        if (syncing) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                        IconButton(onClick = { settings = true }) { Icon(Icons.Outlined.Settings, "Settings") }
-                    },
-                )
+                BandBar(tab.label) {
+                    if (syncing) CircularProgressIndicator(Modifier.size(18.dp), color = LocalInk.current.bandText, strokeWidth = 2.dp)
+                    IconButton(onClick = { settings = true }) { Icon(Icons.Outlined.Settings, "Settings") }
+                }
                 SyncBanner(onSignIn = { settings = true })
             }
         },
