@@ -24,13 +24,47 @@ async function read(tab, mode) {
   return page;
 }
 
+/** A link clip's text: the whole address, to see and to open. */
+function address(url) {
+  if (!/^(https?|mailto):/i.test(url)) return "";
+  const u = url.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  return `<p><a href="${u}">${u}</a></p>`;
+}
+
+/** Runs in the page: the words of the link to `url`, or "". */
+function linkWords(url) {
+  const words = a => (a.innerText || "").trim() || a.getAttribute("aria-label") || a.title || a.querySelector("img[alt]")?.alt || "";
+  const all = [...document.querySelectorAll("a[href], area[href]")].filter(a => a.href === url);
+  // the one just clicked if the page says so; else the most telling one
+  const clicked = all.find(a => a === document.activeElement);
+  const found = (clicked && words(clicked)) || all.map(words).sort((a, b) => b.length - a.length)[0] || "";
+  return String(found).replace(/\s+/g, " ").trim().slice(0, 500);
+}
+
+/** "How to bake bread – example.com", or only the site. */
+async function linkTitle(tab, info) {
+  let site = "", words = info.selectionText || "";
+  try { site = new URL(info.linkUrl).hostname.replace(/^www\./, ""); } catch { /* no site */ }
+  if (!words) {
+    try {
+      const [r] = await chrome.scripting.executeScript({ target: { tabId: tab.id, frameIds: [info.frameId || 0] }, func: linkWords, args: [info.linkUrl] });
+      words = r.result || "";
+    } catch { /* a page or frame that can't be read: the site will do */ }
+  }
+  words = words.replace(/\s+/g, " ").trim();
+  if (/^(https?:\/\/|www\.)\S*$/i.test(words) || words.toLowerCase() === site) words = ""; // an address isn't a title
+  if (words.length > 150) words = words.slice(0, 149).trimEnd() + "…";
+  return [words, site].filter(Boolean).join(" – ") || info.linkUrl.replace(/^mailto:/i, "").split("?")[0];
+}
+
 /** want: {mode, title?, comment?, folder?, tags?, pictures?} */
 async function clip(tab, want) {
   const set = await settings();
   const mode = want.mode || set.mode;
   const id = crypto.randomUUID();
   let page = { title: tab.title || "", url: tab.url || "", html: "", pictures: [] };
-  if (mode !== "link") {
+  if (mode === "link") page.html = address(page.url);
+  else {
     page = await read(tab, mode);
     if (!page.html) throw new ClipError(mode === "selection" ? "Nothing is selected." : "There's no text on this page.");
   }
@@ -95,8 +129,8 @@ chrome.runtime.onInstalled.addListener(({ reason }) => {
   if (reason === "install") chrome.runtime.openOptionsPage();
 });
 
-chrome.contextMenus.onClicked.addListener((info, tab) => {
-  if (info.menuItemId === "link") runAndTell({ id: tab.id, url: info.linkUrl, title: info.selectionText || info.linkUrl }, { mode: "link" });
+chrome.contextMenus.onClicked.addListener(async (info, tab) => {
+  if (info.menuItemId === "link") runAndTell({ id: tab.id, url: info.linkUrl, title: await linkTitle(tab, info) }, { mode: "link" });
   else runAndTell(tab, info.menuItemId === "selection" ? { mode: "selection" } : {});
 });
 

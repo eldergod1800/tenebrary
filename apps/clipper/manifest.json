@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Tenebrary Clipper",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Save web pages, selections and links as notes in Tenebrary on this computer. Nothing is sent anywhere else.",
   "minimum_chrome_version": "120",
   "icons": { "16": "icons/16.png", "32": "icons/32.png", "48": "icons/48.png", "128": "icons/128.png" },
@@ -16,8 +16,8 @@
   "host_permissions": ["http://127.0.0.1/*"],
   "optional_host_permissions": ["*://*/*"],
   "commands": {
-    "_execute_action": { "suggested_key": { "default": "Alt+Shift+T" }, "description": "Open the clipper" },
-    "save": { "suggested_key": { "default": "Alt+Shift+S" }, "description": "Save the selection, or else the article" }
+    "_execute_action": { "suggested_key": { "default": "Alt+Shift+X" }, "description": "Open the clipper" },
+    "save": { "suggested_key": { "default": "Alt+Shift+C" }, "description": "Save the selection, or else the article" }
   },
   "content_security_policy": {
     "extension_pages": "script-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'"

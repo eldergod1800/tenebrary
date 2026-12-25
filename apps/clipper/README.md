@@ -15,8 +15,8 @@ Chrome, Brave, Edge). Firefox isn't supported yet.
 
 ## Use
 
-- The toolbar button (Alt+Shift+T): choose what to save, a folder, tags, a note.
-- Alt+Shift+S: saves the selection, or else the article, right away.
+- The toolbar button (Alt+Shift+X): choose what to save, a folder, tags, a note.
+- Alt+Shift+C: saves the selection, or else the article, right away.
 - Right-click a page, a selection or a link.
 
 If Tenebrary is locked, clips wait in its memory until you unlock it.
