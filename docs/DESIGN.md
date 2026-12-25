@@ -293,6 +293,15 @@ Metadata hardening (later): pad blob sizes to buckets; batch uploads.
   deletion does, on every device.
 - **A record that can't be read** is set aside, reported, and tried again once
   a day and after an update. The rest syncs.
+- **Tidying up** (since 0.2.19): after 200 or more new records a device removes
+  the superfluous ones from its **own** log: those for which a later record in
+  the same log includes every edit (or is the same). It decides from the log as
+  read back from the target, not from memory. No device has to be waited for:
+  one that was away reads the later record, which says everything the removed
+  one did. The last record always stays, a record that can't be read stays, and
+  numbers aren't used again. So a log holds about one record per item its
+  device ever changed. In a folder target, `removed` lists the removed numbers,
+  as any other gap means "still on its way". Attachments aren't removed yet.
 
 ### Web clips
 
@@ -336,7 +345,8 @@ The original long-term design:
   cursor → decrypt → `automerge.apply_changes` → the merged state is
   deterministic on every device.
 - Compaction: a device periodically writes an encrypted **snapshot** of an item
-  and marks the older change blobs as superseded.
+  and marks the older change blobs as superseded. (Whole versions, as used now, are
+  tidied more simply, see above.)
 - Backends implement one small trait (`put`, `get`, `list_since`, `delete`), so
   pim-server, WebDAV, S3 and a plain folder all carry the same blobs.
 - pim-server adds things dumb storage can't: push notifications to devices, accounts and quotas

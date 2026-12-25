@@ -11,6 +11,7 @@
 //! GET  /v1/devices                      ["<uuid>", …]
 //! GET  /v1/log/{device}?after=N&limit=M {records: [{seq, data (base64)}]}
 //! PUT  /v1/log/{device}/{seq}           201, or 409 if the number is taken
+//! POST /v1/log/{device}/remove          {seqs: [N, …]}, never the last one
 //! HEAD|GET|PUT /v1/blobs/{name}
 //! PUT  /v1/reminders                    the sealed reminder plan (replaced)
 //! POST /v1/reminders/token              → {token}, a plan token: good only for
@@ -53,6 +54,7 @@ pub fn router(store: Store) -> Router {
         .route("/v1/reminders/token", post(new_plan_token).delete(drop_plan_token))
         .route("/v1/log/{device}", get(read_log))
         .route("/v1/log/{device}/{seq}", put(append))
+        .route("/v1/log/{device}/remove", post(remove_records))
         .route("/v1/blobs/{name}", get(get_blob).head(head_blob).put(put_blob))
         .layer(DefaultBodyLimit::max(MAX_BODY))
         .with_state(store)
@@ -355,6 +357,19 @@ async fn append(State(s): State<Store>, Current(a, epoch): Current, Path((device
     match s.append(a.id, device, seq, &body, epoch)? {
         Some(true) => Ok(StatusCode::CREATED),
         Some(false) => Ok(StatusCode::CONFLICT),
+        None => Err(password_changed()),
+    }
+}
+
+#[derive(Deserialize)]
+struct RemoveBody {
+    seqs: Vec<u64>,
+}
+
+async fn remove_records(State(s): State<Store>, Current(a, epoch): Current, Path(device): Path<Uuid>, Json(b): Json<RemoveBody>) -> ApiResult<StatusCode> {
+    match s.remove_records(a.id, device, &b.seqs, epoch)? {
+        Some(true) => Ok(StatusCode::NO_CONTENT),
+        Some(false) => Err(bad("the last record can't be removed")),
         None => Err(password_changed()),
     }
 }

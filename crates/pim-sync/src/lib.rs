@@ -5,7 +5,8 @@
 //! ```text
 //! header                 the vault header (wrapped master key + key slots),
 //!                        so a new device can sign in with the password
-//! log/<device>/<seq>     each device's records, append-only, numbered 1, 2, …
+//! log/<device>/<seq>     each device's records, numbered 1, 2, …; the device
+//!                        itself removes superfluous ones (see [`tidy`])
 //! blobs/<name>           attachments, named by a keyed hash
 //! ```
 //!
@@ -17,10 +18,12 @@
 mod folder;
 #[cfg(feature = "http")]
 mod http;
+mod tidy;
 
 pub use folder::FolderTarget;
 #[cfg(feature = "http")]
 pub use http::HttpTarget;
+pub use tidy::tidy;
 
 use pim_core::model::BlobRef;
 use pim_core::rotate::Rotation;
@@ -75,6 +78,12 @@ pub trait Target {
     /// Writes record `seq` for `device`. Must fail with [`Error::Exists`]
     /// if that number is taken, never overwrite.
     fn append(&self, device: Uuid, seq: u64, bytes: &[u8]) -> Result<()>;
+    /// Removes records from `device`'s log; the numbers aren't used again.
+    /// Must refuse the last one. `false`: can't do that (an older server). An
+    /// empty list asks whether it can.
+    fn remove_records(&self, _device: Uuid, _seqs: &[u64]) -> Result<bool> {
+        Ok(false)
+    }
     fn has_blob(&self, name: &str) -> Result<bool>;
     fn put_blob(&self, name: &str, bytes: &[u8]) -> Result<()>;
     fn get_blob(&self, name: &str) -> Result<Option<Vec<u8>>>;
@@ -135,6 +144,8 @@ pub struct Report {
     pub header_rejected: bool,
     /// Records on the target that this device can't read. The rest syncs.
     pub unreadable: usize,
+    /// Superfluous records of this device removed from the target.
+    pub tidied: usize,
     /// How far this device has read each device's log, its own included.
     pub seen: Seen,
 }
@@ -304,6 +315,7 @@ pub fn sync(vault: &mut Vault, target: &dyn Target) -> Result<Report> {
         target.put_header(&vault.header_bytes()?)?;
         vault.header_uploaded()?;
     }
+    report.tidied = tidy::if_due(vault, target);
     Ok(report)
 }
 
@@ -356,8 +368,13 @@ fn pull(vault: &mut Vault, target: &dyn Target, report: &mut Report) -> Result<(
         let mut still = Vec::new();
         for (device, seq) in std::mem::take(&mut unread.records) {
             let page = target.read_log(device, seq - 1, 1)?;
-            match page.first().filter(|(s, _)| *s == seq).and_then(|(_, b)| open(vault, device, b)) {
-                Some(env) => logs.push([env].into()),
+            match page.first() {
+                // Its device replaced it by a later record and removed it.
+                Some((s, _)) if *s > seq => {}
+                Some((_, b)) => match open(vault, device, b) {
+                    Some(env) => logs.push([env].into()),
+                    None => still.push((device, seq)),
+                },
                 None => still.push((device, seq)),
             }
         }

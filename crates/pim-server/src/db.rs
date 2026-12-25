@@ -516,6 +516,39 @@ impl Store {
         Ok(Some(n == 1))
     }
 
+    /// Removes records a device replaced by later ones, all or none. `false`:
+    /// the last one was among them; it keeps the numbering, so it has to stay.
+    /// `None`: `epoch` isn't the vault's current master key (any more).
+    pub fn remove_records(&self, account: i64, device: Uuid, seqs: &[u64], epoch: u32) -> DbResult<Option<bool>> {
+        let mut c = self.conn();
+        let tx = c.transaction()?;
+        if stored_epoch(&tx, account)?.unwrap_or(0) != epoch {
+            return Ok(None);
+        }
+        let Some(top) = seqs.iter().max() else { return Ok(Some(true)) };
+        let device = device.to_string();
+        let last: i64 = tx.query_row("SELECT coalesce(max(seq), 0) FROM records WHERE account = ?1 AND device = ?2", params![account, device], |r| r.get(0))?;
+        if *top >= last as u64 {
+            return Ok(Some(false));
+        }
+        {
+            let mut stmt = tx.prepare("DELETE FROM records WHERE account = ?1 AND device = ?2 AND seq = ?3")?;
+            for s in seqs {
+                stmt.execute(params![account, device, *s as i64])?;
+            }
+        }
+        tx.commit()?;
+        // Give the space back once most of the file is empty (over 1 MiB).
+        let pages = |what: &str| c.query_row(&format!("PRAGMA {what}"), [], |r| r.get::<_, i64>(0));
+        let (free, all) = (pages("freelist_count")?, pages("page_count")?);
+        if free > 256 && free * 2 > all {
+            if let Err(e) = c.execute_batch("PRAGMA temp_store = MEMORY; VACUUM; PRAGMA wal_checkpoint(TRUNCATE);") {
+                eprintln!("couldn't give back the removed records' space: {e}");
+            }
+        }
+        Ok(Some(true))
+    }
+
     // ── attachments ──
 
     fn blob_path(&self, account: i64, name: &str) -> PathBuf {

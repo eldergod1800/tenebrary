@@ -224,6 +224,10 @@ impl Target for Cut<'_> {
         self.step()?;
         self.inner.append(d, s, b)
     }
+    fn remove_records(&self, d: Uuid, s: &[u64]) -> Result<bool> {
+        self.step()?;
+        self.inner.remove_records(d, s)
+    }
     fn has_blob(&self, n: &str) -> Result<bool> {
         self.step()?;
         self.inner.has_blob(n)
@@ -698,6 +702,10 @@ fn random_run(seed: u64) {
                 round(d, &target, &pw).unwrap();
             }
         }
+        // Whenever, also with changes unsent or an answer lost.
+        if rnd(3) == 0 {
+            tidy(&devs[rnd(devs.len())], &target).unwrap();
+        }
     }
     for _ in 0..4 {
         for d in &mut devs {
@@ -718,6 +726,134 @@ fn random_run(seed: u64) {
         same(&contents(d), &first);
         assert_eq!(d.task_lists().unwrap(), lists, "seed {seed}");
     }
+    // After a last tidying, a new device still gets exactly the same.
+    for d in &devs {
+        tidy(d, &target).unwrap();
+        assert_eq!(tidy(d, &target).unwrap(), Some(0), "seed {seed}: nothing left to do");
+    }
+    let dir = tmp("devN");
+    join(&dir, &target).unwrap();
+    let mut d = Vault::open(&dir, &pw).unwrap();
+    sync(&mut d, &target).unwrap();
+    same(&contents(&d), &first);
+    assert_eq!(d.task_lists().unwrap(), lists, "seed {seed}");
+}
+
+fn log_len(t: &FolderTarget, v: &Vault) -> usize {
+    t.read_log(v.device_id(), 0, 100_000).unwrap().len()
+}
+
+#[test]
+fn tidying_keeps_the_newest_and_everyone_catches_up() {
+    let target = FolderTarget::new(tmp("target")).unwrap();
+    let mut a = first_device(&target);
+    let (id, gone) = (new_note(&mut a, "v0"), new_note(&mut a, "deleted later"));
+    sync(&mut a, &target).unwrap();
+    let mut away = join_device(&target);
+    sync(&mut away, &target).unwrap();
+    for i in 1..=30 {
+        edit(&mut a, id, &format!("v{i}"));
+        a.add_task_list(&format!("list {i}")).unwrap();
+        sync(&mut a, &target).unwrap();
+    }
+    a.purge(gone).unwrap();
+    let last = new_note(&mut a, "the last one");
+    sync(&mut a, &target).unwrap();
+    // The one that was away changed something meanwhile, too.
+    let other = new_note(&mut away, "written while away");
+    let mut t = away.get(id).unwrap();
+    t.tags = vec!["away".into()];
+    away.put(&mut t).unwrap();
+
+    let before = log_len(&target, &a);
+    let removed = tidy(&a, &target).unwrap().unwrap();
+    assert_eq!(log_len(&target, &a), before - removed);
+    assert_eq!(log_len(&target, &a), 4, "the note, the lists, the deletion, the last note");
+
+    let r = sync(&mut away, &target).unwrap();
+    assert_eq!((r.received, r.conflicts, r.unreadable), (4, 0, 0), "{r:?}");
+    let mut fresh = join_device(&target);
+    for d in [&mut a, &mut away, &mut fresh] {
+        sync(d, &target).unwrap();
+    }
+    assert_eq!((title(&away, id).as_str(), title(&away, gone).as_str(), title(&away, last).as_str()), ("v30", "(gone)", "the last one"));
+    assert_eq!(a.get(id).unwrap().tags, ["away"], "and its own change arrived");
+    assert_eq!(title(&fresh, other), "written while away");
+    assert_eq!(contents(&a), contents(&away));
+    assert_eq!(contents(&a), contents(&fresh));
+    // Numbering goes on, and a new password still works.
+    edit(&mut a, id, "v31");
+    assert_eq!(sync(&mut a, &target).unwrap().sent, 1);
+    new_password(&mut a, &target, NEW).unwrap().apply(&mut a).unwrap();
+    assert_eq!(title(&a, id), "v31");
+    assert!(target.remove_records(a.device_id(), &[u64::MAX]).is_err(), "never the last one");
+}
+
+#[test]
+fn it_tidies_by_itself_and_failing_changes_nothing() {
+    let target = FolderTarget::new(tmp("target")).unwrap();
+    let mut a = first_device(&target);
+    let id = new_note(&mut a, "v0");
+    let mut tidied = 0;
+    for i in 1..=230 {
+        edit(&mut a, id, &format!("v{i}"));
+        let r = sync(&mut a, &target).unwrap();
+        tidied += r.tidied;
+    }
+    assert!(tidied >= 190, "{tidied}");
+    assert!(log_len(&target, &a) < 40);
+    for i in 0..10 {
+        edit(&mut a, id, &format!("w{i}"));
+        sync(&mut a, &target).unwrap();
+    }
+    let before = contents(&a);
+    for left in 0..3 {
+        let _ = tidy(&a, &Cut { inner: &target, left: left.into(), lose_answer: false });
+        let mut n = join_device(&target);
+        sync(&mut n, &target).unwrap();
+        assert_eq!(contents(&n), before, "cut off after {left}");
+    }
+    // An older server can't: nothing happens, and syncing goes on.
+    assert_eq!(tidy(&a, &Lossy(&target, false.into())).unwrap(), None);
+}
+
+#[test]
+fn a_record_that_could_not_be_read_and_was_replaced_is_forgotten() {
+    let target = FolderTarget::new(tmp("target")).unwrap();
+    let mut a = first_device(&target);
+    let id = new_note(&mut a, "v1");
+    sync(&mut a, &target).unwrap();
+    // damaged on the target for B, but not when A looks
+    let file = walk(&target_root(&target)).into_iter().find(|p| p.ends_with(format!("{}/{:020}", a.device_id(), 1))).unwrap();
+    let good = std::fs::read(&file).unwrap();
+    std::fs::write(&file, b"junk").unwrap();
+    let mut b = join_device(&target);
+    assert_eq!(sync(&mut b, &target).unwrap().unreadable, 1);
+    edit(&mut a, id, "v2");
+    sync(&mut a, &target).unwrap();
+    assert_eq!(tidy(&a, &target).unwrap(), Some(0), "what can't be read stays");
+    std::fs::write(&file, good).unwrap();
+    assert_eq!(tidy(&a, &target).unwrap(), Some(1));
+    let k = format!("{}/unread", target.id());
+    b.set_sync_state(&k, &b.sync_state(&k).unwrap().unwrap().replace(env!("CARGO_PKG_VERSION"), "older")).unwrap();
+    assert_eq!(sync(&mut b, &target).unwrap().unreadable, 0);
+    assert_eq!(title(&b, id), "v2");
+}
+
+#[test]
+fn a_folder_still_waits_for_records_on_their_way() {
+    let target = FolderTarget::new(tmp("target")).unwrap();
+    let d = Uuid::now_v7();
+    for s in [1, 2, 3, 4, 6] {
+        target.append(d, s, b"x").unwrap();
+    }
+    let seqs = |after| target.read_log(d, after, 10).unwrap().into_iter().map(|r| r.0).collect::<Vec<_>>();
+    target.remove_records(d, &[1, 3]).unwrap();
+    assert_eq!(seqs(0), [2, 4], "5 hasn't arrived");
+    target.append(d, 5, b"x").unwrap();
+    assert_eq!(seqs(0), [2, 4, 5, 6]);
+    target.remove_records(d, &[2, 4]).unwrap();
+    assert_eq!((seqs(0), seqs(2)), (vec![5, 6], vec![5, 6]));
 }
 
 #[test]

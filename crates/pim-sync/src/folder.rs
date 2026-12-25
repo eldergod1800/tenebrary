@@ -51,6 +51,13 @@ impl FolderTarget {
         }
     }
 
+    /// Which records of a log were removed on purpose: `removed`, one range
+    /// `first-last` per line.
+    fn removed(&self, device: Uuid) -> Result<Vec<(u64, u64)>> {
+        let text = read_opt(&self.logs().join(device.to_string()).join("removed"))?.unwrap_or_default();
+        Ok(String::from_utf8_lossy(&text).lines().filter_map(|l| l.split_once('-')).filter_map(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?))).collect())
+    }
+
     /// The highest record number of every device.
     fn heads(&self) -> Result<crate::Seen> {
         let mut out = crate::Seen::new();
@@ -131,14 +138,52 @@ impl Target for FolderTarget {
         };
         seqs.sort_unstable();
         let mut out = Vec::new();
-        // Stop at a gap: a record still being written shows up next round.
-        for (expect, s) in (after + 1..).zip(seqs.into_iter().take(limit)) {
-            if s != expect {
+        // Looked up after listing: a removal is noted before it happens.
+        let removed = self.removed(device)?;
+        let mut expect = after + 1;
+        for s in seqs {
+            while let Some((_, last)) = removed.iter().find(|(a, b)| expect < s && (*a..=*b).contains(&expect)) {
+                expect = last + 1;
+            }
+            // Stop at any other gap: a record still on its way (a slow
+            // share, a synced folder) shows up next round.
+            if expect < s || out.len() >= limit {
                 break;
             }
-            out.push((s, std::fs::read(dir.join(format!("{s:020}")))?));
+            match read_opt(&dir.join(format!("{s:020}")))? {
+                Some(bytes) => out.push((s, bytes)),
+                None if self.removed(device)?.iter().any(|(a, b)| (*a..=*b).contains(&s)) => {}
+                None => break,
+            }
+            expect = expect.max(s + 1);
         }
         Ok(out)
+    }
+
+    fn remove_records(&self, device: Uuid, seqs: &[u64]) -> Result<bool> {
+        let dir = self.logs().join(device.to_string());
+        let Some(top) = seqs.iter().max() else { return Ok(true) };
+        if self.heads()?.get(&device).is_none_or(|last| top >= last) {
+            return Err(Error::Target("the last record can't be removed".into()));
+        }
+        let mut all: Vec<(u64, u64)> = self.removed(device)?.into_iter().chain(seqs.iter().map(|s| (*s, *s))).collect();
+        all.sort_unstable();
+        let mut ranges: Vec<(u64, u64)> = Vec::new();
+        for (a, b) in all {
+            match ranges.last_mut() {
+                Some(r) if a <= r.1 + 1 => r.1 = r.1.max(b),
+                _ => ranges.push((a, b)),
+            }
+        }
+        let text: String = ranges.iter().map(|(a, b)| format!("{a}-{b}\n")).collect();
+        write_atomic(&dir.join("removed"), text.as_bytes(), false)?;
+        for s in seqs {
+            match std::fs::remove_file(dir.join(format!("{s:020}"))) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+                _ => {}
+            }
+        }
+        Ok(true)
     }
 
     fn append(&self, device: Uuid, seq: u64, bytes: &[u8]) -> Result<()> {

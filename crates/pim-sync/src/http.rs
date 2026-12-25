@@ -309,6 +309,23 @@ impl Target for HttpTarget {
         }
     }
 
+    fn remove_records(&self, device: Uuid, seqs: &[u64]) -> Result<bool> {
+        let body = serde_json::json!({ "seqs": seqs }).to_string();
+        let mut res = self
+            .agent
+            .post(&self.url(&format!("/v1/log/{device}/remove")))
+            .header("Authorization", &self.bearer()?)
+            .header(EPOCH, &self.epoch())
+            .header("Content-Type", "application/json")
+            .send(body.as_bytes())
+            .map_err(net)?;
+        // An older server knows no such request.
+        if matches!(res.status().as_u16(), 404 | 405) {
+            return Ok(false);
+        }
+        self.expect_ok(&mut res).map(|()| true)
+    }
+
     fn has_blob(&self, name: &str) -> Result<bool> {
         let res = self.agent.head(&self.url(&format!("/v1/blobs/{name}"))).header("Authorization", &self.bearer()?).header(EPOCH, &self.epoch()).call().map_err(net)?;
         match res.status().as_u16() {

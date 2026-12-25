@@ -196,3 +196,49 @@ fn reminders_reach_a_locked_phone() {
     assert!(sync::is_signed_out(&sync::plan_fetch(&access, &new).unwrap_err()));
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn tidying_through_the_server() {
+    let (url, store, _) = start_server();
+    let invite = store.invite("me").unwrap();
+    let mut a = Vault::create_with_kdf(tmp("a"), PW, KdfParams::insecure_for_tests()).unwrap();
+    let ta = HttpTarget::new(&url, "me").unwrap();
+    ta.register(&invite, PW).unwrap();
+    connect(&mut a, &ta).unwrap();
+    let mut n = Item::new(Section::Note, "v0");
+    a.put(&mut n).unwrap();
+    sync(&mut a, &ta).unwrap();
+    let tb = HttpTarget::new(&url, "me").unwrap();
+    tb.sign_in(PW).unwrap();
+    let dir_b = tmp("b");
+    join(&dir_b, &tb).unwrap();
+    let mut b = Vault::open(&dir_b, PW).unwrap();
+    sync(&mut b, &tb).unwrap();
+    for i in 1..=20 {
+        n.title = format!("v{i}");
+        a.put(&mut n).unwrap();
+        sync(&mut a, &ta).unwrap();
+    }
+    assert_eq!(pim_sync::tidy(&a, &ta).unwrap(), Some(20));
+    assert_eq!(store.accounts().unwrap()[0].records, 1);
+    let r = sync(&mut b, &tb).unwrap();
+    assert_eq!((r.received, r.conflicts), (1, 0), "{r:?}");
+    assert_eq!(b.get(n.id).unwrap().title, "v20");
+
+    // Never the last one, all or none, and only when signed in.
+    let id = store.session(&ta.token().unwrap()).unwrap().unwrap();
+    n.title = "v21".into();
+    a.put(&mut n).unwrap();
+    sync(&mut a, &ta).unwrap();
+    assert!(ta.remove_records(a.device_id(), &[21, 22]).is_err());
+    assert_eq!(store.remove_records(id, a.device_id(), &[21], 7).unwrap(), None, "for another key");
+    assert_eq!(store.accounts().unwrap()[0].records, 2);
+    assert!(HttpTarget::with_token(&url, "me", &"0".repeat(64)).unwrap().remove_records(a.device_id(), &[21]).is_err());
+
+    // A new password compares how far each log was read: still works.
+    let new_pw = "the-new-vault-passphrase-7";
+    pim_sync::tidy(&a, &ta).unwrap();
+    change_password(&mut a, &ta, new_pw, Some(HttpTarget::new_auth(new_pw).unwrap())).unwrap().apply(&mut a).unwrap();
+    assert_eq!(sync(&mut a, &ta).unwrap().sent, 0);
+    assert_eq!(a.get(n.id).unwrap().title, "v21");
+}
