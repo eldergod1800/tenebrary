@@ -1103,6 +1103,45 @@ QtObject {
                 const dp = t.app.pageStack.get(1)
                 t.check(dp.d.noYear && !dp.d.since && dp.d.dateText === "March 3", "a birthday without a year")
                 t.shot("76-date-no-year")
+                t.app.showSection("note")
+                t.backend.addFolder("Diary")
+                t.moveIds = ["December 20, 2024", "Rough day 12/21/2024 9:15 PM", "Snowed in"].map(x => {
+                    const id = t.backend.createItem("note", x)
+                    t.backend.setFolder(id, "Diary")
+                    return id
+                })
+                break
+            }
+            case 77: {
+                const np = t.app.pageStack.get(0)
+                np.folder = "Diary"
+                np.open(t.moveIds[0])
+                np.openMove("Diary")
+                break
+            }
+            case 78: {
+                const dl = t.app.pageStack.get(0).moveDialog
+                t.check(dl.notes.length === 3 && dl.notes.filter(n => n.from === "title").length === 2, "notes to move, with their days: " + dl.notes.map(n => n.date + " " + n.from))
+                dl.pickShown(true)
+                t.check(dl.count === 3, "select all")
+                dl.toggle(t.moveIds[2])
+                t.check(dl.count === 2, "leave one out")
+                t.shot("78-move-to-journal")
+                t.shotLight("78-move-to-journal-light")
+                dl.move()
+                break
+            }
+            case 79: {
+                const np = t.app.pageStack.get(0)
+                t.check(np.notes.length === 1 && np.currentId === "" && t.backend.sectionOf(t.moveIds[0]) === "journal", "two moved; the open one is closed")
+                t.check(np.canUndoMove && np.undoMove() === 2 && np.notes.length === 3, "undo puts them back")
+                t.check(np.moveToJournal(t.moveIds.slice(0, 2)) === 2, "moved again")
+                t.app.openLink("pim://note/" + t.moveIds[0])
+                break
+            }
+            case 80: {
+                t.check(t.app.section === "journal", "an old link to a moved note opens the journal")
+                t.shot("80-moved")
                 t.log("DONE failures=" + t.failures)
                 Qt.exit(t.failures === 0 ? 0 : 1)
             }
@@ -1111,6 +1150,7 @@ QtObject {
     }
     property string clipCode: ""
     property string dateId: ""
+    property var moveIds: []
     property var clipAnswers: []
     function sendClip(id, title, code) {
         const x = new XMLHttpRequest()

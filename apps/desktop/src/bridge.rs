@@ -314,6 +314,23 @@ pub mod qobject {
         #[qinvokable]
         fn parse_journal_date(self: &Backend, text: &QString) -> QString;
 
+        // ── notes → journal ──
+        /// Notes in a folder ("*": all; subfolders too if asked) with the day each
+        /// would get: [{id,title,preview,folder,date,dateText,from}]
+        #[qinvokable]
+        fn journal_candidates(self: &Backend, folder: &QString, subfolders: bool, query: &QString) -> QString;
+        /// ids: JSON array. Returns how many were moved, or -1.
+        #[qinvokable]
+        fn move_to_journal(self: Pin<&mut Backend>, ids: &QString) -> i32;
+        /// Puts the last moved ones back. Returns how many, or -1.
+        #[qinvokable]
+        fn undo_move_to_journal(self: Pin<&mut Backend>) -> i32;
+        #[qinvokable]
+        fn can_undo_move(self: &Backend) -> bool;
+        /// The section an item is in now ("" if gone): a link may be older.
+        #[qinvokable]
+        fn section_of(self: &Backend, id: &QString) -> QString;
+
         // ── Important dates ──
         /// {"all","soon","birthday","anniversary","death","event"}
         #[qinvokable]
@@ -734,6 +751,25 @@ impl qobject::Backend {
     pub fn update_habit(self: Pin<&mut Self>, id: &QString, patch: &QString) -> bool {
         let (i, p) = (s(id), s(patch));
         self.act(move |a| a.update_habit(&i, &p))
+    }
+
+    // ── notes → journal ──
+
+    pub fn journal_candidates(&self, folder: &QString, subfolders: bool, query: &QString) -> QString {
+        q(&self.app.journal_candidates(&s(folder), subfolders, &s(query)))
+    }
+    pub fn move_to_journal(self: Pin<&mut Self>, ids: &QString) -> i32 {
+        let i = s(ids);
+        self.act_s(move |a| a.move_to_journal(&i).map(|n| n.to_string())).to_string().parse().unwrap_or(-1)
+    }
+    pub fn undo_move_to_journal(self: Pin<&mut Self>) -> i32 {
+        self.act_s(|a| a.undo_move_to_journal().map(|n| n.to_string())).to_string().parse().unwrap_or(-1)
+    }
+    pub fn can_undo_move(&self) -> bool {
+        self.app.can_undo_move()
+    }
+    pub fn section_of(&self, id: &QString) -> QString {
+        q(&self.app.section_of(&s(id)))
     }
 
     // ── important dates ──

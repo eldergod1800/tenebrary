@@ -22,6 +22,7 @@ pub mod clipper;
 mod dates;
 pub mod reminders;
 pub mod sync;
+mod to_journal;
 
 /// A message for the user.
 pub type Res<T> = Result<T, String>;
@@ -60,11 +61,13 @@ pub struct App {
     /// the app's private cache on Android); wiped on lock.
     cache_base: PathBuf,
     pub(crate) vault: Option<Vault>,
+    /// The last notes moved to the journal, to undo it. Gone on lock.
+    moved: Vec<to_journal::Moved>,
 }
 
 impl App {
     pub fn new(dir: impl Into<PathBuf>, cache_base: impl Into<PathBuf>) -> App {
-        App { dir: dir.into(), cache_base: cache_base.into(), vault: None }
+        App { dir: dir.into(), cache_base: cache_base.into(), vault: None, moved: Vec::new() }
     }
 
     pub fn dir(&self) -> &Path {
@@ -131,6 +134,7 @@ impl App {
     }
 
     pub fn lock(&mut self) {
+        self.moved.clear();
         if let Some(v) = self.vault.take() {
             let _ = std::fs::remove_dir_all(self.image_cache_of(&v));
         }

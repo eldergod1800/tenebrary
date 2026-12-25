@@ -31,6 +31,7 @@ fn main() {
         "qml/JournalPage.qml",
         "qml/JournalEntryPage.qml",
         "qml/DatesPage.qml",
+        "qml/MoveToJournalDialog.qml",
         "qml/DateDetailPage.qml",
         "qml/NavItem.qml",
         "qml/SectionLabel.qml",

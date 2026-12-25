@@ -1,5 +1,5 @@
 package app.pim.mobile
 
 object BuildConfigInfo {
-    const val VERSION = "0.2.17"
+    const val VERSION = "0.2.18"
 }

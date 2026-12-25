@@ -26,9 +26,10 @@ Kirigami.ApplicationWindow {
 
     // Pages ask the window to open links, so cross-section links work anywhere.
     function openLink(href) {
-        const m = /^pim:\/\/(note|memo|task|habit|journal)\/([0-9a-f-]{36})$/.exec(href)
+        const m = /^pim:\/\/(note|memo|task|habit|journal|date)\/([0-9a-f-]{36})$/.exec(href)
         if (m) {
-            showSection(m[1], m[2])
+            // it may have moved since the link was made
+            showSection(backend.sectionOf(m[2]) || m[1], m[2])
         } else if (/^(https?|mailto):/.test(href)) {
             Qt.openUrlExternally(href)
         }

@@ -153,6 +153,100 @@ pub fn parse_day(text: &str, today: Date) -> Option<Date> {
     None
 }
 
+/// A day found in a note's title or text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Found {
+    pub date: Date,
+    pub time: Option<jiff::civil::Time>,
+    /// The year was written too.
+    pub year: bool,
+    /// Nothing but the day (and weekday, time) was written.
+    pub alone: bool,
+}
+
+/// Finds a written day in a line: "Dec 20, 2025", "20 December 2025",
+/// "2025-12-20", "12/20/2025", "Saturday 12/20/25 9:15 PM – rough day".
+/// `written`: the day the note was made. It fills in a missing year and
+/// settles whether 3/4 is in March or April. Days after today don't count.
+pub fn find_day(line: &str, written: Date, today: Date) -> Option<Found> {
+    let words: Vec<String> = line
+        .split(|c: char| c.is_whitespace() || c == ',')
+        .map(|w| w.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase())
+        .filter(|w| !w.is_empty())
+        .collect();
+    let month = |s: &str| -> Option<i8> {
+        const M: [&str; 12] =
+            ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
+        M.iter().position(|m| *m == s || m.get(..3) == Some(s) || (s == "sept" && *m == "september")).map(|i| i as i8 + 1)
+    };
+    let day = |s: &str| -> Option<i8> {
+        let s = ["st", "nd", "rd", "th"].iter().find_map(|e| s.strip_suffix(e)).unwrap_or(s);
+        s.parse().ok().filter(|d| (1..=31).contains(d))
+    };
+    let year4 = |s: &str| -> Option<i16> { s.parse().ok().filter(|y| s.len() == 4 && (1900..=2200).contains(y)) };
+    // the latest such day up to when the note was made
+    let no_year = |m: i8, d: i8| (0..=4).filter_map(|n| Date::new(written.year() - n, m, d).ok()).find(|x| *x <= written);
+    let gap = |d: Date| written.until(d).map(|s| s.get_days().abs()).unwrap_or(i32::MAX);
+    let numeric = |w: &str| -> Option<Date> {
+        let sep = ['/', '-', '.', '_'].into_iter().find(|c| w.contains(*c))?;
+        let p: Vec<&str> = w.split(sep).collect();
+        let [a, b, c] = p.as_slice() else { return None };
+        if let Some(y) = year4(a) {
+            return Date::new(y, b.parse().ok()?, c.parse().ok()?).ok();
+        }
+        // a two-digit year only with slashes: 1.2.13 or 55-12-34 are no dates
+        let y = year4(c).or_else(|| if sep == '/' && c.len() == 2 { c.parse::<i16>().ok().map(|y| if 2000 + y > today.year() { 1900 + y } else { 2000 + y }) } else { None })?;
+        let (a, b): (i8, i8) = (a.parse().ok()?, b.parse().ok()?);
+        [Date::new(y, a, b).ok(), Date::new(y, b, a).ok()].into_iter().flatten().filter(|d| *d <= today).min_by_key(|d| gap(*d))
+    };
+    let mut hit: Option<(usize, usize, Date, bool)> = None; // from, words, day, with a year
+    for i in 0..words.len() {
+        let w = |n: usize| words.get(i + n).map(String::as_str).unwrap_or("");
+        let named = month(w(0)).zip(day(w(1))).or_else(|| month(w(1)).zip(day(w(0))));
+        let found = if let Some(d) = numeric(w(0)) {
+            Some((1, d, true))
+        } else if let Some((m, d)) = named {
+            match year4(w(2)) {
+                Some(y) => Date::new(y, m, d).ok().map(|d| (3, d, true)),
+                None => no_year(m, d).map(|d| (2, d, false)),
+            }
+        } else {
+            None
+        };
+        if let Some((n, d, y)) = found.filter(|f| f.1 <= today) {
+            hit = Some((i, n, d, y));
+            break;
+        }
+    }
+    let (from, n, date, year) = hit?;
+    let rest: Vec<&str> = words.iter().enumerate().filter(|(i, _)| *i < from || *i >= from + n).map(|(_, w)| w.as_str()).collect();
+    let mut time = None;
+    let mut alone = true;
+    for (i, w) in rest.iter().enumerate() {
+        const DAYS: [&str; 7] = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
+        if DAYS.iter().any(|d| d == w || d.get(..3) == Some(w)) || ["am", "pm", "at"].contains(w) {
+            continue;
+        }
+        let half = ["am", "pm"].into_iter().find(|h| w.ends_with(h) || rest.get(i + 1) == Some(h));
+        let mut p = w.trim_end_matches("am").trim_end_matches("pm").split(':');
+        let hm = p.next().and_then(|h| h.parse::<i8>().ok()).zip(p.next().and_then(|m| m.parse::<i8>().ok()));
+        let t = hm.and_then(|(h, m)| {
+            let h = match half {
+                Some("pm") if h < 12 => h + 12,
+                Some("am") if h == 12 => 0,
+                _ => h,
+            };
+            jiff::civil::Time::new(h, m, 0, 0).ok()
+        });
+        if t.is_some() && time.is_none() {
+            time = t;
+        } else {
+            alone = false;
+        }
+    }
+    Some(Found { date, time, year, alone })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -205,6 +299,26 @@ mod tests {
         assert_eq!(writing_streak(&set(&[(12, 1), (12, 2), (12, 3), (12, 4), (12, 19)]), today), (0, 4));
         assert_eq!(writing_streak(&set(&[(11, 30), (12, 1), (12, 21)]), today), (1, 2), "across a month end");
         assert_eq!(writing_streak(&set(&[(12, 25)]), today), (0, 0), "future days don't count");
+    }
+
+    #[test]
+    fn days_in_titles() {
+        let today = date(2026, 12, 25);
+        let written = date(2025, 4, 3);
+        let f = |s: &str| find_day(s, written, today).map(|f| (f.date.to_string(), f.year, f.alone, f.time.map(|t| t.strftime("%H:%M").to_string()).unwrap_or_default()));
+        let is = |d: &str, y: bool, a: bool, t: &str| Some((d.to_string(), y, a, t.to_string()));
+        assert_eq!(f("December 20, 2024"), is("2024-12-20", true, true, ""));
+        assert_eq!(f("Fri, Dec 20th 2024 9:15 PM"), is("2024-12-20", true, true, "21:15"));
+        assert_eq!(f("20 dec 2024 - rough day"), is("2024-12-20", true, false, ""));
+        assert_eq!(f("2024-12-20 07:05"), is("2024-12-20", true, true, "07:05"));
+        assert_eq!(f("Journal 12/20/24"), is("2024-12-20", true, false, ""));
+        assert_eq!(f("20-12-2024"), is("2024-12-20", true, true, ""));
+        assert_eq!(f("3/4/2025"), is("2025-04-03", true, true, ""), "nearest to when it was written");
+        assert_eq!(f("Dec 20"), is("2024-12-20", false, true, ""), "the one before it was written");
+        assert_eq!(f("April 3"), is("2025-04-03", false, true, ""));
+        for no in ["Meeting notes", "Version 1.2.13", "Call 555-123-4567", "May need 2 tires", "1/2 cup", "March 2024", "Trip June 5 2030", "feb 30 2024", "10:30", ""] {
+            assert_eq!(f(no), None, "{no}");
+        }
     }
 
     #[test]

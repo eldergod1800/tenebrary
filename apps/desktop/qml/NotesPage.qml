@@ -29,6 +29,7 @@ Kirigami.Page {
         const y = list.contentY
         folders = JSON.parse(backend.noteFolders())
         notesTotal = backend.notesTotal()
+        canUndoMove = backend.canUndoMove()
         if (folder !== "*" && folder !== "" && !folders.some(f => f.path === folder))
             folder = "*"
         notes = JSON.parse(backend.listNotes(folder, search.text))
@@ -166,8 +167,51 @@ Kirigami.Page {
             text: qsTr("Import…")
             displayHint: Kirigami.DisplayHint.AlwaysHide
             onTriggered: { importDialog.kind = "notesnook"; importDialog.open() }
+        },
+        Kirigami.Action {
+            icon.name: "view-pim-journal"
+            text: qsTr("Move notes to Journal…")
+            displayHint: Kirigami.DisplayHint.AlwaysHide
+            onTriggered: page.openMove(page.folder)
+        },
+        Kirigami.Action {
+            id: undoMoveAction
+            icon.name: "edit-undo"
+            text: qsTr("Undo move to Journal")
+            visible: page.canUndoMove
+            displayHint: Kirigami.DisplayHint.AlwaysHide
+            onTriggered: page.undoMove()
         }
     ]
+
+    // ── moving notes to the journal ──
+    property bool canUndoMove: false
+    property alias moveDialog: moveDialog
+    function openMove(path) { moveDialog.folder = path; moveDialog.open() }
+    function moveToJournal(ids) {
+        // save what's being typed in an open one, then close it
+        const ed = pageStack.depth > 1 ? pageStack.get(1) : null
+        if (ed && ed.editor_save) ed.editor_save()
+        const n = backend.moveToJournal(JSON.stringify(ids))
+        if (n < 0) { applicationWindow().showPassiveNotification(backend.lastError); return n }
+        for (const id of tabs.slice()) if (ids.indexOf(id) >= 0) closeTab(id)
+        refresh()
+        applicationWindow().showPassiveNotification(n === 1 ? qsTr("Moved 1 note to the journal") : qsTr("Moved %1 notes to the journal").arg(n), "long", qsTr("Undo"), () => root.undo())
+        return n
+    }
+    QtObject { id: root; function undo() { page.undoMove() } }
+    function undoMove() {
+        const n = backend.undoMoveToJournal()
+        applicationWindow().showPassiveNotification(n < 0 ? backend.lastError : n === 1 ? qsTr("1 note is back in Notes") : qsTr("%1 notes are back in Notes").arg(n))
+        refresh()
+        return n
+    }
+
+    MoveToJournalDialog {
+        id: moveDialog
+        backend: page.backend
+        onChosen: ids => page.moveToJournal(ids)
+    }
 
     ImportDialog {
         id: importDialog
@@ -622,6 +666,7 @@ Kirigami.Page {
         property string noteId: ""
         Controls.MenuItem { icon.name: "document-open"; text: qsTr("Open"); onTriggered: page.open(noteMenu.noteId) }
         Controls.MenuItem { icon.name: "tab-new"; text: qsTr("Open in new tab"); onTriggered: page.open(noteMenu.noteId, true) }
+        Controls.MenuItem { icon.name: "view-pim-journal"; text: qsTr("Move to Journal"); onTriggered: page.moveToJournal([noteMenu.noteId]) }
     }
 
     Controls.Menu {
@@ -630,6 +675,7 @@ Kirigami.Page {
         function popupFor(p) { path = p; popup() }
         Controls.MenuItem { icon.name: "folder-new"; text: qsTr("New folder inside…"); onTriggered: page.newFolder(folderMenu.path) }
         Controls.MenuItem { icon.name: "edit-rename"; text: qsTr("Rename…"); onTriggered: page.renameFolder(folderMenu.path) }
+        Controls.MenuItem { icon.name: "view-pim-journal"; text: qsTr("Move notes to Journal…"); onTriggered: page.openMove(folderMenu.path) }
         Controls.MenuItem {
             icon.name: "edit-delete"
             text: qsTr("Delete folder…")

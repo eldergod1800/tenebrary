@@ -25,7 +25,20 @@ fn apply_ink() {
     bridge::qobject::pim_apply_ink(&QString::from(base.to_string_lossy().as_ref()));
 }
 
+/// Keeps the open vault out of reach of other programs of the same user: no
+/// crash files (they would hold the notes and the key), and no reading of
+/// this program's memory through /proc or a debugger.
+fn protect_memory() {
+    let none = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+    // SAFETY: plain system calls with valid arguments.
+    let ok = unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) == 0 && libc::setrlimit(libc::RLIMIT_CORE, &none) == 0 };
+    if !ok {
+        eprintln!("tenebrary: couldn't turn off crash files: {}", std::io::Error::last_os_error());
+    }
+}
+
 fn main() {
+    protect_memory(); // before anything is unlocked
     cxx_qt::init_crate!(cxx_qt_lib);
     cxx_qt::init_qml_module!("org.pim.desktop");
 
