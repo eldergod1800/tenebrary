@@ -14,6 +14,7 @@ Kirigami.ScrollablePage {
     property string openId: ""
     property bool showArchive: false
     property var memos: []
+    property bool sameSize: window.desktopControl.sameSizeMemos
 
     title: showArchive ? qsTr("Memo archive") : qsTr("Memos")
 
@@ -97,6 +98,14 @@ Kirigami.ScrollablePage {
             checkable: true
             checked: page.showArchive
             onTriggered: page.showArchive = checked
+        },
+        Kirigami.Action {
+            icon.name: "view-grid"
+            text: qsTr("Same size cards")
+            displayHint: Kirigami.DisplayHint.AlwaysHide
+            checkable: true
+            checked: page.sameSize
+            onTriggered: page.window.desktopControl.sameSizeMemos = checked
         },
         Kirigami.Action {
             icon.name: "document-export"
@@ -260,6 +269,8 @@ Kirigami.ScrollablePage {
                         delegate: MemoCard {
                             required property var modelData
                             Layout.fillWidth: true
+                            Layout.preferredHeight: uniform ? uniformHeight : implicitHeight
+                            uniform: page.sameSize
                             memo: modelData
                             cardColor: page.colorFor(modelData.color)
                             onOpenRequested: page.edit(modelData.id)

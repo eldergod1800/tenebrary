@@ -38,6 +38,13 @@ QtObject {
         check(Ink.dark && Ink.surface.toString() === "#1d1f24", "back to dark: " + name)
         Ink.control.setMode(was, false)
     }
+    function memoCards(item, found) {
+        for (const c of item.children || []) {
+            if (c.uniformHeight !== undefined) found.push(c)
+            else memoCards(c, found)
+        }
+        return found
+    }
     function page() { return app.pageStack.currentItem }
 
     readonly property string richHtml:
@@ -561,6 +568,13 @@ QtObject {
                 t.check(mp.memos.length === before + 1 && mp.memos.some(m => m.preview[0] === "a < b & c"), "captured text is kept as typed")
                 t.shot("17-memos-read-more")
                 t.shotLight("17-memos-read-more-light")
+                const heights = () => t.memoCards(mp, []).map(c => Math.round(c.height))
+                const same = heights()
+                t.check(same.length === mp.memos.length && same.every(h => h > 150 && h === same[0]), "memo cards are all the same size: " + same)
+                mp.sameSize = false
+                t.shot("17-memos-own-size")   // draws it, so the sizes are settled
+                const own = heights()
+                t.check(own.length === same.length && own.some(h => h !== own[0]), "switched off, each card fits its text: " + own)
                 t.app.showSection("task")
                 break
             }

@@ -10,6 +10,10 @@ Controls.AbstractButton {
     id: card
     property var memo: ({})
     property color cardColor: "transparent"
+    // a set height: longer text fades out, and a checklist's progress stays
+    // at the bottom
+    property bool uniform: false
+    readonly property int uniformHeight: Kirigami.Units.gridUnit * 11
     signal openRequested()
     signal pinToggled()
 
@@ -99,20 +103,23 @@ Controls.AbstractButton {
         }
         ColumnLayout {
             Layout.fillWidth: true
+            Layout.fillHeight: card.uniform
             Layout.margins: 16
             Layout.topMargin: card.titled ? 12 : 14
             spacing: 8
             RowLayout {
                 Layout.fillWidth: true
+                Layout.fillHeight: card.uniform
                 spacing: 6
                 // The text, cut to about 9 lines so cards stay a similar size.
                 Item {
                     id: clipBox
                     readonly property real maxHeight: lineMetrics.height * 9
-                    readonly property bool cut: lines.implicitHeight > maxHeight + 1 || !!card.memo.more
+                    readonly property bool cut: card.uniform ? lines.implicitHeight > height + 1 : lines.implicitHeight > maxHeight + 1 || !!card.memo.more
                     visible: card.shown.length > 0
                     Layout.fillWidth: true
-                    implicitHeight: Math.min(lines.implicitHeight, maxHeight)
+                    Layout.fillHeight: card.uniform
+                    implicitHeight: card.uniform ? 0 : Math.min(lines.implicitHeight, maxHeight)
                     clip: true
                     FontMetrics { id: lineMetrics; font: Kirigami.Theme.defaultFont }
                     ColumnLayout {
@@ -147,6 +154,8 @@ Controls.AbstractButton {
                                 }
                             }
                         }
+                        // more than the preview holds, though it all fits
+                        Controls.Label { visible: card.uniform && !!card.memo.more; text: "…"; color: Ink.textFaint }
                     }
                     // fade the last line out when there's more
                     Rectangle {
@@ -165,7 +174,7 @@ Controls.AbstractButton {
                 PinButton { visible: !card.titled; Layout.alignment: Qt.AlignTop; Layout.rightMargin: -6 }
             }
             Controls.Label {
-                visible: clipBox.visible && clipBox.cut
+                visible: !card.uniform && clipBox.visible && clipBox.cut
                 text: qsTr("Read more")
                 color: Ink.link
                 font.underline: moreHover.hovered
@@ -217,6 +226,8 @@ Controls.AbstractButton {
                 text: qsTr("Empty memo")
                 color: Ink.textFaint
             }
+            // keeps the text at the top of a card with room to spare
+            Item { visible: card.uniform && !clipBox.visible; Layout.fillHeight: true }
         }
     }
 }

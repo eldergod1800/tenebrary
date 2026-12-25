@@ -94,6 +94,8 @@ class Desktop : public QObject
     Q_PROPERTY(bool keepRunning READ keepRunning WRITE setKeepRunning NOTIFY changed)
     /// Lock after this many minutes without using the app; 0 = never.
     Q_PROPERTY(int autoLockMinutes READ autoLockMinutes WRITE setAutoLockMinutes NOTIFY changed)
+    /// The memo board: all cards the same height, or each as tall as its text.
+    Q_PROPERTY(bool sameSizeMemos READ sameSizeMemos WRITE setSameSizeMemos NOTIFY changed)
     Q_PROPERTY(bool autostart READ autostart WRITE setAutostart NOTIFY changed)
 
 public:
@@ -158,6 +160,13 @@ public:
     void setKeepRunning(bool on)
     {
         QSettings().setValue(QStringLiteral("keepRunning"), on);
+        Q_EMIT changed();
+    }
+
+    bool sameSizeMemos() const { return QSettings().value(QStringLiteral("sameSizeMemos"), true).toBool(); }
+    void setSameSizeMemos(bool on)
+    {
+        QSettings().setValue(QStringLiteral("sameSizeMemos"), on);
         Q_EMIT changed();
     }
 
