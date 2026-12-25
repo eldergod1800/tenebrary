@@ -68,10 +68,12 @@ async function clip(tab, want) {
     page = await read(tab, mode);
     if (!page.html) throw new ClipError(mode === "selection" ? "Nothing is selected." : "There's no text on this page.");
   }
-  let images = [], missing = 0;
-  const wantPictures = want.pictures ?? set.pictures;
-  if (wantPictures && page.pictures.length && (await chrome.permissions.contains(EVERYWHERE)))
-    ({ images, missing } = await fetchPictures(page.pictures, page.url));
+  let images = [], missing = 0, note = "";
+  if ((want.pictures ?? set.pictures) && mode !== "link") {
+    if (!(await chrome.permissions.contains(EVERYWHERE))) note = " Without pictures: the browser doesn't allow them. Tick “Include pictures” again.";
+    else if (!page.pictures.length) note = " There were no pictures in it.";
+    else ({ images, missing } = await fetchPictures(page.pictures, page.url));
+  }
   const body = {
     id, url: page.url, html: page.html, images,
     title: want.title || page.title,
@@ -80,12 +82,13 @@ async function clip(tab, want) {
     tags: want.tags || [],
   };
   const answer = await send(body);
-  return { ...answer, missing, whole: mode === "article" && page.used === "page" };
+  return { ...answer, missing, note, whole: mode === "article" && page.used === "page" };
 }
 
 function outcome(r) {
   let s = r.waiting ? "Tenebrary is locked. The clip is saved when you unlock it." : "Saved to Tenebrary.";
   if (r.whole) s += " No article was found, so it took the whole page.";
+  s += r.note;
   if (r.missing) s += r.missing === 1 ? " 1 picture couldn't be fetched." : ` ${r.missing} pictures couldn't be fetched.`;
   return s;
 }

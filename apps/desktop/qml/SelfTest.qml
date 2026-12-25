@@ -998,7 +998,9 @@ QtObject {
                 const clips = JSON.parse(t.backend.listNotes("Web clips", ""))
                 if (clips.length < 2 && t.waits++ < 10) { t.step--; break }
                 t.check(clips.length === 2, "saved once after unlocking: " + clips.length)
-                t.app.showSection("note", clips.find(c => c.title === "Clipped page").id)
+                const late = clips.find(c => c.title === "While locked")
+                t.check(t.backend.loadItem(late.id).includes('<img'), "a clip that waited keeps its picture")
+                t.app.showSection("note", late.id)
                 t.backend.clipperEnable(false)
                 t.check(!JSON.parse(t.backend.clipperInfo()).running, "web clipper off again")
                 break
@@ -1018,7 +1020,8 @@ QtObject {
         x.open("POST", "http://127.0.0.1:" + JSON.parse(backend.clipperInfo()).port + "/v1/clip")
         x.setRequestHeader("Authorization", "Bearer " + code)
         x.send(JSON.stringify({ id: id, title: title, url: "https://example.com/trip", folder: "Web clips", tags: ["web"], comment: "For Saturday",
-            html: "<h2>Packing</h2><p>Bring <strong>water</strong> and a <a href=\"https://example.com/map\">map</a>.</p><ul><li>Tent</li><li>Stove</li></ul>" }))
+            html: "<h2>Packing</h2><p>Bring <strong>water</strong> and a <a href=\"https://example.com/map\">map</a>.</p><ul><li>Tent</li><li>Stove</li></ul><img src=\"clip-0\" alt=\"A dot\" width=\"200\">",
+            images: [{ src: "clip-0", data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==" }] }))
     }
     property var lastSync: null
     property string lockNote: ""

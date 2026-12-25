@@ -163,6 +163,28 @@ globalThis.tenebraryExtract = function (mode) {
     return out.filter(Boolean).join("\n");
   }
 
+  // The picture above a story often sits outside its text, where Readability
+  // doesn't look: the first big one near the headline, unless it's in already.
+  function leadPicture() {
+    const file = u => { const m = decodeURIComponent(u.replace(/%(?![0-9a-f]{2})/gi, "")).match(/[^/?&=]+\.(?:jpe?g|png|webp|gif|avif)/gi); return m ? m[m.length - 1].toLowerCase() : u; };
+    const box = e => Element.prototype.getBoundingClientRect.call(e);
+    const heads = [...document.querySelectorAll("h1")].filter(visible), head = heads.find(h => h.closest("article, main, [role=main]")) || heads[0];
+    if (!head) return "";
+    const at = box(head).top;
+    for (const e of document.querySelectorAll("img")) {
+      const b = box(e);
+      if (b.width < 300 || b.height < 150 || Math.abs(b.top - at) > 1200 || !visible(e) || e.closest("nav, aside, footer")) continue;
+      if (e.closest("a[href]") && !e.closest("figure")) continue; // a teaser for another page
+      const have = pictures.length, h = picture(e);
+      if (!h) continue;
+      const mine = pictures[have].url;
+      if (!pictures.slice(0, have).some(p => p.url === mine || file(p.url) === file(mine))) return h;
+      pictures.pop();
+      return "";
+    }
+    return "";
+  }
+
   let title = document.title || "", html = "", used = mode;
   if (mode === "selection") {
     const sel = getSelection(), box = document.createElement("div");
@@ -184,6 +206,7 @@ globalThis.tenebraryExtract = function (mode) {
     if (found && found.content && found.length > 250) {
       title = found.title || title;
       html = tidy(found.content, false);
+      if (html) try { html = [leadPicture(), html].filter(Boolean).join("\n"); } catch { /* do without it */ }
     }
     if (!html) used = "page";
   }
