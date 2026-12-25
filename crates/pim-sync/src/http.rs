@@ -24,23 +24,46 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// https:// to anywhere, http:// only to this machine. Nothing that makes
+/// an address look like another one: `http://localhost:80@example.com` goes
+/// to example.com.
+fn check_address(base: &str) -> Result<()> {
+    let odd = || Error::Target("that isn't a server address (like https://sync.example.com)".into());
+    let https = || Error::Target("the server address must start with https://".into());
+    if base.contains(|c: char| c.is_whitespace() || c.is_control() || "@\\?#%".contains(c)) {
+        return Err(odd());
+    }
+    let (scheme, rest) = base.split_once("://").ok_or_else(https)?;
+    let authority = rest.split('/').next().unwrap_or("");
+    // An IPv6 address has colons of its own, inside [ ].
+    let (host, port) = match authority.rfind(':').filter(|i| !authority[*i..].contains(']')) {
+        Some(i) => (&authority[..i], Some(&authority[i + 1..])),
+        None => (authority, None),
+    };
+    if host.is_empty() || port.is_some_and(|p| p.parse::<u16>().is_err()) {
+        return Err(odd());
+    }
+    match scheme.to_ascii_lowercase().as_str() {
+        "https" => Ok(()),
+        "http" if ["localhost", "127.0.0.1", "[::1]"].contains(&host) => Ok(()),
+        _ => Err(https()),
+    }
+}
+
 impl HttpTarget {
     /// `base` like `https://pim.example.ts.net`. Plain `http://` is refused
     /// except for localhost.
     pub fn new(base: &str, account: &str) -> Result<HttpTarget> {
         let base = base.trim().trim_end_matches('/').to_string();
-        let local = ["http://localhost", "http://127.0.0.1", "http://[::1]"].iter().any(|p| {
-            base.strip_prefix(p).is_some_and(|rest| rest.is_empty() || rest.starts_with(':') || rest.starts_with('/'))
-        });
-        if !base.starts_with("https://") && !local {
-            return Err(Error::Target("the server address must start with https://".into()));
-        }
+        check_address(&base)?;
         let account = account.trim().to_string();
         if account.is_empty() {
             return Err(Error::Target("enter an account name".into()));
         }
         let config = Agent::config_builder()
             .http_status_as_error(false)
+            // A redirect could lead off to plain http.
+            .max_redirects(0)
             .timeout_global(Some(Duration::from_secs(120)))
             .timeout_connect(Some(Duration::from_secs(15)))
             .build();
@@ -88,6 +111,7 @@ impl HttpTarget {
             return Err(status_error(&mut res));
         }
         let kdf: KdfParams = res.body_mut().read_json().map_err(net)?;
+        kdf.check_strong()?;
         let key = server_auth_key(password, &kdf)?;
         let body = json!({ "account": self.account, "auth_key": hex(&key) });
         let mut res = self.agent.post(&self.url("/v1/login")).send_json(&body).map_err(net)?;

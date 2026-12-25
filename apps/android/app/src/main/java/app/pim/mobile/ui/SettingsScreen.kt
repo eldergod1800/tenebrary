@@ -36,6 +36,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.fragment.app.FragmentActivity
 import app.pim.mobile.AutoLock
 import app.pim.mobile.Biometric
+import app.pim.mobile.Privacy
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -133,6 +134,7 @@ fun SettingsScreen(modifier: Modifier, onAbout: () -> Unit) {
                 AutoLockSetting()
                 Text("Reminders for the next two weeks still arrive while it's locked.", style = MaterialTheme.typography.bodySmall)
                 FingerprintSetting()
+                ScreenshotSetting()
                 if (info.str("kind") == "server") LockedRemindersSetting()
                 OutlinedButton(onClick = { co.launch { Pim.saveDrafts(); Pim.lock() } }) { Text("Lock now") }
             }
@@ -168,6 +170,20 @@ private fun AutoLockSetting() {
     }
     if (minutes == AutoLock.NEVER) {
         Text("Anyone holding your unlocked phone can open Tenebrary. It still locks when Android closes the app or the phone restarts.", style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+/** Screenshots and the recent-apps view are blocked unless this is on. */
+@Composable
+private fun ScreenshotSetting() {
+    val activity = LocalContext.current as FragmentActivity
+    var on by remember { mutableStateOf(Privacy.screenshots(activity)) }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text("Allow screenshots")
+            Text("Off: Tenebrary is also hidden in the recent apps view.", style = MaterialTheme.typography.bodySmall)
+        }
+        Switch(checked = on, onCheckedChange = { Privacy.allowScreenshots(activity, it); on = it })
     }
 }
 

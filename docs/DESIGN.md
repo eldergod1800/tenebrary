@@ -189,8 +189,10 @@ field ever truncates silently (Qt's default is 32,767).
 - Argon2id parameters stored with the vault (default m = 64 MiB, t = 3,
   p = 1; tunable upward on desktop).
 - AEAD: **XChaCha20-Poly1305** (192-bit nonces, random per message).
-  AAD binds `vault id ‖ item id ‖ section ‖ blob kind ‖ format version`, so a
-  ciphertext can't be swapped onto another item.
+  AAD binds the format version, what it is, and the vault: sync records and
+  key slots to the vault id (slots to their own id, too), attachments to the
+  hash of their content. The item id is inside the ciphertext, together with
+  the device that wrote it, and a record in another device's log is refused.
 - All secrets are zeroized in memory (`zeroize`); keys never touch disk unwrapped.
 
 ### 4.2 Post-quantum
@@ -217,9 +219,23 @@ field ever truncates silently (Qt's default is 32,767).
 ### 4.4 Server authentication
 
 The server never learns the password or MK. The client derives
-`auth_key = HKDF(Argon2id(password), "auth")`; the server stores
-`Argon2id(auth_key)`. Sessions use short-lived tokens. (OPAQUE can replace this
-later without changing the data format.)
+`auth_key = HKDF(Argon2id(password), "pim/v1/server-auth")` under the account's
+own salt; the server stores only `BLAKE3(auth_key)` (the key is as strong as
+the Argon2id step before it, so a slow hash would add nothing). Sessions are
+random tokens that expire after 90 days without use. A client refuses sign-in
+settings weaker than the ones it makes itself. (OPAQUE can replace this later
+without changing the data format.)
+
+**What a dishonest server can do.** It can withhold records, or serve an old
+copy of everything; it can't read, change or invent any. The vault header
+(wrapped master key, key slots) carries a keyed hash under a key derived from
+the master key and a revision number: a device takes over a header only if it
+is genuine and newer than its own.
+
+**Changing the password doesn't change the master key.** An old copy of the
+header (a backup) still opens with the old password, and other devices stay
+signed in. The same goes for a removed security key. Replacing the master key
+is not built yet.
 
 ### 4.5 Threat model (summary)
 
@@ -250,6 +266,16 @@ Metadata hardening (later): pad blob sizes to buckets; batch uploads.
 - **New devices sign in with the vault password** (or YubiKey): they fetch
   the vault header (key slots) from the server and unwrap the master key
   locally. QR/approve-from-another-device pairing comes with Android.
+
+- **Every record says which edits it includes** (since 0.2.10): per device,
+  the last one, a version vector. An older version is ignored whatever order
+  records arrive in, a newer one is taken as it is, and only versions edited
+  apart are merged. A version from before 0.2.10 is judged by its time.
+- **Deleting for good** leaves a marker with the edits the deletion knew of.
+  Older copies don't bring the item back; an edit made without knowing of the
+  deletion does, on every device.
+- **A record that can't be read** is set aside, reported, and tried again once
+  a day and after an update. The rest syncs.
 
 ### Reminders on a locked phone
 

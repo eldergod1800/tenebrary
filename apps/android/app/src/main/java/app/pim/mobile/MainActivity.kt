@@ -14,6 +14,7 @@ import app.pim.mobile.ui.UnlockScreen
 class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Privacy.apply(this)
         enableEdgeToEdge()
         setContent {
             PimTheme {

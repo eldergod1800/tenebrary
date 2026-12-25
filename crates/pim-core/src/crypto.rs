@@ -140,7 +140,22 @@ impl KdfParams {
         KdfParams { m_kib: 64, t: 1, p: 1, salt: vec![7u8; 16] }
     }
 
+    /// Refuses settings weaker than this app ever makes. For settings that
+    /// come from a server: a dishonest one could ask for cheap ones, to
+    /// guess the password from what it gets back.
+    pub fn check_strong(&self) -> Result<()> {
+        let min = KdfParams { m_kib: 64 * 1024, t: 3, p: 1, salt: Vec::new() };
+        if self.m_kib < min.m_kib || self.t < min.t || !(16..=64).contains(&self.salt.len()) {
+            return Err(Error::Kdf("the server asked for an unsafe sign-in, so nothing was sent to it".into()));
+        }
+        Ok(())
+    }
+
     pub fn derive(&self, password: &[u8]) -> Result<Key> {
+        // Settings can come from elsewhere: don't let them eat all memory or never finish.
+        if self.m_kib > 1 << 20 || self.t > 64 || self.p > 16 {
+            return Err(Error::Kdf("the settings ask for too much memory or time".into()));
+        }
         let params = Params::new(self.m_kib, self.t, self.p, Some(KEY_LEN))
             .map_err(|e| Error::Kdf(e.to_string()))?;
         let argon = Argon2::new(Algorithm::Argon2id, Version::V0x13, params);
@@ -150,6 +165,11 @@ impl KdfParams {
             .map_err(|e| Error::Kdf(e.to_string()))?;
         Ok(Key(out))
     }
+}
+
+/// A hash that recognizes these exact bytes again (not secret, not keyed).
+pub fn fingerprint(bytes: &[u8]) -> String {
+    blake3::hash(bytes).to_hex().to_string()
 }
 
 /// The key a device signs in to a sync server with, from the vault password

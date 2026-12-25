@@ -4,8 +4,10 @@
 //! target (`<device>/<seq>`), so the target learns nothing but sizes and
 //! timing: item ids, sections and titles are all inside the ciphertext.
 //!
-//! Merging is a three-way merge against the **base**: the last version of
-//! the item both sides agreed on (kept locally per item).
+//! Every version says which edits it includes ([`Version`]), so an old one is
+//! ignored and a newer one is taken as it is. Only versions edited apart are
+//! merged: three ways, against the **base**, the last version of the item
+//! this device and the sync target agreed on (kept locally per item).
 //!
 //! - A field only one side changed takes that change.
 //! - A field both sides changed takes the later one (HLC, then device id), so
@@ -18,6 +20,8 @@
 //!   whose id is derived from its content, so both devices create the same
 //!   copy rather than two.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use uuid::Uuid;
@@ -29,11 +33,115 @@ use crate::model::{Hlc, Item};
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Record {
     /// An item as it is now (tombstoned items included).
-    Item { item: Box<Item> },
+    Item {
+        item: Box<Item>,
+        /// Which edits it includes. Absent: written before 0.2.10.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        version: Option<Version>,
+        /// Merged without a common earlier version (see [`Relation::Apart`]):
+        /// gives way to a proper merge of the same edits.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        rough: bool,
+    },
     /// A small synced setting (e.g. the list of task lists), with its HLC.
-    Meta { key: String, value: Value, hlc: Hlc },
-    /// The item was deleted for good (trash emptied).
-    Purge { id: Uuid },
+    Meta {
+        key: String,
+        value: Value,
+        hlc: Hlc,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        version: Option<Version>,
+    },
+    /// The item was deleted for good (trash emptied), as of `version`: an
+    /// edit the deleting device hadn't seen survives.
+    Purge {
+        id: Uuid,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        version: Option<Version>,
+    },
+}
+
+/// Which edits a version of an item includes: per device, the last one. It
+/// tells an old version (to ignore) from one edited at the same time (to
+/// merge), whatever order the records arrive in.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Version {
+    /// The state it grew from, if that was written before versions existed.
+    #[serde(default)]
+    pub floor: Hlc,
+    #[serde(default)]
+    pub edits: BTreeMap<Uuid, Hlc>,
+}
+
+impl Version {
+    pub fn floor(at: Hlc) -> Version {
+        Version { floor: at, edits: BTreeMap::new() }
+    }
+
+    /// Includes everything `other` does.
+    pub fn covers(&self, other: &Version) -> bool {
+        self.floor >= other.floor && other.edits.iter().all(|(d, at)| self.edits.get(d).is_some_and(|mine| mine >= at))
+    }
+
+    pub fn join(&mut self, other: &Version) {
+        self.floor = self.floor.max(other.floor);
+        for (d, at) in &other.edits {
+            let e = self.edits.entry(*d).or_default();
+            *e = (*e).max(*at);
+        }
+    }
+
+    pub fn latest(&self) -> Hlc {
+        self.edits.values().copied().max().unwrap_or_default().max(self.floor)
+    }
+
+    /// Adds an edit by `device`, later than all the others.
+    pub fn edited(mut self, device: Uuid, at: Hlc) -> Version {
+        let at = if at > self.latest() { at } else { self.latest().tick(0) };
+        self.edits.insert(device, at);
+        self
+    }
+
+    /// The version of something that may predate versions.
+    pub fn of(version: &Option<Version>, updated: Hlc) -> Version {
+        version.clone().unwrap_or_else(|| Version::floor(updated))
+    }
+}
+
+/// How a remote version relates to the local one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Relation {
+    /// The same edits.
+    Same,
+    /// The local one already includes it.
+    Older,
+    /// It includes the local one.
+    Newer,
+    /// Each has edits the other lacks. `base_ok`: the stored base is an
+    /// earlier version of both, so it can tell who changed what.
+    Apart { base_ok: bool },
+}
+
+/// Compares two versions (each with its `updated` time). `dirty`: the local
+/// one has edits that weren't uploaded.
+///
+/// Records from before 0.2.10 carry no version. A device always read the
+/// others' records before uploading, so among those the time decides.
+pub fn relate(local: (&Option<Version>, Hlc), dirty: bool, base: Option<(&Option<Version>, Hlc)>, remote: (&Option<Version>, Hlc)) -> Relation {
+    if let (Some(l), Some(r)) = (local.0, remote.0) {
+        return match (l.covers(r), r.covers(l)) {
+            (true, true) => Relation::Same,
+            (true, false) => Relation::Older,
+            (false, true) => Relation::Newer,
+            (false, false) => Relation::Apart {
+                base_ok: base.is_some_and(|(b, at)| b.as_ref().map_or(at <= remote.1, |b| r.covers(b))),
+            },
+        };
+    }
+    let known = if dirty { base.map(|b| b.1) } else { Some(local.1) };
+    if known.is_some_and(|at| remote.1 < at) {
+        return if remote.0.is_none() { Relation::Older } else { Relation::Apart { base_ok: false } };
+    }
+    if dirty { Relation::Apart { base_ok: base.is_some() } } else { Relation::Newer }
 }
 
 /// The plaintext inside one encrypted record file.

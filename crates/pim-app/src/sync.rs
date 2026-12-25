@@ -112,6 +112,12 @@ fn describe(r: &Report) -> String {
     if r.blobs_missing > 0 {
         parts.push(format!("{} not on the server yet", plural(r.blobs_missing, "attachment", "attachments")));
     }
+    if r.unreadable > 0 {
+        parts.push(format!("{} on the server can't be read (damaged, or this device needs an update)", plural(r.unreadable, "change", "changes")));
+    }
+    if r.header_rejected {
+        parts.push("the server's copy of your password settings failed its check, so this device kept its own".into());
+    }
     if parts.is_empty() {
         "Up to date".into()
     } else {
