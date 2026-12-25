@@ -15,6 +15,8 @@ RowLayout {
     signal primaryClicked()
 
     Layout.fillWidth: true
+    Layout.preferredHeight: Ink.bandHeight
+    Layout.bottomMargin: 6
     spacing: 10
     ColumnLayout {
         spacing: 0
@@ -22,15 +24,15 @@ RowLayout {
         Controls.Label {
             Layout.fillWidth: true
             text: head.title
-            color: Ink.textStrong
-            font.pointSize: Ink.sizeTitle
-            font.weight: Font.DemiBold
+            color: Ink.bandText
+            font.pointSize: Ink.sizeHeading
+            font.weight: Font.Bold
             elide: Text.ElideRight
         }
         Controls.Label {
             visible: head.subtitle !== ""
             text: head.subtitle
-            color: Ink.textFaint
+            color: Ink.bandMuted
             font.pointSize: Ink.sizeSmall
         }
     }

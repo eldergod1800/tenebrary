@@ -537,14 +537,33 @@ QtObject {
                 for (let i = 1; i <= 30; i++) lines += "<p>Line " + i + " of a long memo</p>"
                 const m = t.backend.createItem("memo", "Long memo")
                 t.backend.saveItem(m, "Long memo", lines, "")
+                const card = (title, color, html, pin) => {
+                    const id = t.backend.createItem("memo", title)
+                    t.backend.saveItem(id, title, html, "")
+                    if (color) t.backend.setFlag(id, "color", color)
+                    if (pin) t.backend.setFlag(id, "pinned", "true")
+                }
+                card("Camping weekend", "green", "<ul><li class=\"unchecked\">Tent and stakes</li><li class=\"unchecked\">Stove fuel</li><li class=\"checked\">Book the site</li><li class=\"checked\">Sleeping bags</li></ul>", true)
+                card("Truck service", "blue", "<p>Oil and filters every 25,000 miles. Ask about the left rear light.</p>", true)
+                card("Gift ideas", "purple", "<ul><li>Headlamp</li><li>Good gloves</li><li>Coffee grinder</li></ul>", false)
+                card("Paint colors", "yellow", "<p>Kitchen: warm white. Hall: the grey sample.</p>", false)
+                card("", "", "<p>The gate sticks when it's below freezing.</p>", false)
                 t.app.showSection("memo")
                 break
             }
-            case 39:
+            case 39: {
+                const mp = t.app.pageStack.get(0)
+                const camp = mp.memos.find(m => m.title === "Camping weekend")
+                t.check(camp.checks[0] === 2 && camp.checks[1] === 4, "checklist progress is counted")
+                const before = mp.memos.length
+                t.check(!mp.capture("   ") && mp.capture("a < b & c"), "capture bar saves a memo, not an empty one")
+                mp.refresh()
+                t.check(mp.memos.length === before + 1 && mp.memos.some(m => m.preview[0] === "a < b & c"), "captured text is kept as typed")
                 t.shot("17-memos-read-more")
                 t.shotLight("17-memos-read-more-light")
                 t.app.showSection("task")
                 break
+            }
             case 40: {
                 // subtasks of subtasks, open a subtask, trash and restore together
                 const tp = t.app.pageStack.get(0)

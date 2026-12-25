@@ -198,6 +198,25 @@ public:
         return false;
     }
 
+    /// The main window as it was last: {width, height, maximized}. (Wayland
+    /// doesn't let an app choose its position.) Empty the first time.
+    Q_INVOKABLE QVariantMap windowState() const
+    {
+        QSettings s;
+        if (!s.contains(QStringLiteral("window/width")))
+            return {};
+        return {{QStringLiteral("width"), s.value(QStringLiteral("window/width")).toInt()},
+                {QStringLiteral("height"), s.value(QStringLiteral("window/height")).toInt()},
+                {QStringLiteral("maximized"), s.value(QStringLiteral("window/maximized")).toBool()}};
+    }
+    Q_INVOKABLE void saveWindowState(int width, int height, bool maximized)
+    {
+        QSettings s;
+        s.setValue(QStringLiteral("window/width"), width);
+        s.setValue(QStringLiteral("window/height"), height);
+        s.setValue(QStringLiteral("window/maximized"), maximized);
+    }
+
     /// True the first time the window is hidden, to explain it once.
     Q_INVOKABLE bool firstHide()
     {

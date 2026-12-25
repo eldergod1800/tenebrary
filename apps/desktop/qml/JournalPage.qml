@@ -215,15 +215,17 @@ Kirigami.Page {
     Rectangle {
         anchors.fill: parent
         color: Ink.list
+        HeaderBand {}
         ColumnLayout {
             anchors.fill: parent
             anchors.leftMargin: 18
             anchors.rightMargin: 18
-            anchors.topMargin: 16
             spacing: 10
             RowLayout {
                 Layout.fillWidth: true
                 Layout.leftMargin: 4
+                Layout.preferredHeight: Ink.bandHeight
+                Layout.bottomMargin: 4
                 spacing: 12
                 ColumnLayout {
                     Layout.fillWidth: true
@@ -231,7 +233,7 @@ Kirigami.Page {
                     Controls.Label {
                         Layout.fillWidth: true
                         text: page.title
-                        color: Ink.textStrong
+                        color: Ink.bandText
                         font.pointSize: Ink.sizeHeading
                         font.weight: Font.Bold
                         elide: Text.ElideRight
@@ -246,7 +248,7 @@ Kirigami.Page {
                             parts.push(page.plural(o.all || 0, qsTr("entry"), qsTr("entries")))
                             return parts.join(" · ")
                         }
-                        color: Ink.textFaint
+                        color: Ink.bandMuted
                         elide: Text.ElideRight
                     }
                 }

@@ -16,7 +16,7 @@ Controls.AbstractButton {
 
     hoverEnabled: true
     Layout.fillWidth: true
-    implicitHeight: strong ? 36 : 32
+    implicitHeight: strong ? 40 : 32
     leftPadding: 10 + indent
     rightPadding: 10
     focusPolicy: Qt.TabFocus
@@ -25,11 +25,22 @@ Controls.AbstractButton {
     background: Rectangle {
         radius: Ink.radiusSmall + 1
         color: item.selected ? (item.strong ? Ink.selectedNav : Ink.hover) : item.hovered ? Qt.alpha(Ink.hover, 0.7) : "transparent"
-        border.width: item.visualFocus ? 1 : 0
-        border.color: Ink.accent
+        border.width: item.visualFocus || (item.selected && item.strong) ? 1 : 0
+        border.color: item.visualFocus ? Ink.accent : Ink.selectedRing
+        // marks the open section at the sidebar's edge
+        Rectangle {
+            visible: item.selected && item.strong
+            x: -12
+            anchors.verticalCenter: parent.verticalCenter
+            width: 4
+            height: 22
+            topRightRadius: 3
+            bottomRightRadius: 3
+            color: Ink.accent
+        }
     }
     contentItem: RowLayout {
-        spacing: 10
+        spacing: item.strong ? 14 : 10
         Rectangle {
             visible: item.swatch.a > 0
             implicitWidth: 9
@@ -42,7 +53,7 @@ Controls.AbstractButton {
         Kirigami.Icon {
             visible: item.swatch.a === 0 && item.iconName !== ""
             source: item.iconName
-            implicitWidth: item.strong ? 18 : 16
+            implicitWidth: item.strong ? 20 : 16
             implicitHeight: implicitWidth
             isMask: true
             color: item.selected && item.strong ? Ink.selectedText : item.selected ? Ink.textStrong : Ink.textSecondary
@@ -53,6 +64,7 @@ Controls.AbstractButton {
             elide: Text.ElideRight
             color: item.selected && item.strong ? Ink.selectedText : item.selected ? Ink.textStrong : Ink.textSecondary
             font.weight: item.selected ? Font.DemiBold : Font.Medium
+            font.pointSize: item.strong ? 11 : 10
         }
         Controls.Label {
             visible: item.count !== ""

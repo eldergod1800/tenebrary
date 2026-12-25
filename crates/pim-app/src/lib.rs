@@ -1404,6 +1404,15 @@ pub fn preview_lines(item: &Item, max: usize) -> Vec<String> {
     out
 }
 
+/// [ticked, all] items of a checklist.
+fn check_counts(item: &Item) -> [usize; 2] {
+    let checks = item.body.blocks.iter().filter_map(|b| match b {
+        Block::Check { checked, .. } => Some(*checked),
+        _ => None,
+    });
+    checks.fold([0, 0], |[done, all], c| [done + c as usize, all + 1])
+}
+
 pub fn summary(item: &Item) -> Value {
     let (pinned, favorite, archived, color) = match &item.fields {
         Fields::Note { pinned, favorite, .. } => (*pinned, *favorite, false, None),
@@ -1420,6 +1429,7 @@ pub fn summary(item: &Item) -> Value {
         "title": item.title,
         "preview": preview_lines(item, 10),
         "more": preview_lines(item, 11).len() > 10,
+        "checks": check_counts(item),
         "updated": item.updated.millis,
         "pinned": pinned,
         "favorite": favorite,

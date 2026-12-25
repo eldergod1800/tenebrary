@@ -31,14 +31,20 @@ Rectangle {
             spacing: 10
             Image {
                 source: "qrc:/qt/qml/org/pim/desktop/icons/tenebrary.svg"
-                sourceSize: Qt.size(28, 28)
+                sourceSize: Qt.size(38, 38)
             }
             Controls.Label {
                 text: "Tenebrary"
-                color: Ink.text
-                font.weight: Font.DemiBold
-                font.pointSize: 11
+                color: Ink.accentSoft
+                font.weight: Font.Bold
+                font.pointSize: 14
             }
+        }
+        Rectangle {
+            Layout.fillWidth: true
+            Layout.bottomMargin: 8
+            implicitHeight: 1
+            color: Ink.line
         }
 
         Repeater {

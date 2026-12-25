@@ -53,6 +53,17 @@ Kirigami.ScrollablePage {
         edit(id)
     }
 
+    // Straight from the capture bar, without opening the memo.
+    function capture(text) {
+        const esc = s => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+        const id = text.trim() === "" ? "" : backend.createItem("memo", "")
+        if (!id) return false
+        if (backend.saveItem(id, "", "<p>" + esc(text.trim()) + "</p>", "")) return true
+        backend.purgeItem(id)
+        window.showPassiveNotification(backend.lastError || qsTr("Couldn't save that."), "long")
+        return false
+    }
+
     onShowArchiveChanged: refresh()
     Connections {
         target: page.backend
@@ -70,16 +81,19 @@ Kirigami.ScrollablePage {
             icon.name: "list-add"
             text: qsTr("New memo")
             shortcut: StandardKey.New
+            displayHint: Kirigami.DisplayHint.AlwaysHide
             onTriggered: page.newMemo(false)
         },
         Kirigami.Action {
             icon.name: "checkbox"
+            displayHint: Kirigami.DisplayHint.AlwaysHide
             text: qsTr("New checklist")
             onTriggered: page.newMemo(true)
         },
         Kirigami.Action {
             icon.name: "archive-extract"
             text: qsTr("Archive")
+            displayHint: Kirigami.DisplayHint.AlwaysHide
             checkable: true
             checked: page.showArchive
             onTriggered: page.showArchive = checked
@@ -114,26 +128,85 @@ Kirigami.ScrollablePage {
     header: InkHeader {
         page: page
         subtitle: page.memos.length === 1 ? qsTr("1 memo") : qsTr("%1 memos").arg(page.memos.length)
-        Kirigami.SearchField {
-            id: search
+        RowLayout {
+            Layout.topMargin: 14
             Layout.fillWidth: true
-            placeholderText: qsTr("Search memos…")
-            onTextChanged: page.refresh()
+            spacing: 12
+            // Capture: Enter saves it as a memo
+            Controls.TextField {
+                id: captureField
+                visible: !page.showArchive
+                Layout.fillWidth: true
+                leftPadding: 18
+                rightPadding: captureTools.width + 12
+                topPadding: 12
+                bottomPadding: 12
+                color: Ink.text
+                placeholderTextColor: Ink.textFaint
+                placeholderText: qsTr("Capture a thought…")
+                onAccepted: if (page.capture(text)) clear()
+                background: Rectangle {
+                    radius: Ink.radiusLarge + 2
+                    color: Ink.surface
+                    border.width: 1
+                    border.color: captureField.activeFocus ? Ink.accent : Ink.border
+                }
+                RowLayout {
+                    id: captureTools
+                    anchors.right: parent.right
+                    anchors.rightMargin: 8
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: 2
+                    CaptureButton { iconName: "checkbox"; text: qsTr("New checklist"); onClicked: page.newMemo(true) }
+                    CaptureButton { iconName: "document-edit"; text: qsTr("New memo in the editor"); onClicked: page.newMemo(false) }
+                }
+            }
+            Kirigami.SearchField {
+                id: search
+                Layout.fillWidth: page.showArchive
+                Layout.preferredWidth: 260
+                Layout.fillHeight: true
+                placeholderText: qsTr("Search memos…")
+                color: Ink.text
+                placeholderTextColor: Ink.textFaint
+                background: Rectangle {
+                    radius: Ink.radiusLarge + 2
+                    color: Ink.surface
+                    border.width: 1
+                    border.color: search.activeFocus ? Ink.accent : Ink.border
+                }
+                onTextChanged: page.refresh()
+            }
+        }
+    }
+    component CaptureButton: Controls.AbstractButton {
+        property string iconName
+        implicitWidth: 32
+        implicitHeight: 32
+        hoverEnabled: true
+        Controls.ToolTip.text: text
+        Controls.ToolTip.visible: hovered
+        background: Rectangle { radius: Ink.radiusSmall; color: parent.hovered ? Ink.hover : "transparent" }
+        contentItem: Item {
+            Kirigami.Icon { anchors.centerIn: parent; implicitWidth: 18; implicitHeight: 18; source: parent.parent.iconName; isMask: true; color: Ink.textSecondary }
         }
     }
 
     Flickable {
         id: flick
         contentHeight: board.implicitHeight + Kirigami.Units.gridUnit * 2
-        readonly property int cardWidth: Kirigami.Units.gridUnit * 15
-        readonly property int columns: Math.max(1, Math.floor((width - Kirigami.Units.largeSpacing) / (cardWidth + Kirigami.Units.largeSpacing)))
+        // As many columns as fit; the cards share the width that's left.
+        readonly property int gap: 16
+        readonly property int side: 16
+        readonly property int columns: Math.max(1, Math.floor((width - 2 * side + gap) / (Kirigami.Units.gridUnit * 15 + gap)))
+        readonly property int cardWidth: Math.floor((width - 2 * side - gap * (columns - 1)) / columns)
 
         readonly property var pinned: page.memos.filter(m => m.pinned)
         readonly property var others: page.memos.filter(m => !m.pinned)
 
         ColumnLayout {
             id: board
-            x: Math.max(0, (flick.width - implicitWidth) / 2)
+            x: flick.side
             y: Kirigami.Units.largeSpacing
             spacing: Kirigami.Units.smallSpacing
 
@@ -172,7 +245,7 @@ Kirigami.ScrollablePage {
         component MemoGrid: RowLayout {
             id: grid
             property var memos: []
-            spacing: Kirigami.Units.largeSpacing
+            spacing: flick.gap
             Repeater {
                 model: flick.columns
                 delegate: ColumnLayout {
@@ -180,7 +253,8 @@ Kirigami.ScrollablePage {
                     required property int index
                     Layout.alignment: Qt.AlignTop
                     Layout.preferredWidth: flick.cardWidth
-                    spacing: Kirigami.Units.largeSpacing
+                    Layout.maximumWidth: flick.cardWidth
+                    spacing: flick.gap
                     Repeater {
                         model: grid.memos.filter((m, i) => i % flick.columns === column.index)
                         delegate: MemoCard {

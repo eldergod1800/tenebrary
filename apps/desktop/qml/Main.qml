@@ -96,9 +96,46 @@ Kirigami.ApplicationWindow {
     // system tray, so reminders keep coming. Starting it again, the tray
     // icon or a notification brings the window back.
     readonly property bool startHidden: Qt.application.arguments.indexOf("--background") >= 0
-    visible: !startHidden
-    Component.onCompleted: if (!selfTesting) backend.clipperStart()
+    visible: false
+    Component.onCompleted: {
+        restoreWindow()
+        if (!startHidden) showWindow()
+        if (!selfTesting) backend.clipperStart()
+    }
+
+    // The window opens the way it was last: its size, and maximized or not.
+    property bool wasMaximized: false
+    property size normalSize: Qt.size(1200, 800)
+    function restoreWindow() {
+        const s = selfTesting ? {} : desktop.windowState()
+        if (s.width > 0 && s.height > 0) {
+            // it may have been on a bigger screen
+            const fit = (want, most) => most > 0 ? Math.min(want, most) : want
+            width = Math.max(minimumWidth, fit(s.width, Screen.desktopAvailableWidth))
+            height = Math.max(400, fit(s.height, Screen.desktopAvailableHeight))
+            wasMaximized = !!s.maximized
+        }
+        normalSize = Qt.size(width, height)
+    }
+    // Late, once the size and the state have settled: they change one by one.
+    Timer { id: windowChanged; interval: 400; onTriggered: root.rememberWindow() }
+    function rememberWindow() {
+        windowChanged.stop()
+        if (visibility === Window.Windowed) {
+            wasMaximized = false
+            normalSize = Qt.size(width, height)
+        } else if (visibility === Window.Maximized) {
+            wasMaximized = true
+        } else {
+            return
+        }
+        if (!selfTesting) desktop.saveWindowState(normalSize.width, normalSize.height, wasMaximized)
+    }
+    onVisibilityChanged: if (visible) windowChanged.restart()
+    onWidthChanged: if (visible) windowChanged.restart()
+    onHeightChanged: if (visible) windowChanged.restart()
     onClosing: close => {
+        if (windowChanged.running) rememberWindow()
         if (!selfTesting && desktop.keepRunning && desktop.trayShown) {
             close.accepted = false
             root.hide()
@@ -110,7 +147,9 @@ Kirigami.ApplicationWindow {
         }
     }
     function showWindow() {
-        root.show()
+        // show() alone would forget that it was maximized
+        if (!root.visible || root.visibility === Window.Minimized)
+            wasMaximized ? root.showMaximized() : root.showNormal()
         root.raise()
         root.requestActivate()
     }

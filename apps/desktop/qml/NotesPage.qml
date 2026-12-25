@@ -239,11 +239,11 @@ Kirigami.Page {
             Layout.fillWidth: true
             Layout.fillHeight: true
             color: Ink.list
+            HeaderBand {}
             ColumnLayout {
                 anchors.fill: parent
                 anchors.leftMargin: 12
                 anchors.rightMargin: 12
-                anchors.topMargin: 14
                 spacing: 8
                 PaneHeader {
                     Layout.leftMargin: 6

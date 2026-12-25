@@ -36,6 +36,7 @@ fn main() {
         "qml/PaneHeader.qml",
         "qml/InkButton.qml",
         "qml/InkHeader.qml",
+        "qml/HeaderBand.qml",
     ]))
     .qt_module("Widgets")
     .qt_module("Quick")

@@ -15,7 +15,10 @@ Rectangle {
     // anything placed inside goes under the title row (e.g. a search field)
     default property alias below: belowBox.data
     color: "transparent"
-    implicitHeight: 56 + (belowBox.children.length ? belowBox.implicitHeight + 8 : 0)
+    readonly property int barHeight: showTitle ? Ink.bandHeight : 56
+    implicitHeight: barHeight + (belowBox.children.length ? belowBox.implicitHeight + 20 : 0)
+
+    HeaderBand { visible: head.showTitle }
 
     ColumnLayout {
         id: belowBox
@@ -31,7 +34,7 @@ Rectangle {
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.top: parent.top
-        height: 56
+        height: head.barHeight
         anchors.leftMargin: 20
         anchors.rightMargin: 12
         spacing: 10
@@ -43,15 +46,15 @@ Rectangle {
                 visible: head.showTitle
                 Layout.fillWidth: true
                 text: head.page ? head.page.title : ""
-                color: Ink.textStrong
-                font.pointSize: Ink.sizeTitle
-                font.weight: Font.DemiBold
+                color: Ink.bandText
+                font.pointSize: Ink.sizeHeading
+                font.weight: Font.Bold
                 elide: Text.ElideRight
             }
             Controls.Label {
                 visible: head.subtitle !== ""
                 text: head.subtitle
-                color: Ink.textFaint
+                color: Ink.bandMuted
                 font.pointSize: Ink.sizeSmall
             }
         }

@@ -214,19 +214,21 @@ Kirigami.Page {
           Layout.fillWidth: true
           Layout.fillHeight: true
           color: Ink.list
+          HeaderBand {}
           ColumnLayout {
             anchors.fill: parent
             anchors.leftMargin: 18
             anchors.rightMargin: 18
-            anchors.topMargin: 16
             spacing: 10
             RowLayout {
                 Layout.fillWidth: true
                 Layout.leftMargin: 4
+                Layout.preferredHeight: Ink.bandHeight
+                Layout.bottomMargin: 4
                 spacing: 12
                 Controls.Label {
                     text: page.title
-                    color: Ink.textStrong
+                    color: Ink.bandText
                     font.pointSize: Ink.sizeHeading
                     font.weight: Font.Bold
                 }
@@ -235,7 +237,7 @@ Kirigami.Page {
                     text: page.scope === "view:today" || page.calendarMode ? new Date().toLocaleDateString(Qt.locale(), "dddd, MMMM d")
                         : page.shopping ? qsTr("%1 to buy").arg(page.tasks.length - page.ticked)
                         : page.tasks.length === 1 ? qsTr("1 task") : qsTr("%1 tasks").arg(page.tasks.length)
-                    color: Ink.textFaint
+                    color: Ink.bandMuted
                     elide: Text.ElideRight
                 }
                 InkButton {

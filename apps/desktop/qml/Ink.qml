@@ -20,6 +20,13 @@ QtObject {
     readonly property color raised: dark ? "#24262d" : "#f3f3f7"
     readonly property color line: dark ? "#2c2e36" : "#dddde6"
     readonly property color border: dark ? "#33363e" : "#c9cad6"
+    // the band behind a page's title, left to right
+    readonly property color bandFrom: dark ? "#4a3f8f" : "#cfc6ff"
+    readonly property color bandMid: dark ? "#3a3f7d" : "#d3d4fb"
+    readonly property color bandTo: dark ? "#27506f" : "#c3e0f3"
+    readonly property color bandText: dark ? "#ffffff" : "#1b1838"
+    readonly property color bandMuted: dark ? "#d3d2ea" : "#47456a"
+    readonly property int bandHeight: 64
     // selection
     readonly property color selected: dark ? "#26243a" : "#e9e6ff"
     readonly property color selectedNav: dark ? "#2a2840" : "#dedaff"
