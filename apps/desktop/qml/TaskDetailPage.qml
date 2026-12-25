@@ -23,7 +23,8 @@ Kirigami.Page {
 
     function reload() {
         t = JSON.parse(backend.taskDetail(itemId))
-        dueField.text = t.dueText || ""
+        dueField.text = dayText
+        timeField.text = timeText
         repeatField.text = t.repeat || ""
         tagsField.text = (t.tags || []).map(x => "#" + x).join(" ")
     }
@@ -54,6 +55,21 @@ Kirigami.Page {
         ]
         duePicker.open()
     }
+    // "Today 5:00 PM" shows as a day and a time, each in its own field.
+    readonly property string timeText: (/ (\d{1,2}:\d\d [AP]M)$/i.exec(t.dueText || "") || ["", ""])[1]
+    readonly property string dayText: (t.dueText || "").slice(0, (t.dueText || "").length - (timeText ? timeText.length + 1 : 0))
+    readonly property alias timePicker: timePicker
+    // "HH:MM" or null. Without a day yet: today, or tomorrow if that's past.
+    function setDueTime(time) {
+        if (!t.due && !time) return
+        let date = t.due ? t.due.date : ""
+        if (!date) {
+            const now = new Date()
+            const past = time <= String(now.getHours()).padStart(2, "0") + ":" + String(now.getMinutes()).padStart(2, "0")
+            date = JSON.parse(backend.parseDue(past ? "tomorrow" : "today")).date
+        }
+        patch({ due: { date: date, time: time } })
+    }
     // Another day; a time that was set stays.
     function setDueDay(date) {
         patch({ due: { date: date, time: t.due ? t.due.time : null } })
@@ -63,7 +79,7 @@ Kirigami.Page {
         target: page.backend
         function onRevisionChanged() { reloadTimer.restart() }
     }
-    Timer { id: reloadTimer; interval: 250; onTriggered: { if (!dueField.activeFocus && !repeatField.activeFocus && !tagsField.activeFocus) page.reload() } }
+    Timer { id: reloadTimer; interval: 250; onTriggered: { if (!dueField.activeFocus && !timeField.activeFocus && !repeatField.activeFocus && !tagsField.activeFocus) page.reload() } }
 
     actions: [
         Kirigami.Action {
@@ -179,11 +195,11 @@ Kirigami.Page {
                         font.weight: Font.Medium
                         placeholderText: qsTr("e.g. fri 5pm")
                         onEditingFinished: {
-                            if (text.trim() === (page.t.dueText || "")) return
+                            if (text.trim() === page.dayText) return
                             if (text.trim() === "") { page.patch({ due: null }); return }
                             const d = JSON.parse(page.backend.parseDue(text))
-                            if (d) page.patch({ due: { date: d.date, time: d.time } })
-                            else { applicationWindow().showPassiveNotification(qsTr("Couldn't read that date. Try “tomorrow”, “fri 5pm” or “12/29”.")); text = page.t.dueText || "" }
+                            if (d) page.patch({ due: { date: d.date, time: d.time || (page.t.due ? page.t.due.time : null) } })
+                            else { applicationWindow().showPassiveNotification(qsTr("Couldn't read that date. Try “tomorrow”, “fri 5pm” or “12/29”.")); text = page.dayText }
                         }
                     }
                     TileButton {
@@ -196,6 +212,44 @@ Kirigami.Page {
                             x: parent.width - width
                             onPicked: date => page.setDueDay(date)
                             onCleared: page.patch({ due: null })
+                        }
+                    }
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 0
+                    Controls.TextField {
+                        id: timeField
+                        Layout.fillWidth: true
+                        leftPadding: 0
+                        background: null
+                        color: page.t.overdue ? Ink.danger : Ink.text
+                        placeholderTextColor: Ink.textFaint
+                        font.weight: Font.Medium
+                        placeholderText: qsTr("Add a time")
+                        Accessible.name: qsTr("Time")
+                        onEditingFinished: {
+                            if (text.trim() === page.timeText) return
+                            if (text.trim() === "") { page.setDueTime(null); return }
+                            const d = JSON.parse(page.backend.parseDue(text))
+                            if (d && d.time) page.setDueTime(d.time)
+                            else { applicationWindow().showPassiveNotification(qsTr("Couldn't read that time. Try “5pm”, “5:30pm” or “17:30”.")); text = page.timeText }
+                        }
+                    }
+                    TileButton {
+                        icon.name: "clock"
+                        text: qsTr("Pick a time")
+                        onClicked: {
+                            if (timePicker.visible) { timePicker.close(); return }
+                            timePicker.selected = page.t.due && page.t.due.time ? page.t.due.time : ""
+                            timePicker.open()
+                        }
+                        TimePickerPopup {
+                            id: timePicker
+                            y: parent.height + 6
+                            x: parent.width - width
+                            onPicked: time => page.setDueTime(time)
+                            onCleared: page.setDueTime(null)
                         }
                     }
                 }

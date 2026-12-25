@@ -456,6 +456,7 @@ impl App {
                     _ => {}
                 }
             }
+            remind_at_new_time(t, false);
         }
         self.change(|v| v.put(&mut item))?;
         Ok(item.id.to_string())
@@ -524,7 +525,9 @@ impl App {
                     t.priority = n.min(3) as u8;
                 }
                 if let Some(d) = p.get("due") {
+                    let had_time = has_time(t);
                     t.due = serde_json::from_value::<Option<Due>>(d.clone()).ok().flatten().filter(|d| d.date().is_some());
+                    remind_at_new_time(t, had_time);
                 }
                 if let Some(r) = p.get("repeat") {
                     t.repeat = serde_json::from_value::<Option<Repeat>>(r.clone()).ok().flatten();
@@ -1374,6 +1377,22 @@ fn task_json(item: &Item, all: &[Item], today: jiff::civil::Date) -> Value {
     })
 }
 
+fn has_time(t: &pim_core::tasks::TaskFields) -> bool {
+    t.due.as_ref().is_some_and(|d| d.time().is_some())
+}
+
+/// A time that is new on a task also reminds at that time, unless it has a
+/// reminder already. Changing the time later adds nothing, so a reminder
+/// turned off stays off. Taking the time away takes "at due time" with it
+/// (it would otherwise turn into one at 9:00).
+fn remind_at_new_time(t: &mut pim_core::tasks::TaskFields, had_time: bool) {
+    match (had_time, has_time(t)) {
+        (false, true) if t.reminders.is_empty() => t.reminders = vec![0],
+        (true, false) if t.due.is_some() && t.reminders == [0] => t.reminders.clear(),
+        _ => {}
+    }
+}
+
 /// "Today", "Tomorrow 5:00 PM", "Wed", "Dec 29", "Jan 15, 2028".
 pub fn due_text(d: &pim_core::tasks::Due, today: jiff::civil::Date) -> String {
     let Some(date) = d.date() else { return d.date.clone() };
@@ -1522,6 +1541,29 @@ mod tests {
         let r = a.quick_add_task("Water plants every sunday", "view:inbox").unwrap();
         assert!(a.set_task_done(&r, true).unwrap().starts_with("Next: "));
         assert!(a.next_reminder_ms(0) == 0, "no reminders set");
+    }
+
+    #[test]
+    fn a_new_time_reminds() {
+        let mut a = app();
+        let rem = |a: &App, id: &str| serde_json::from_str::<Value>(&a.task_detail(id)).unwrap()["reminders"].clone();
+        let id = a.quick_add_task("Call Bob tomorrow", "").unwrap();
+        assert_eq!(rem(&a, &id), json!([]), "a day alone doesn't remind");
+        a.update_task(&id, r#"{"due":{"date":"2030-01-02","time":"17:00"}}"#).unwrap();
+        assert_eq!(rem(&a, &id), json!([0]), "a new time does");
+        a.update_task(&id, r#"{"reminders":[]}"#).unwrap();
+        a.update_task(&id, r#"{"due":{"date":"2030-01-03","time":"18:00"}}"#).unwrap();
+        assert_eq!(rem(&a, &id), json!([]), "turned off stays off");
+        a.update_task(&id, r#"{"reminders":[0]}"#).unwrap();
+        a.update_task(&id, r#"{"due":{"date":"2030-01-03","time":null}}"#).unwrap();
+        assert_eq!(rem(&a, &id), json!([]), "goes with the time");
+        a.update_task(&id, r#"{"reminders":[1440]}"#).unwrap();
+        a.update_task(&id, r#"{"due":{"date":"2030-01-03","time":"18:00"}}"#).unwrap();
+        assert_eq!(rem(&a, &id), json!([1440]), "one that was chosen is kept");
+        a.update_task(&id, r#"{"due":{"date":"2030-01-03","time":"19:00"},"reminders":[30]}"#).unwrap();
+        assert_eq!(rem(&a, &id), json!([30]));
+        let q = a.quick_add_task("Dentist tomorrow 5pm", "").unwrap();
+        assert_eq!(rem(&a, &q), json!([0]), "typed in the title");
     }
 
     #[test]

@@ -48,7 +48,12 @@ import org.json.JSONObject
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.rememberDatePickerState
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TimePicker
+import androidx.compose.material3.rememberTimePickerState
+import androidx.compose.ui.platform.LocalContext
 import java.time.LocalDate
+import java.time.LocalTime
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -64,6 +69,8 @@ fun TaskSheet(id: String, onDismiss: () -> Unit) {
     var repeatText by remember { mutableStateOf("") }
     var subtask by remember { mutableStateOf("") }
     var pickDate by remember { mutableStateOf(false) }
+    var pickTime by remember { mutableStateOf(false) }
+    val clock24 = android.text.format.DateFormat.is24HourFormat(LocalContext.current)
 
     fun patch(p: JSONObject, after: () -> Unit = {}) = co.launch {
         try {
@@ -116,7 +123,11 @@ fun TaskSheet(id: String, onDismiss: () -> Unit) {
                 Text("Subtask of “${task.str("parentTitle")}”", style = MaterialTheme.typography.bodySmall)
             }
 
-            // Due date
+            // Due date and time
+            val dueDate = task.optJSONObject("due")?.str("date").orEmpty()
+            val dueTime = task.optJSONObject("due")?.takeIf { !it.isNull("time") }?.str("time").orEmpty()
+            fun setDue(date: String, time: String) =
+                patch(JSONObject().put("due", JSONObject().put("date", date).put("time", time.ifEmpty { JSONObject.NULL })))
             Text("Due", style = MaterialTheme.typography.titleSmall)
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (task.str("dueText").isNotEmpty()) {
@@ -124,11 +135,13 @@ fun TaskSheet(id: String, onDismiss: () -> Unit) {
                     TextButton(onClick = { patch(JSONObject().put("due", JSONObject.NULL)) }) { Text("Clear") }
                 }
                 TextButton(onClick = { pickDate = true }) { Text("Pick a date…") }
+                TextButton(onClick = { pickTime = true }) { Text(if (dueTime.isEmpty()) "Add a time…" else "Change time…") }
+                if (dueTime.isNotEmpty()) TextButton(onClick = { setDue(dueDate, "") }) { Text("No time") }
                 for (q in listOf("today", "tomorrow", "next week")) {
                     TextButton(onClick = {
                         co.launch {
                             val d = io { Pim.core.parseDue(q) }.obj()
-                            if (d.has("date")) patch(JSONObject().put("due", JSONObject().put("date", d.str("date")).put("time", d.opt("time"))))
+                            if (d.has("date")) setDue(d.str("date"), dueTime) // a set time stays
                         }
                     }) { Text(q.replaceFirstChar { it.uppercase() }) }
                 }
@@ -142,14 +155,32 @@ fun TaskSheet(id: String, onDismiss: () -> Unit) {
                     confirmButton = {
                         TextButton(enabled = state.selectedDateMillis != null, onClick = {
                             state.selectedDateMillis?.let { ms ->
-                                val time = task.optJSONObject("due")?.opt("time") ?: JSONObject.NULL // a set time stays
-                                patch(JSONObject().put("due", JSONObject().put("date", LocalDate.ofEpochDay(Math.floorDiv(ms, 86_400_000L)).toString()).put("time", time)))
+                                setDue(LocalDate.ofEpochDay(Math.floorDiv(ms, 86_400_000L)).toString(), dueTime) // a set time stays
                             }
                             pickDate = false
                         }) { Text("Set date") }
                     },
                     dismissButton = { TextButton(onClick = { pickDate = false }) { Text("Cancel") } },
                 ) { DatePicker(state) }
+            }
+            if (pickTime) {
+                val start = remember { runCatching { LocalTime.parse(dueTime) }.getOrNull() ?: LocalTime.of((LocalTime.now().hour + 1) % 24, 0) }
+                val state = rememberTimePickerState(start.hour, start.minute, clock24)
+                AlertDialog(
+                    onDismissRequest = { pickTime = false },
+                    title = { Text("Due time") },
+                    text = { TimePicker(state) },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            val time = LocalTime.of(state.hour, state.minute)
+                            // without a day yet: today, or tomorrow if that's past
+                            val day = dueDate.ifEmpty { LocalDate.now().plusDays(if (time > LocalTime.now()) 0 else 1).toString() }
+                            setDue(day, time.toString())
+                            pickTime = false
+                        }) { Text("Set time") }
+                    },
+                    dismissButton = { TextButton(onClick = { pickTime = false }) { Text("Cancel") } },
+                )
             }
             val duePreview by produceState(JSONObject(), dueText) { value = if (dueText.isBlank()) JSONObject() else io { Pim.core.parseDue(dueText) }.obj() }
             OutlinedTextField(

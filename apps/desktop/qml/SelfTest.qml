@@ -462,10 +462,33 @@ QtObject {
                 const after = JSON.parse(t.backend.taskDetail(dp.itemId))
                 t.check(after.title === "Pay rent (online)" && after.repeat === "every month" && after.list === "Bills",
                         "title and notes saved, task fields kept")
+                // a time next to the date; each keeps the other
+                const day = dp.t.due.date, had = dp.t.due.time || null
+                dp.setDueTime("17:30")
+                t.check(dp.t.due.date === day && dp.t.due.time === "17:30" && dp.timeText === "5:30 PM" && dp.t.dueText === dp.dayText + " 5:30 PM",
+                        "time added to the due date: " + dp.dayText + " | " + dp.timeText)
+                dp.setDueDay("2027-03-04")
+                t.check(dp.t.due.date === "2027-03-04" && dp.t.due.time === "17:30", "another day keeps the time")
+                for (const x of ["00:05", "09:00", "12:00", "17:30", "23:59"]) {
+                    dp.timePicker.show(x)
+                    t.check(dp.timePicker.current() === x, "time picker reads and gives " + x + ": " + dp.timePicker.current())
+                }
+                dp.setDueTime(null)
+                t.check(dp.t.due.date === "2027-03-04" && !dp.t.due.time && dp.timeText === "", "time removed, date kept")
+                dp.patch({ due: null, reminders: [] })
+                dp.setDueTime("23:59")
+                t.check(JSON.stringify(dp.t.reminders) === "[0]", "a new time reminds at that time: " + JSON.stringify(dp.t.reminders))
+                t.check(dp.t.due && dp.t.due.time === "23:59" && dp.dayText === "Today", "a time alone means today: " + dp.t.dueText)
+                dp.patch({ due: { date: day, time: "17:30" } })
+                dp.timePicker.selected = "17:30"
+                dp.timePicker.open()
                 t.shot("13-tasks")
                 break
             }
             case 35:
+                t.check(t.page().timePicker.current() === "17:30", "time picker opens on the task's time")
+                t.shot("13-task-time")
+                t.page().timePicker.close()
                 for (const n of ["Grocery list", "Furnace filter sizes", "Wi-Fi passwords to rotate", "Book ideas"]) {
                     const id = t.backend.createItem("note", n)
                     t.backend.saveItem(id, n, "<p>Some text for " + n + "</p>", "")

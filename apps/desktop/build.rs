@@ -22,6 +22,7 @@ fn main() {
         "qml/TasksPage.qml",
         "qml/TaskRow.qml",
         "qml/DatePickerPopup.qml",
+        "qml/TimePickerPopup.qml",
         "qml/TaskDetailPage.qml",
         "qml/TaskCalendar.qml",
         "qml/HabitsPage.qml",

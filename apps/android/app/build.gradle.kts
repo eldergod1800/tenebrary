@@ -22,8 +22,8 @@ android {
         applicationId = "com.tech4mortals.tenebrary"
         minSdk = 29
         targetSdk = 35
-        versionCode = 8
-        versionName = "0.2.7"
+        versionCode = 9
+        versionName = "0.2.8"
     }
 
     signingConfigs {
