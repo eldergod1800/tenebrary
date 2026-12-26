@@ -7,7 +7,8 @@ Unlock or sign in to sync, To-dos (views, lists, quick add, due dates,
 repeats, reminders, subtasks), Notes (folders, block editor), Memos,
 Habits (check-ins, counts, history, schedules, reminders) and Journal
 (timeline, on this day, starred, mood/place/weather). Rich formatting,
-tables and pictures are edited on the desktop.
+tables and pictures are edited on the desktop. Press and hold any item to
+move it to a folder, list or other section, or to the trash.
 
 ## Build
 

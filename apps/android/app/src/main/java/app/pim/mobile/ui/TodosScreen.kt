@@ -180,11 +180,14 @@ fun TodosScreen(modifier: Modifier) {
             }
             LazyColumn(Modifier.fillMaxSize()) {
                 items(rows, key = { it.second.str("id") }) { (depth, t) ->
-                    TaskRow(t, depth, onOpen = {
+                    fun openIt() {
                         open = t.str("id")
                         // opening a folded task also unfolds its subtasks
                         if (t.optBoolean("collapsed") && t.optInt("subtasks") > 0) collapse(t, false)
-                    }, onCollapse = { collapse(t, !t.optBoolean("collapsed")) }, onToggle = { done -> toggle(t, done) }, shopping = shopping)
+                    }
+                    HoldMenu(t, "task", ::openIt) { hold ->
+                        TaskRow(t, depth, onHold = hold, onOpen = ::openIt, onCollapse = { collapse(t, !t.optBoolean("collapsed")) }, onToggle = { done -> toggle(t, done) }, shopping = shopping)
+                    }
                     HorizontalDivider(Modifier.padding(start = 72.dp + 28.dp * depth))
                 }
             }
@@ -253,10 +256,10 @@ fun TaskCheck(done: Boolean, priority: Int, onToggle: (Boolean) -> Unit) {
 }
 
 @Composable
-private fun TaskRow(t: JSONObject, depth: Int, onOpen: () -> Unit, onCollapse: () -> Unit, onToggle: (Boolean) -> Unit, shopping: Boolean = false) {
+private fun TaskRow(t: JSONObject, depth: Int, onHold: () -> Unit, onOpen: () -> Unit, onCollapse: () -> Unit, onToggle: (Boolean) -> Unit, shopping: Boolean = false) {
     val done = t.optBoolean("done")
     // in the store the whole row ticks; the (i) opens it
-    Row(Modifier.fillMaxWidth().clickable(onClick = { if (shopping) onToggle(!done) else onOpen() }).padding(start = 28.dp * depth, end = 16.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().tapOrHold({ if (shopping) onToggle(!done) else onOpen() }, onHold).padding(start = 28.dp * depth, end = 16.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         // the arrow's space stays, so the checkboxes line up
         Box(Modifier.width(36.dp).height(44.dp), contentAlignment = Alignment.Center) {
             if (t.optInt("subtasks") > 0) {

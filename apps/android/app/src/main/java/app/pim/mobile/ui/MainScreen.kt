@@ -36,7 +36,15 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.focus.focusProperties
 import app.pim.mobile.Pim
+import app.pim.mobile.reason
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
 
 enum class Tab(val label: String) { Todos("To-dos"), Notes("Notes"), Memos("Memos"), Habits("Habits"), Journal("Journal"), Dates("Dates") }
 
@@ -62,6 +70,27 @@ fun MainScreen() {
                 Pim.notices.compareAndSet(msg, null)
             }
         }
+    }
+
+    LaunchedEffect(Unit) {
+        // A newer one replaces the message still showing.
+        Pim.undo.collectLatest { u ->
+            if (u != null) {
+                val r = snackbar.showSnackbar(u.message, "Undo", duration = SnackbarDuration.Long)
+                Pim.undo.compareAndSet(u, null)
+                if (r == SnackbarResult.ActionPerformed) Pim.scope.launch {
+                    try { u.back(); Pim.changed() } catch (e: Exception) { Pim.notices.value = e.reason() }
+                }
+            }
+        }
+    }
+    var moving by remember { mutableStateOf<Moving?>(null) }
+    // After typing in the sheet, Android gives focus to the first text field
+    // of the screen when it closes, and the keyboard would come up again.
+    var canFocus by remember { mutableStateOf(true) }
+    LaunchedEffect(moving) {
+        if (moving != null) canFocus = false
+        else if (!canFocus) { delay(400); canFocus = true }
     }
 
     // Keeps each tab as it was (folder, search, place in the list) while a
@@ -120,14 +149,15 @@ fun MainScreen() {
             }
         },
     ) { pad ->
-        val m = Modifier.padding(pad)
-        tabs.SaveableStateProvider(tab.name) { when (tab) {
+        val m = Modifier.focusProperties { if (!canFocus) this.canFocus = false }.padding(pad)
+        CompositionLocalProvider(LocalMove provides { moving = it }) { tabs.SaveableStateProvider(tab.name) { when (tab) {
             Tab.Todos -> TodosScreen(m)
             Tab.Notes -> NotesScreen("note", m, open = { editing = it })
             Tab.Memos -> NotesScreen("memo", m, open = { editing = it })
             Tab.Habits -> HabitsScreen(m)
             Tab.Journal -> JournalScreen(m, open = { editing = it })
             Tab.Dates -> DatesScreen(m)
-        } }
+        } } }
     }
+    moving?.let { MoveFlow(it) { moving = null } }
 }

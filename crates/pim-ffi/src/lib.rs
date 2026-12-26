@@ -254,6 +254,21 @@ impl PimApp {
         self.a().update_date(&id, &patch).map_err(fail)
     }
 
+    // ── move ──
+
+    /// What to ask before moving an item to a section; "" = nothing.
+    pub fn move_warning(&self, id: String, section: String) -> String {
+        self.a().move_warning(&id, &section)
+    }
+    /// To another section, folder or list (`place`).
+    pub fn move_item(&self, id: String, section: String, place: String) -> R<()> {
+        self.a().move_item(&id, &section, &place).map_err(fail)
+    }
+    /// Puts it back as it was; only until the vault locks.
+    pub fn undo_move_item(&self, id: String) -> R<()> {
+        self.a().undo_move_item(&id).map_err(fail)
+    }
+
     // ── trash ──
 
     pub fn delete_item(&self, id: String) -> R<()> {

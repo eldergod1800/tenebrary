@@ -137,10 +137,10 @@ fun MemoBoard(items: List<JSONObject>, sameSize: Boolean, open: (String) -> Unit
     ) {
         if (pinned.isNotEmpty()) {
             item(key = "pinned", span = StaggeredGridItemSpan.FullLine) { BoardLabel("Pinned", pinned.size) }
-            items(pinned, key = { it.str("id") }) { m -> MemoCard(m, sameSize) { open(m.str("id")) } }
+            items(pinned, key = { it.str("id") }) { m -> HoldMenu(m, "memo", { open(m.str("id")) }) { hold -> MemoCard(m, sameSize, hold) { open(m.str("id")) } } }
             if (others.isNotEmpty()) item(key = "others", span = StaggeredGridItemSpan.FullLine) { BoardLabel("Others", others.size) }
         }
-        items(others, key = { it.str("id") }) { m -> MemoCard(m, sameSize) { open(m.str("id")) } }
+        items(others, key = { it.str("id") }) { m -> HoldMenu(m, "memo", { open(m.str("id")) }) { hold -> MemoCard(m, sameSize, hold) { open(m.str("id")) } } }
     }
 }
 
@@ -151,7 +151,7 @@ private fun BoardLabel(text: String, count: Int) = Text(
 )
 
 @Composable
-private fun MemoCard(item: JSONObject, sameSize: Boolean, onClick: () -> Unit) {
+private fun MemoCard(item: JSONObject, sameSize: Boolean, onHold: () -> Unit, onClick: () -> Unit) {
     val c = MaterialTheme.colorScheme
     val dark = LocalInk.current.dark
     val color = memoColor(item.str("color"), dark)
@@ -170,8 +170,7 @@ private fun MemoCard(item: JSONObject, sameSize: Boolean, onClick: () -> Unit) {
     val all = checks?.optInt(1) ?: 0
 
     Surface(
-        onClick = onClick,
-        modifier = Modifier.fillMaxWidth().then(if (sameSize) Modifier.height(178.dp) else Modifier),
+        modifier = Modifier.fillMaxWidth().then(if (sameSize) Modifier.height(178.dp) else Modifier).clip(RoundedCornerShape(14.dp)).tapOrHold(onClick, onHold),
         shape = RoundedCornerShape(14.dp), color = paper,
         border = BorderStroke(1.dp, color?.let { tone.copy(alpha = 0.45f) } ?: c.outlineVariant),
     ) {

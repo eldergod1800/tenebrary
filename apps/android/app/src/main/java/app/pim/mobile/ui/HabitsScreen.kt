@@ -120,7 +120,7 @@ fun HabitsScreen(modifier: Modifier) {
                 }
                 LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 88.dp)) {
                     items(habits, key = { it.str("id") }) { h ->
-                        HabitRow(h, onOpen = { open = h.str("id") })
+                        HoldMenu(h, "habit", { open = h.str("id") }) { hold -> HabitRow(h, hold, onOpen = { open = h.str("id") }) }
                         HorizontalDivider(Modifier.padding(start = 76.dp))
                     }
                 }
@@ -206,9 +206,9 @@ fun DayDot(state: String, color: Color, size: Int = 12, modifier: Modifier = Mod
 }
 
 @Composable
-private fun HabitRow(h: JSONObject, onOpen: () -> Unit) {
+private fun HabitRow(h: JSONObject, onHold: () -> Unit, onOpen: () -> Unit) {
     val color = habitColor(h.str("color"))
-    Row(Modifier.fillMaxWidth().clickable(onClick = onOpen).padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().tapOrHold(onOpen, onHold).padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         HabitButton(h, onLongClick = onOpen)
         Spacer(Modifier.width(16.dp))
         Column(Modifier.weight(1f)) {

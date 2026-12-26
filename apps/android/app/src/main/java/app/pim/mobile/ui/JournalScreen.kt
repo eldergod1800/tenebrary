@@ -44,6 +44,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.draw.clip
+import androidx.compose.material3.CardDefaults
 import app.pim.mobile.Pim
 import app.pim.mobile.io
 import app.pim.mobile.obj
@@ -134,7 +136,7 @@ fun JournalScreen(modifier: Modifier, open: (String) -> Unit) {
                                 val label = runCatching { LocalDate.parse("$header-01").format(DateTimeFormatter.ofPattern("MMMM yyyy")) }.getOrDefault(header)
                                 Text(label, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(4.dp, 8.dp))
                             }
-                            EntryCard(e, scope == "onthisday") { open(e.str("id")) }
+                            HoldMenu(e, "journal", { open(e.str("id")) }) { hold -> EntryCard(e, scope == "onthisday", hold) { open(e.str("id")) } }
                         }
                     }
                 }
@@ -160,8 +162,8 @@ fun JournalScreen(modifier: Modifier, open: (String) -> Unit) {
 }
 
 @Composable
-private fun EntryCard(e: JSONObject, yearsAgo: Boolean, onClick: () -> Unit) {
-    Card(Modifier.fillMaxWidth().clickable(onClick = onClick)) {
+private fun EntryCard(e: JSONObject, yearsAgo: Boolean, onHold: () -> Unit, onClick: () -> Unit) {
+    Card(Modifier.fillMaxWidth().clip(CardDefaults.shape).tapOrHold(onClick, onHold)) {
         Column(Modifier.padding(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 val mood = e.optInt("mood")

@@ -74,6 +74,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.draw.clip
 import app.pim.mobile.Pim
 import app.pim.mobile.io
 import app.pim.mobile.obj
@@ -128,7 +129,7 @@ fun DatesScreen(modifier: Modifier) {
                     }
                 }
                 LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(12.dp, 4.dp, 12.dp, 88.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(dates, key = { it.str("id") }) { d -> DateRow(d) { open = d.str("id") } }
+                    items(dates, key = { it.str("id") }) { d -> HoldMenu(d, "date", { open = d.str("id") }) { hold -> DateRow(d, hold) { open = d.str("id") } } }
                 }
             }
         }
@@ -139,13 +140,13 @@ fun DatesScreen(modifier: Modifier) {
 }
 
 @Composable
-private fun DateRow(d: JSONObject, onClick: () -> Unit) {
+private fun DateRow(d: JSONObject, onHold: () -> Unit, onClick: () -> Unit) {
     val c = MaterialTheme.colorScheme
     val tint = tintOf(d.str("kind"))
     val next = d.optJSONObject("next")
     val since = d.optJSONObject("since")
     val days = (next ?: since)?.optLong("days") ?: 0
-    Surface(onClick = onClick, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp), color = c.surfaceContainerLow, border = BorderStroke(1.dp, c.outlineVariant)) {
+    Surface(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).tapOrHold(onClick, onHold), shape = RoundedCornerShape(14.dp), color = c.surfaceContainerLow, border = BorderStroke(1.dp, c.outlineVariant)) {
         Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(
                 Modifier.width(76.dp).height(58.dp).background(tint.copy(alpha = 0.15f), RoundedCornerShape(10.dp)),

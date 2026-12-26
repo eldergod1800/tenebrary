@@ -54,6 +54,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.snapshots.Snapshot
 import app.pim.mobile.Pim
 import app.pim.mobile.io
 import app.pim.mobile.objects
@@ -135,8 +138,14 @@ fun NotesScreen(section: String, modifier: Modifier, open: (String) -> Unit) {
                 }
                 if (loaded == null) Box(Modifier.fillMaxSize())
                 else if (memo) MemoBoard(items, sameSize, open) else key(folder) { // each folder starts at the top
-                    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(12.dp, 4.dp, 12.dp, 88.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(items, key = { it.str("id") }) { item -> NoteCard(item) { open(item.str("id")) } }
+                    val list = rememberLazyListState()
+                    // At the top, stay there: a note just moved or changed goes
+                    // first, and would be hidden above what was the first one.
+                    remember(items) {
+                        Snapshot.withoutReadObservation { if (list.firstVisibleItemIndex == 0 && list.firstVisibleItemScrollOffset == 0) list.requestScrollToItem(0) }
+                    }
+                    LazyColumn(Modifier.fillMaxSize(), list, contentPadding = PaddingValues(12.dp, 4.dp, 12.dp, 88.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(items, key = { it.str("id") }) { item -> HoldMenu(item, "note", { open(item.str("id")) }) { hold -> NoteCard(item, hold) { open(item.str("id")) } } }
                     }
                 }
             }
@@ -164,9 +173,9 @@ fun NotesScreen(section: String, modifier: Modifier, open: (String) -> Unit) {
 }
 
 @Composable
-private fun NoteCard(item: JSONObject, onClick: () -> Unit) {
+private fun NoteCard(item: JSONObject, onHold: () -> Unit, onClick: () -> Unit) {
     val c = MaterialTheme.colorScheme
-    Surface(onClick = onClick, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp), color = c.surfaceContainerLow, border = BorderStroke(1.dp, c.outlineVariant)) {
+    Surface(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).tapOrHold(onClick, onHold), shape = RoundedCornerShape(14.dp), color = c.surfaceContainerLow, border = BorderStroke(1.dp, c.outlineVariant)) {
         Column(Modifier.padding(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (item.optBoolean("pinned")) {

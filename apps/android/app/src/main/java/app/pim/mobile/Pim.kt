@@ -30,6 +30,10 @@ object Pim {
     /** One-off messages for a snackbar (sync conflicts, "Next: …"). */
     val notices = MutableStateFlow<String?>(null)
 
+    /** The last thing that can be undone from its message. */
+    class Undo(val message: String, val back: () -> Unit)
+    val undo = MutableStateFlow<Undo?>(null)
+
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var syncJob: Job? = null
     private var loop: Job? = null
@@ -73,6 +77,7 @@ object Pim {
     fun lock() {
         loop?.cancel()
         syncJob?.cancel()
+        undo.value = null // names an item, and can't be undone any more
         core.lock()
         unlocked.value = false
     }
@@ -82,6 +87,17 @@ object Pim {
         revision.value++
         syncSoon(4_000)
         scope.launch { Reminders.schedule(ctx) }
+    }
+
+    /** Runs a change; `message` then shows with an Undo that runs `back`. */
+    fun undoable(message: String, change: () -> Unit, back: () -> Unit) = scope.launch {
+        try {
+            change()
+            changed()
+            undo.value = Undo(message, back)
+        } catch (e: Exception) {
+            notices.value = e.reason()
+        }
     }
 
     fun syncSoon(delayMs: Long) {
