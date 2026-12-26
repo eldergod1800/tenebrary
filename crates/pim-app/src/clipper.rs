@@ -75,16 +75,7 @@ impl Settings {
         if let Some(dir) = file.parent() {
             std::fs::create_dir_all(dir)?;
         }
-        let tmp = file.with_extension("tmp");
-        let mut opts = std::fs::OpenOptions::new();
-        opts.write(true).create(true).truncate(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            opts.mode(0o600);
-        }
-        opts.open(&tmp)?.write_all(&serde_json::to_vec(self)?)?;
-        std::fs::rename(tmp, file)
+        pim_core::store::write_private(file, &serde_json::to_vec(self)?).map_err(std::io::Error::other)
     }
 
     /// A new pairing code ("XXXXX-…", 8 groups); the old one stops working.

@@ -45,13 +45,43 @@ async function shrink(blob) {
   return new Uint8Array(await small.arrayBuffer());
 }
 
+/** Loopback, or an address inside a home or office network. */
+export function local(host) {
+  host = host.toLowerCase().replace(/\.$/, "");
+  if (host === "localhost" || host.endsWith(".localhost")) return "loopback";
+  const v4 = host.match(/^(\d+)\.(\d+)\.\d+\.\d+$/); // new URL() writes every form of IPv4 like this
+  if (v4) {
+    const a = +v4[1], b = +v4[2];
+    if (a === 127 || a === 0) return "loopback";
+    return a === 10 || (a === 172 && b >= 16 && b < 32) || (a === 192 && b === 168) || (a === 169 && b === 254) || (a === 100 && b >= 64 && b < 128) ? "private" : "";
+  }
+  if (!host.startsWith("[")) return "";
+  if (host === "[::]" || host === "[::1]" || host.startsWith("[::ffff:")) return "loopback";
+  return /^\[f[cd]|^\[fe[89ab]/.test(host) ? "private" : "";
+}
+
+// A page may use its own site, and a page on the home network others there.
+function allowed(u, page) {
+  const at = u.protocol === "data:" || u.origin === page ? "" : local(u.hostname);
+  if (at === "loopback" || (at && !local(new URL(page).hostname))) throw new Error("not on the web");
+}
+
+async function get(u, page) {
+  const options = { signal: AbortSignal.timeout(10000) };
+  // Cookies only for the page's own site, and never along a redirect: a page
+  // must not make the extension do signed-in requests to other sites.
+  if (u.origin === page) {
+    try { return await fetch(u, { ...options, credentials: "include", redirect: "error" }); } catch { /* maybe redirected: without cookies */ }
+  }
+  return fetch(u, { ...options, credentials: "omit" });
+}
+
 async function one(url, page) {
   const u = new URL(url);
   if (!["http:", "https:", "data:"].includes(u.protocol)) throw new Error("not a web address");
-  if (/^(localhost|127\.|\[::1\])/.test(u.hostname) && u.origin !== page) throw new Error("this computer");
-  // Cookies only for the page's own site: a page must not make the
-  // extension do signed-in requests to other sites.
-  const answer = await fetch(url, { credentials: u.origin === page ? "include" : "omit", signal: AbortSignal.timeout(10000) });
+  allowed(u, page);
+  const answer = await get(u, page);
+  if (answer.redirected) allowed(new URL(answer.url), page); // drop what came from there
   if (!answer.ok) throw new Error(String(answer.status));
   const blob = await limited(answer);
   const bytes = new Uint8Array(await blob.arrayBuffer());

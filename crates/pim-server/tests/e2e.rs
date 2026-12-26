@@ -40,6 +40,26 @@ fn blob_files(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
 
 const PW: &str = "test-password";
 
+/// The server sends a big log in parts; a caller sees it as one, since it
+/// takes a short answer as the end of the log.
+#[test]
+fn a_big_log_arrives_whole() {
+    let (url, store, _) = start_server();
+    let t = HttpTarget::new(&url, "me").unwrap();
+    t.register(&store.invite("me").unwrap(), PW).unwrap();
+    let d = Uuid::now_v7();
+    for seq in 1..=5 {
+        t.append(d, seq, &vec![seq as u8; 12 << 20]).unwrap();
+    }
+    let seqs = |after, limit| t.read_log(d, after, limit).unwrap().into_iter().map(|(s, b)| {
+        assert!(b.len() == 12 << 20 && b[0] as u64 == s);
+        s
+    }).collect::<Vec<_>>();
+    assert_eq!(seqs(0, 500), [1, 2, 3, 4, 5]);
+    assert_eq!(seqs(1, 3), [2, 3, 4], "never more than asked for");
+    assert!(seqs(5, 500).is_empty());
+}
+
 #[test]
 fn two_devices_through_the_server() {
     let (url, store, dir) = start_server();

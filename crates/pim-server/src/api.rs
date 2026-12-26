@@ -9,7 +9,7 @@
 //! POST /v1/auth                         {kdf, auth_key}   (password changed)
 //! GET  /v1/header, PUT /v1/header       the vault header (bytes)
 //! GET  /v1/devices                      ["<uuid>", …]
-//! GET  /v1/log/{device}?after=N&limit=M {records: [{seq, data (base64)}]}
+//! GET  /v1/log/{device}?after=N&limit=M {records: [{seq, data (base64)}], more?: true (cut short by size)}
 //! PUT  /v1/log/{device}/{seq}           201, or 409 if the number is taken
 //! POST /v1/log/{device}/remove          {seqs: [N, …]}, never the last one
 //! HEAD|GET|PUT /v1/blobs/{name}
@@ -34,6 +34,8 @@ use crate::db::{valid_blob_name, valid_name, DbError, Rekey, Store};
 
 const MAX_BODY: usize = 64 << 20;
 const MAX_RECORD: usize = 16 << 20;
+/// Records in one answer, before base64 (clients take up to 80 MiB).
+const MAX_PAGE: usize = 32 << 20;
 const MAX_HEADER: usize = 1 << 20;
 const MAX_PLAN: usize = 256 << 10;
 
@@ -334,12 +336,16 @@ struct LogQuery {
 async fn read_log(State(s): State<Store>, Current(a, _): Current, Path(device): Path<Uuid>, Query(q): Query<LogQuery>) -> ApiResult<Json<serde_json::Value>> {
     let limit = q.limit.unwrap_or(500).clamp(1, 1000);
     let b64 = base64::engine::general_purpose::STANDARD;
-    let records: Vec<_> = s
-        .read_log(a.id, device, q.after, limit)?
+    let (records, more) = s.read_log(a.id, device, q.after, limit, MAX_PAGE)?;
+    let records: Vec<_> = records
         .into_iter()
         .map(|(seq, data)| json!({ "seq": seq, "data": b64.encode(data) }))
         .collect();
-    Ok(Json(json!({ "records": records })))
+    let mut answer = json!({ "records": records });
+    if more {
+        answer["more"] = json!(true);
+    }
+    Ok(Json(answer))
 }
 
 fn check_record(seq: u64, body: &[u8]) -> ApiResult<()> {
@@ -432,6 +438,46 @@ mod tests {
     }
 
     const KDF: &str = r#"{"m_kib":65536,"t":3,"p":1,"salt":"00112233445566778899aabbccddeeff"}"#;
+
+    #[tokio::test]
+    async fn sign_in_settings_look_the_same_for_unknown_accounts() {
+        let s = store();
+        let kdf = check_kdf(&serde_json::from_str(KDF).unwrap()).ok().unwrap();
+        s.register("real", &s.invite("real").unwrap(), &kdf, &[1; 32]).unwrap().unwrap();
+        let shape = |b: Vec<u8>| {
+            let t = String::from_utf8(b).unwrap();
+            let salt = serde_json::from_str::<serde_json::Value>(&t).unwrap()["salt"].as_str().unwrap().to_string();
+            t.replace(&salt, &"x".repeat(salt.len()))
+        };
+        let app = router(s);
+        let real = call(&app, "GET", "/v1/kdf?account=real", None, vec![]).await.1;
+        let none = call(&app, "GET", "/v1/kdf?account=nobody", None, vec![]).await.1;
+        assert_ne!(real, none);
+        assert_eq!(shape(real), shape(none));
+    }
+
+    #[tokio::test]
+    async fn big_logs_come_in_parts() {
+        let s = store();
+        let kdf = check_kdf(&serde_json::from_str(KDF).unwrap()).ok().unwrap();
+        let token = s.register("me", &s.invite("me").unwrap(), &kdf, &[1; 32]).unwrap().unwrap();
+        let app = router(s);
+        let d = Uuid::now_v7();
+        for seq in 1..=5 {
+            assert_eq!(call(&app, "PUT", &format!("/v1/log/{d}/{seq}"), Some(&token), vec![7; 12 << 20]).await.0, StatusCode::CREATED);
+        }
+        let (mut after, mut pages) = (0, vec![]);
+        loop {
+            let v: serde_json::Value = serde_json::from_slice(&call(&app, "GET", &format!("/v1/log/{d}?after={after}"), Some(&token), vec![]).await.1).unwrap();
+            let r = v["records"].as_array().unwrap();
+            pages.push(r.len());
+            after = r.last().unwrap()["seq"].as_u64().unwrap();
+            if v["more"] != true {
+                break;
+            }
+        }
+        assert_eq!((pages, after), (vec![2, 2, 1], 5));
+    }
 
     #[tokio::test]
     async fn full_flow() {

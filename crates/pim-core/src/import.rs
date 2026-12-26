@@ -38,6 +38,11 @@ use crate::{Error, Result};
 
 /// Largest single file read from an export (pictures, attachments, notes).
 const MAX_ENTRY: u64 = 256 * 1024 * 1024;
+/// Everything read from one zip: this much, or [`MAX_RATIO`] times the
+/// zip's own size if that is more. Real exports stay far below; a zip made
+/// to fill the disk doesn't.
+const MAX_UNPACKED: u64 = 2 << 30;
+const MAX_RATIO: u64 = 100;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -114,8 +119,13 @@ trait ReadSeek: std::io::Read + std::io::Seek {}
 impl<T: std::io::Read + std::io::Seek> ReadSeek for T {}
 
 enum Source {
-    Zip(zip::ZipArchive<Box<dyn ReadSeek>>),
+    /// With how many bytes may still be unpacked.
+    Zip(zip::ZipArchive<Box<dyn ReadSeek>>, u64),
     Dir(PathBuf),
+}
+
+fn unpack_limit(zip_size: u64) -> u64 {
+    zip_size.saturating_mul(MAX_RATIO).max(MAX_UNPACKED)
 }
 
 impl Source {
@@ -127,7 +137,7 @@ impl Source {
         let mut head = [0u8; 21];
         let got = std::io::Read::read(&mut f, &mut head)?;
         std::io::Seek::rewind(&mut f)?;
-        let reader: Box<dyn ReadSeek> = if got == head.len() && head == crate::export::AGE_MAGIC {
+        let mut reader: Box<dyn ReadSeek> = if got == head.len() && head == crate::export::AGE_MAGIC {
             let Some(pw) = password else { return Err(Error::NeedsPassword) };
             let mut data = Vec::new();
             std::io::Read::read_to_end(&mut f, &mut data)?;
@@ -135,15 +145,17 @@ impl Source {
         } else {
             Box::new(f)
         };
+        let size = std::io::Seek::seek(&mut reader, std::io::SeekFrom::End(0))?;
+        std::io::Seek::rewind(&mut reader)?;
         zip::ZipArchive::new(reader)
-            .map(Source::Zip)
+            .map(|z| Source::Zip(z, unpack_limit(size)))
             .map_err(|e| Error::BadFile(format!("Not a zip file ({e}).")))
     }
 
     /// Every file, as a `/`-separated path relative to the root.
     fn list(&mut self) -> Vec<String> {
         match self {
-            Source::Zip(z) => (0..z.len())
+            Source::Zip(z, _) => (0..z.len())
                 .filter_map(|i| {
                     let f = z.by_index_raw(i).ok()?;
                     if f.is_dir() {
@@ -180,13 +192,19 @@ impl Source {
 
     fn read(&mut self, path: &str) -> Option<Vec<u8>> {
         match self {
-            Source::Zip(z) => {
+            Source::Zip(z, left) => {
                 let f = z.by_name(path).ok()?;
-                if f.size() > MAX_ENTRY {
+                let max = MAX_ENTRY.min(*left);
+                if f.size() > max {
                     return None;
                 }
-                let mut data = Vec::with_capacity(f.size() as usize);
-                f.take(MAX_ENTRY).read_to_end(&mut data).ok()?;
+                // The size is only what the zip claims: start small.
+                let mut data = Vec::with_capacity(f.size().min(1 << 20) as usize);
+                f.take(max + 1).read_to_end(&mut data).ok()?;
+                if data.len() as u64 > max {
+                    return None;
+                }
+                *left -= data.len() as u64;
                 Some(data)
             }
             Source::Dir(root) => {
@@ -207,7 +225,7 @@ impl Source {
     /// Last-modified time of a file, in milliseconds (0 if unknown).
     fn modified_ms(&mut self, path: &str) -> u64 {
         match self {
-            Source::Zip(z) => z
+            Source::Zip(z, _) => z
                 .by_name(path)
                 .ok()
                 .and_then(|f| f.last_modified())
@@ -378,9 +396,11 @@ fn read_json_export(path: &Path, password: Option<&str>) -> Result<Vec<u8>> {
     if body.iter().find(|b| !b.is_ascii_whitespace()) == Some(&b'{') {
         return Ok(body.to_vec());
     }
+    let limit = unpack_limit(data.len() as u64);
     let mut src = Source::Zip(
         zip::ZipArchive::new(Box::new(std::io::Cursor::new(data)) as Box<dyn ReadSeek>)
             .map_err(|_| Error::BadFile("This isn't an OpenTodo export (not JSON, not a ZIP).".to_string()))?,
+        limit,
     );
     let mut names: Vec<String> = src.list().into_iter().filter(|n| n.to_lowercase().ends_with(".json")).collect();
     names.sort_by_key(|n| n.matches('/').count());
@@ -1626,6 +1646,20 @@ mod tests {
             "warnings": []
         })
         .to_string()
+    }
+
+    #[test]
+    fn a_zip_unpacks_only_so_much() {
+        let mut w = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        for n in ["a", "b"] {
+            w.start_file(n, zip::write::SimpleFileOptions::default()).unwrap();
+            std::io::Write::write_all(&mut w, &[0; 1000]).unwrap();
+        }
+        let z = zip::ZipArchive::new(Box::new(w.finish().unwrap()) as Box<dyn ReadSeek>).unwrap();
+        let mut src = Source::Zip(z, 1500);
+        assert_eq!(src.read("a").map(|d| d.len()), Some(1000));
+        assert!(src.read("b").is_none());
+        assert_eq!((unpack_limit(10), unpack_limit(1 << 30)), (MAX_UNPACKED, 100 << 30));
     }
 
     #[test]

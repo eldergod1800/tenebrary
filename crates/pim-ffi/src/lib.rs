@@ -53,6 +53,8 @@ impl PimApp {
     /// folder (decrypted pictures, wiped on lock).
     #[uniffi::constructor]
     pub fn new(vault_dir: String, cache_dir: String) -> Arc<Self> {
+        // The app's own folder, and one process: whatever is here is left over.
+        let _ = std::fs::remove_dir_all(std::path::Path::new(&cache_dir).join("pim"));
         Arc::new(PimApp { app: Mutex::new(App::new(std::path::PathBuf::from(vault_dir), std::path::PathBuf::from(cache_dir))) })
     }
 

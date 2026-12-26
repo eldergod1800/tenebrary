@@ -108,7 +108,7 @@ impl Vault {
             vault_id: self.vault_id(),
             master: WrappedKey::wrap(&master, password::normalize(new_password).as_bytes(), kdf)?,
             slots: Vec::new(),
-            rev: crate::model::Hlc::now_millis().max(own.rev + 1),
+            rev: crate::model::Hlc::now_millis().max(own.rev.saturating_add(1)),
             epoch,
             previous: crypto::seal(&master.subkey("previous-keys/v1"), &previous_aad(self.vault_id(), epoch), &keys),
             mac: None,
@@ -124,6 +124,7 @@ impl Vault {
         if h.vault_id != self.vault_id() || h.epoch <= self.epoch {
             return Err(Error::InvalidKey);
         }
+        h.master.kdf.check_bounded()?;
         let master = h.master.unwrap(password::normalize(new_password).as_bytes())?;
         // Made by someone who had this vault's key, too.
         if !genuine(&master, header)? || !previous_keys(&master, &h)?.contains(&self.master) {

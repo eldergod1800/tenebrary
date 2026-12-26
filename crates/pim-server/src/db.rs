@@ -157,6 +157,9 @@ pub struct Store {
     secret: Arc<[u8; 32]>,
 }
 
+/// Records with their numbers.
+pub type Records = Vec<(u64, Vec<u8>)>;
+
 impl Store {
     pub fn open(dir: &Path) -> DbResult<Store> {
         std::fs::create_dir_all(dir.join("blobs"))?;
@@ -246,7 +249,8 @@ impl Store {
             h.update(b"fake-kdf/");
             h.update(name.as_bytes());
             let salt: String = h.finalize().as_bytes()[..16].iter().map(|b| format!("{b:02x}")).collect();
-            format!(r#"{{"m_kib":65536,"t":3,"p":1,"salt":"{salt}"}}"#)
+            // Written the same way as the real ones, down to the order.
+            serde_json::json!({ "m_kib": 65536, "t": 3, "p": 1, "salt": salt }).to_string()
         }))
     }
 
@@ -491,7 +495,9 @@ impl Store {
         Ok(rows.filter_map(|r| r.ok().and_then(|s| Uuid::parse_str(&s).ok())).collect())
     }
 
-    pub fn read_log(&self, account: i64, device: Uuid, after: u64, limit: usize) -> DbResult<Vec<(u64, Vec<u8>)>> {
+    /// Up to `limit` records and about `max_bytes` (always at least one
+    /// record), and whether it stopped early because of the size.
+    pub fn read_log(&self, account: i64, device: Uuid, after: u64, limit: usize, max_bytes: usize) -> DbResult<(Records, bool)> {
         let c = self.conn();
         let mut stmt = c.prepare(
             "SELECT seq, data FROM records WHERE account = ?1 AND device = ?2 AND seq > ?3 ORDER BY seq LIMIT ?4",
@@ -499,7 +505,16 @@ impl Store {
         let rows = stmt.query_map(params![account, device.to_string(), after as i64, limit as i64], |r| {
             Ok((r.get::<_, i64>(0)? as u64, r.get::<_, Vec<u8>>(1)?))
         })?;
-        Ok(rows.collect::<Result<_, _>>()?)
+        let (mut out, mut size) = (Vec::new(), 0);
+        for row in rows {
+            let row = row?;
+            size += row.1.len();
+            if size > max_bytes && !out.is_empty() {
+                return Ok((out, true));
+            }
+            out.push(row);
+        }
+        Ok((out, false))
     }
 
     /// `false` if that record number is already taken.

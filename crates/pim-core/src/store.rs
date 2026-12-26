@@ -148,11 +148,35 @@ fn slot_aad(vault_id: Uuid, slot_id: Uuid) -> Vec<u8> {
 }
 
 pub(crate) fn read_header(dir: &Path) -> Result<VaultHeader> {
+    parse_header(&header_file(dir)?)
+}
+
+fn header_file(dir: &Path) -> Result<Vec<u8>> {
     let header_path = dir.join(VAULT_FILE);
     if !header_path.exists() {
         return Err(Error::NoVault(dir.display().to_string()));
     }
-    parse_header(&std::fs::read(&header_path)?)
+    Ok(std::fs::read(&header_path)?)
+}
+
+/// Refuses a header that was altered by someone who can't open the vault,
+/// before anything is made from it. One without a mac (from before 0.2.10)
+/// is fine for a vault that is already here, but not when joining: a
+/// dishonest server could simply leave the mac out.
+fn check_header_mac(dir: &Path, master: &Key, bytes: &[u8]) -> Result<()> {
+    if parse_header(bytes)?.mac.is_none() {
+        if dir.join(DB_FILE).exists() {
+            return Ok(());
+        }
+        return Err(Error::BadFile(
+            "The vault information isn't signed. Update Tenebrary on a device that already has this vault, sync it once, then try again.".into(),
+        ));
+    }
+    let (content, mac) = header_parts(bytes)?;
+    if mac != Some(header_mac(master, &content)) {
+        return Err(Error::BadFile("The vault information (vault.json) was altered or damaged, so it wasn't used.".into()));
+    }
+    Ok(())
 }
 
 pub(crate) fn parse_header(bytes: &[u8]) -> Result<VaultHeader> {
@@ -283,13 +307,15 @@ impl Vault {
             return Ok(v);
         }
         let at = dir.clone();
-        let header = read_header(&dir)?;
+        let bytes = header_file(&dir)?;
+        let header = parse_header(&bytes)?;
         let (master, legacy) = match header.master.unwrap(nfc.as_bytes()) {
             Ok(k) => (k, false),
             // Vaults made before passwords were normalized used the raw bytes.
             Err(Error::Decrypt) if nfc.as_str() != password => (header.master.unwrap(password.as_bytes())?, true),
             Err(e) => return Err(e),
         };
+        check_header_mac(&dir, &master, &bytes)?;
         let vault = Self::open_with_master(dir, header.vault_id, header.epoch, master).map_err(|e| interrupted(&at, e))?;
         if legacy {
             // Same password, now stored in normalized form so other devices accept it.
@@ -308,14 +334,17 @@ impl Vault {
     /// `slot_id`. A wrong secret gives [`Error::Decrypt`].
     pub fn open_with_key_slot(dir: impl AsRef<Path>, slot_id: Uuid, secret: &[u8]) -> Result<Vault> {
         let dir = dir.as_ref().to_path_buf();
-        let header = read_header(&dir)?;
+        let header_bytes = header_file(&dir)?;
+        let header = parse_header(&header_bytes)?;
         let slot = header.slots.iter().find(|s| s.id == slot_id).ok_or(Error::NotFound)?;
         let kek = slot_key(header.vault_id, slot.id, secret)?;
         let mut bytes = crypto::open(&kek, &slot_aad(header.vault_id, slot.id), &slot.sealed)?;
         let arr: [u8; 32] = bytes.as_slice().try_into().map_err(|_| Error::Decrypt)?;
         bytes.zeroize();
+        let master = Key::from_bytes(arr);
+        check_header_mac(&dir, &master, &header_bytes)?;
         let at = dir.clone();
-        Self::open_with_master(dir, header.vault_id, header.epoch, Key::from_bytes(arr)).map_err(|e| interrupted(&at, e))
+        Self::open_with_master(dir, header.vault_id, header.epoch, master).map_err(|e| interrupted(&at, e))
     }
 
     pub(crate) fn open_with_master(dir: PathBuf, vault_id: Uuid, epoch: u32, master: Key) -> Result<Vault> {
@@ -626,17 +655,17 @@ impl Vault {
 
     /// Stores a changed header, to be uploaded.
     fn save_header(&self, mut header: VaultHeader) -> Result<()> {
-        header.rev = Hlc::now_millis().max(header.rev + 1);
+        header.rev = Hlc::now_millis().max(header.rev.saturating_add(1));
         write_private(&self.dir.join(VAULT_FILE), &sealed_header(&self.master, header)?)?;
         self.meta_set(HEADER_DIRTY, "1")
     }
 
-    /// Adds the mac to a header written before it existed.
+    /// Adds the mac to a header written before it existed. (A wrong one was
+    /// refused before the vault opened, see [`check_header_mac`].)
     fn check_own_header(&self) -> Result<()> {
-        let bytes = self.header_bytes()?;
-        let (content, mac) = header_parts(&bytes)?;
-        if mac != Some(header_mac(&self.master, &content)) {
-            write_private(&self.dir.join(VAULT_FILE), &sealed_header(&self.master, read_header(&self.dir)?)?)?;
+        let header = read_header(&self.dir)?;
+        if header.mac.is_none() {
+            write_private(&self.dir.join(VAULT_FILE), &sealed_header(&self.master, header)?)?;
         }
         Ok(())
     }
@@ -1217,7 +1246,9 @@ impl Vault {
     /// unlocks it and creates the local database, which sync fills.
     pub fn adopt_header(dir: impl AsRef<Path>, bytes: &[u8]) -> Result<Uuid> {
         let dir = dir.as_ref();
-        let id = Self::header_vault_id(bytes)?;
+        let header = parse_header(bytes)?;
+        header.master.kdf.check_bounded()?;
+        let id = header.vault_id;
         std::fs::create_dir_all(dir)?;
         if dir.join(VAULT_FILE).exists() || dir.join(DB_FILE).exists() {
             return Err(Error::VaultExists(dir.display().to_string()));
@@ -1667,23 +1698,32 @@ pub(crate) fn restrict_db_files(dir: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Writes a file readable only by the owner (0600 on Unix).
-pub(crate) fn write_private(path: &Path, data: &[u8]) -> Result<()> {
-    let tmp = path.with_extension("tmp");
+/// Writes a file readable only by the owner (0600 on Unix), all or nothing.
+/// The temporary file has a name of its own: two writers never share one,
+/// and nothing that was there before is written into.
+pub fn write_private(path: &Path, data: &[u8]) -> Result<()> {
+    let tmp = path.with_file_name(format!(".tmp-{}", Uuid::now_v7()));
+    let done = write_new_private(&tmp, data).and_then(|_| std::fs::rename(&tmp, path));
+    if done.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    Ok(done?)
+}
+
+fn write_new_private(tmp: &Path, data: &[u8]) -> std::io::Result<()> {
     {
         use std::io::Write;
         let mut opts = std::fs::OpenOptions::new();
-        opts.write(true).create(true).truncate(true);
+        opts.write(true).create_new(true);
         #[cfg(unix)]
         {
             use std::os::unix::fs::OpenOptionsExt;
             opts.mode(0o600);
         }
-        let mut f = opts.open(&tmp)?;
+        let mut f = opts.open(tmp)?;
         f.write_all(data)?;
         f.sync_all()?;
     }
-    std::fs::rename(&tmp, path)?;
     Ok(())
 }
 
@@ -1983,6 +2023,57 @@ mod tests {
         let mut v = Vault::open(&dir, decomposed).unwrap();
         assert!(matches!(v.change_password(&"x".repeat(1025)), Err(Error::PasswordTooLong(1024))));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn joining_refuses_an_altered_or_unsigned_header() {
+        let mut a = new_vault(&tmpdir("join-mac"));
+        let slot = a.add_key_slot("key", "pim", b"cred", &[1; 32], &[2; 32]).unwrap();
+        let good: serde_json::Value = serde_json::from_slice(&a.header_bytes().unwrap()).unwrap();
+        let join = |name: &str, h: &serde_json::Value, key: bool| {
+            let d = tmpdir(name);
+            Vault::adopt_header(&d, &serde_json::to_vec(h).unwrap()).unwrap();
+            let r = if key { Vault::open_with_key_slot(&d, slot.id, &[2; 32]) } else { Vault::open(&d, "test-password") };
+            assert!(r.is_ok() || !d.join(DB_FILE).exists(), "nothing made from a bad header");
+            r.map(drop)
+        };
+        for key in [false, true] {
+            join("join-good", &good, key).unwrap();
+            for change in ["rev", "label", "bad-mac", "no-mac"] {
+                let mut h = good.clone();
+                match change {
+                    "rev" => h["rev"] = serde_json::json!(u64::MAX),
+                    "label" => h["slots"][0]["label"] = "other".into(),
+                    "bad-mac" => h["mac"] = "zz".into(),
+                    _ => drop(h.as_object_mut().unwrap().remove("mac")),
+                }
+                assert!(matches!(join("join-bad", &h, key), Err(Error::BadFile(_))), "{change}, key: {key}");
+            }
+        }
+        let mut h = good.clone();
+        h["slots"] = serde_json::json!([]);
+        assert!(join("join-bad", &h, false).is_err(), "security keys taken out");
+        h["master"]["kdf"]["m_kib"] = serde_json::json!(1 << 20);
+        assert!(Vault::adopt_header(tmpdir("join-kdf"), &serde_json::to_vec(&h).unwrap()).is_err());
+    }
+
+    #[test]
+    fn private_files_never_go_through_an_existing_one() {
+        let d = tmpdir("private");
+        std::fs::create_dir_all(&d).unwrap();
+        let f = d.join("x.json");
+        std::fs::write(d.join("x.tmp"), "someone else's").unwrap();
+        std::thread::scope(|s| {
+            for i in 0..8u8 {
+                let f = &f;
+                s.spawn(move || (0..20).for_each(|_| write_private(f, &[i; 5000]).unwrap()));
+            }
+        });
+        let got = std::fs::read(&f).unwrap();
+        assert!(got.len() == 5000 && got.iter().all(|b| *b == got[0]));
+        assert_eq!(std::fs::read(d.join("x.tmp")).unwrap(), b"someone else's");
+        assert_eq!(std::fs::read_dir(&d).unwrap().count(), 2, "no temporary files left");
+        std::fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]

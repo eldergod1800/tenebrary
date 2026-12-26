@@ -79,6 +79,8 @@ fn main() {
         engine.load(&QUrl::from("qrc:/qt/qml/org/pim/desktop/qml/Main.qml"));
     }
     if let Some(app) = app.as_mut() {
-        std::process::exit(app.exec());
+        let code = app.exec();
+        bridge::clear_pictures();
+        std::process::exit(code);
     }
 }

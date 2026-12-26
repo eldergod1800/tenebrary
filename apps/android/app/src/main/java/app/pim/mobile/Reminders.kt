@@ -216,6 +216,15 @@ object Reminders {
             .setContentIntent(open)
             .setAutoCancel(true)
             .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            // For phones set to hide sensitive content on the lock screen.
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setPublicVersion(
+                NotificationCompat.Builder(ctx, CHANNEL)
+                    .setSmallIcon(R.drawable.ic_notify)
+                    .setContentTitle("Reminder")
+                    .setCategory(NotificationCompat.CATEGORY_REMINDER)
+                    .build(),
+            )
             .build()
         NotificationManagerCompat.from(ctx).notify(id, note)
     }

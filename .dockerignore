@@ -2,3 +2,8 @@ target
 .git
 result
 *.qmlc
+apps/android
+**/*.jks
+**/*.keystore
+**/keystore.properties
+**/local.properties

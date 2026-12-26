@@ -14,6 +14,11 @@ use ego_tree::NodeRef;
 use scraper::{Html, Node};
 
 use crate::model::{BlobRef, Block, Inline, Marks, RichDoc, Span};
+use crate::store::is_hash;
+
+/// Pages nested deeper than this are read as plain text: the reader works
+/// its way down by recursion, and would run out of stack.
+const MAX_DEPTH: usize = 256;
 
 /// URL scheme for attachments inside editor HTML (served by the app's image
 /// provider, e.g. `image://pim/<hash>` in Qt). Set by the caller.
@@ -66,6 +71,13 @@ fn esc(s: &str) -> String {
     o
 }
 
+/// Links that run code when opened. Browsers ignore spaces and control
+/// characters in the scheme, so this does, too.
+fn runs_code(href: &str) -> bool {
+    let start: String = href.chars().filter(|c| *c > ' ' && !c.is_control()).take(11).collect::<String>().to_ascii_lowercase();
+    ["javascript:", "vbscript:", "data:"].iter().any(|s| start.starts_with(s))
+}
+
 fn esc_attr(s: &str) -> String {
     esc(s).replace("<br />", "&#10;")
 }
@@ -112,8 +124,8 @@ fn write_inline(out: &mut String, inline: &Inline) {
         let text = esc(&span.text);
         let body = if style.is_empty() { text } else { format!("<span style=\"{style}\">{text}</span>") };
         match &m.link {
-            Some(href) => out.push_str(&format!("<a href=\"{}\">{body}</a>", esc_attr(href))),
-            None => out.push_str(&body),
+            Some(href) if !runs_code(href) => out.push_str(&format!("<a href=\"{}\">{body}</a>", esc_attr(href))),
+            _ => out.push_str(&body),
         }
     }
 }
@@ -231,6 +243,8 @@ pub fn to_html(doc: &RichDoc, opts: &HtmlOptions) -> String {
                 }
                 out.push_str("</table>");
             }
+            // Never a path to some other file.
+            Block::Image { blob, alt, .. } if !is_hash(&blob.0) => out.push_str(&format!("<p>{}</p>", esc(alt))),
             Block::Image { blob, alt, width } => {
                 out.push_str(&format!(
                     "<p><img src=\"{}{}\" alt=\"{}\"",
@@ -250,6 +264,7 @@ pub fn to_html(doc: &RichDoc, opts: &HtmlOptions) -> String {
                     esc(name)
                 ));
             }
+            Block::Embed { link } if runs_code(link) => out.push_str(&format!("<p>{}</p>", esc(link))),
             Block::Embed { link } => {
                 out.push_str(&format!("<p><a href=\"{}\">{}</a></p>", esc_attr(link), esc(link)));
             }
@@ -455,7 +470,7 @@ impl Reader<'_> {
         let src = attr(n, "src")?;
         let hash = match self.opts.image_sources {
             Some(map) => map.get(src)?.as_str(),
-            None => src.strip_prefix(self.opts.image_prefix).unwrap_or(src),
+            None => src.strip_prefix(self.opts.image_prefix).filter(|h| is_hash(h))?,
         };
         Some(Block::Image {
             blob: BlobRef(hash.to_string()),
@@ -777,6 +792,9 @@ pub fn from_html(html: &str, opts: &HtmlOptions, default_font: Option<&str>) -> 
     let doc = Html::parse_document(html);
     let reader = Reader { opts };
     let mut blocks = Vec::new();
+    if tree_depth(&doc) > MAX_DEPTH {
+        return RichDoc { blocks: plain_text(&doc) };
+    }
     reader.block(doc.tree.root(), &mut blocks, 0);
     // A trailing empty paragraph is just the editor's last line.
     while matches!(blocks.last(), Some(Block::Paragraph { content }) if content.is_empty()) {
@@ -790,8 +808,25 @@ pub fn from_html(html: &str, opts: &HtmlOptions, default_font: Option<&str>) -> 
 
 /// How deeply the elements of a page are nested (counted without recursion).
 pub fn depth(html: &str) -> usize {
+    tree_depth(&Html::parse_document(html))
+}
+
+/// The text of a page, a paragraph per piece (without recursion).
+fn plain_text(doc: &Html) -> Vec<Block> {
+    let hidden = |n: N| n.parent().and_then(tag).is_some_and(|t| matches!(t, "style" | "script" | "title"));
+    doc.tree
+        .root()
+        .descendants()
+        .filter(|n| !hidden(*n))
+        .filter_map(|n| match n.value() {
+            Node::Text(t) if !t.text.trim().is_empty() => Some(Block::Paragraph { content: vec![Span::plain(t.text.trim().to_string())] }),
+            _ => None,
+        })
+        .collect()
+}
+
+fn tree_depth(doc: &Html) -> usize {
     use ego_tree::iter::Edge;
-    let doc = Html::parse_document(html);
     let (mut now, mut max) = (0usize, 0usize);
     for e in doc.tree.root().traverse() {
         match e {
@@ -833,7 +868,8 @@ fn strip_font(blocks: &mut [Block], df: &str) {
 /// Full standalone HTML page (used by HTML export).
 pub fn to_html_page(title: &str, body: &str) -> String {
     format!(
-        "<!DOCTYPE html>\n<html><head><meta charset=\"utf-8\"><title>{}</title>\n<style>\n\
+        "<!DOCTYPE html>\n<html><head><meta charset=\"utf-8\">\
+<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; img-src data:; style-src 'unsafe-inline'\"><title>{}</title>\n<style>\n\
 body{{font-family:system-ui,sans-serif;max-width:48rem;margin:2rem auto;padding:0 1rem;line-height:1.5}}\n\
 img{{max-width:100%}}table{{border-collapse:collapse}}td,th{{border:1px solid #888;padding:.3rem .5rem}}\n\
 blockquote{{border-left:3px solid #888;margin-left:0;padding-left:1rem;color:#555}}\n\
@@ -899,10 +935,46 @@ mod tests {
                     col_widths: vec![None, None],
                     rows: vec![vec![vec![sp("h1")], vec![sp("h2")]], vec![vec![sp("c1")], vec![sp("c2")]]],
                 },
-                Block::Image { blob: BlobRef("abc123".into()), alt: "pic".into(), width: Some(300) },
+                Block::Image { blob: BlobRef("ab".repeat(32)), alt: "pic".into(), width: Some(300) },
                 Block::File { blob: BlobRef("def".into()), name: "doc.pdf".into() },
             ],
         }
+    }
+
+    #[test]
+    fn no_links_that_run_code_and_no_paths_as_pictures() {
+        for bad in ["javascript:alert(1)", " JavaScript:x", "java\nscript:x", "\u{1}javascript:x", "vbscript:x", "data:text/html,x"] {
+            let doc = RichDoc { blocks: vec![
+                Block::Paragraph { content: vec![marked("text", |m| m.link = Some(bad.into()))] },
+                Block::Embed { link: bad.into() },
+            ] };
+            let html = to_html(&doc, &opts());
+            assert!(!html.contains("href") && html.contains("text"), "{html}");
+        }
+        for good in ["https://a.b", "mailto:a@b.c", "pim://note/x", "file:///x", "tel:1", "#top", "notes/data.html"] {
+            let doc = RichDoc { blocks: vec![Block::Paragraph { content: vec![marked("t", |m| m.link = Some(good.into()))] }] };
+            assert!(to_html(&doc, &opts()).contains(&format!("href=\"{good}\"")), "{good}");
+        }
+        let path = "../../../../etc/x.png";
+        assert!(from_html(&format!("<p>a<img src=\"{path}\"><img src=\"{}{path}\"></p>", opts().image_prefix), &opts(), None)
+            .blocks.iter().all(|b| !matches!(b, Block::Image { .. })));
+        let doc = RichDoc { blocks: vec![Block::Image { blob: BlobRef(path.into()), alt: "pic".into(), width: None }] };
+        let html = to_html(&doc, &opts());
+        assert!(!html.contains("etc") && html.contains("pic"), "{html}");
+        assert!(to_html_page("t", "b").contains("default-src 'none'"));
+    }
+
+    #[test]
+    fn deep_nesting_keeps_the_text() {
+        let deep = |n: usize| format!("{}<b>words</b>{}", "<div>".repeat(n), "</div>".repeat(n));
+        // The size of a small thread on a phone.
+        std::thread::Builder::new().stack_size(1 << 20).spawn(move || {
+            for n in [100, 240, 300, 50_000] {
+                let doc = from_html(&deep(n), &opts(), None);
+                assert_eq!(doc.blocks.len(), 1, "{n}");
+                assert!(to_html(&doc, &opts()).contains("words"), "{n}");
+            }
+        }).unwrap().join().unwrap();
     }
 
     #[test]
@@ -987,7 +1059,7 @@ mod tests {
         assert_eq!(rows[1][1][0].text, "2");
         assert_eq!(
             b[12],
-            Block::Image { blob: BlobRef("abc".into()), alt: "alt".into(), width: None }
+            Block::Image { blob: BlobRef("ab".repeat(32)), alt: "alt".into(), width: None }
         );
         assert_eq!(b.len(), 13);
     }

@@ -290,16 +290,28 @@ impl Target for HttpTarget {
     }
 
     fn read_log(&self, device: Uuid, after: u64, limit: usize) -> Result<Vec<(u64, Vec<u8>)>> {
-        let bytes = self.get_bytes(&format!("/v1/log/{device}?after={after}&limit={limit}"))?.unwrap_or_default();
-        let v: serde_json::Value = serde_json::from_slice(&bytes).map_err(|e| Error::Target(format!("bad log: {e}")))?;
         let b64 = base64::engine::general_purpose::STANDARD;
-        let mut out = Vec::new();
-        for r in v["records"].as_array().into_iter().flatten() {
-            let seq = r["seq"].as_u64().ok_or_else(|| Error::Target("bad record".into()))?;
-            let data = b64.decode(r["data"].as_str().unwrap_or("")).map_err(|_| Error::Target("bad record".into()))?;
-            out.push((seq, data));
+        let mut out: Vec<(u64, Vec<u8>)> = Vec::new();
+        loop {
+            // The server cuts an answer short when it gets big, and says so.
+            // Callers take fewer than `limit` records as the end of the log.
+            let (from, want) = (out.last().map_or(after, |r| r.0), limit - out.len());
+            let bytes = self.get_bytes(&format!("/v1/log/{device}?after={from}&limit={want}"))?.unwrap_or_default();
+            let v: serde_json::Value = serde_json::from_slice(&bytes).map_err(|e| Error::Target(format!("bad log: {e}")))?;
+            let mut last = from;
+            for r in v["records"].as_array().into_iter().flatten() {
+                let seq = r["seq"].as_u64().ok_or_else(|| Error::Target("bad record".into()))?;
+                let data = b64.decode(r["data"].as_str().unwrap_or("")).map_err(|_| Error::Target("bad record".into()))?;
+                last = seq;
+                out.push((seq, data));
+            }
+            if v["more"] != true || out.len() >= limit {
+                return Ok(out);
+            }
+            if last <= from {
+                return Err(Error::Target("it sent records out of order".into()));
+            }
         }
-        Ok(out)
     }
 
     fn append(&self, device: Uuid, seq: u64, bytes: &[u8]) -> Result<()> {

@@ -290,7 +290,9 @@ fn html_page(vault: &Vault, items: &[Item], section: Option<Section>) -> Result<
                 let replacement = match read_blob(vault, blob, &mut missing)? {
                     Some(data) => {
                         attachments += 1;
-                        format!("href=\"{}\" download=\"{}\"", data_uri(&data), esc(name))
+                        // An SVG can hold scripts: only ever a download.
+                        let uri = data_uri(&data).replacen("data:image/svg+xml;", "data:application/octet-stream;", 1);
+                        format!("href=\"{uri}\" download=\"{}\"", esc(name))
                     }
                     None => "title=\"attachment missing\"".to_string(),
                 };
@@ -551,22 +553,8 @@ fn esc(s: &str) -> String {
 }
 
 fn write_private_atomic(dest: &Path, data: &[u8]) -> Result<()> {
-    let file_name = dest.file_name().ok_or_else(|| Error::Io(std::io::Error::other("no file name")))?;
-    let tmp = dest.with_file_name(format!(".{}.part", file_name.to_string_lossy()));
-    {
-        let mut opts = std::fs::OpenOptions::new();
-        opts.write(true).create(true).truncate(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            opts.mode(0o600);
-        }
-        let mut f = opts.open(&tmp)?;
-        f.write_all(data)?;
-        f.sync_all()?;
-    }
-    std::fs::rename(&tmp, dest)?;
-    Ok(())
+    dest.file_name().ok_or_else(|| Error::Io(std::io::Error::other("no file name")))?;
+    crate::store::write_private(dest, data)
 }
 
 #[cfg(test)]

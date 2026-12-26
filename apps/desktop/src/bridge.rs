@@ -368,9 +368,7 @@ pub struct BackendRust {
 impl Default for BackendRust {
     fn default() -> Self {
         let dir = vault_dir();
-        // Decrypted images live only in RAM ($XDG_RUNTIME_DIR is a per-user
-        // tmpfs), in a 0700 folder removed on lock and exit.
-        let ram = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
+        let ram = picture_base();
         BackendRust {
             unlocked: false,
             vault_exists: dir.join("vault.json").exists(),
@@ -389,6 +387,17 @@ impl Drop for BackendRust {
     fn drop(&mut self) {
         self.app.lock();
     }
+}
+
+/// Decrypted images live only in RAM ($XDG_RUNTIME_DIR is a per-user
+/// tmpfs), in a 0700 folder removed on lock and exit.
+fn picture_base() -> PathBuf {
+    std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).unwrap_or_else(std::env::temp_dir)
+}
+
+/// The app quits without locking first.
+pub(crate) fn clear_pictures() {
+    pim_app::clear_pictures(&vault_dir(), &picture_base());
 }
 
 /// `$PIM_VAULT_DIR`, else `$XDG_DATA_HOME/pim/vault`, else `~/.local/share/pim/vault`.

@@ -27,9 +27,10 @@ sum="$(sha256sum "$apk" | cut -d' ' -f1)"
 commit="$(git rev-parse --short HEAD)"
 notes="${1:-Source commit $commit.}"
 
-auth="Authorization: token $(cat "$token_file")"
+# Through a file descriptor: other programs can read a command's arguments.
+auth() { printf 'Authorization: token %s\n' "$(cat "$token_file")"; }
 body="$(python3 -c 'import json,sys; print(json.dumps({"tag_name":sys.argv[1],"target_commitish":"main","name":"Tenebrary "+sys.argv[2],"body":sys.argv[3]+"\n\nAPK SHA-256: "+sys.argv[4]+"\nSigning certificate SHA-256: 89681f706ffe90ecc50400728b0f31d36c292181c384716d00a89fbbfa843b2a"}))' "$tag" "$version" "$notes" "$sum")"
-id="$(curl -sf -X POST "$api/releases" -H "$auth" -H "Content-Type: application/json" -d "$body" | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')"
-curl -sf -X POST "$api/releases/$id/assets?name=tenebrary-$version.apk" -H "$auth" \
+id="$(curl -sf -X POST "$api/releases" -H @<(auth) -H "Content-Type: application/json" -d "$body" | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')"
+curl -sf -X POST "$api/releases/$id/assets?name=tenebrary-$version.apk" -H @<(auth) \
   -F "attachment=@$apk;type=application/vnd.android.package-archive" >/dev/null
 echo "Published Tenebrary $version ($sum)"

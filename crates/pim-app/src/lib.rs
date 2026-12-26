@@ -54,6 +54,14 @@ pub fn ensure_private_dir(p: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+/// Removes the decrypted pictures of the vault in `dir`. Only this vault's:
+/// another copy of the app may have a different one open.
+pub fn clear_pictures(dir: &Path, cache_base: &Path) {
+    if let Some(id) = std::fs::read(dir.join("vault.json")).ok().and_then(|b| Vault::header_vault_id(&b).ok()) {
+        let _ = std::fs::remove_dir_all(cache_base.join("pim").join(id.to_string()));
+    }
+}
+
 /// One open (or not yet open) vault and what the screens ask of it.
 pub struct App {
     dir: PathBuf,
@@ -67,7 +75,9 @@ pub struct App {
 
 impl App {
     pub fn new(dir: impl Into<PathBuf>, cache_base: impl Into<PathBuf>) -> App {
-        App { dir: dir.into(), cache_base: cache_base.into(), vault: None, moved: Vec::new() }
+        let app = App { dir: dir.into(), cache_base: cache_base.into(), vault: None, moved: Vec::new() };
+        clear_pictures(&app.dir, &app.cache_base); // left by a crash
+        app
     }
 
     pub fn dir(&self) -> &Path {
@@ -210,13 +220,15 @@ impl App {
     /// Decrypts an item's images into the cache so the editor can show them.
     pub(crate) fn cache_images(&self, item: &Item) {
         let (Some(v), Some(cache)) = (&self.vault, self.image_cache()) else { return };
-        let _ = ensure_private_dir(&cache);
+        if ensure_private_dir(&cache).is_err() {
+            return; // never where others could read them
+        }
         for b in &item.body.blocks {
             if let Block::Image { blob, .. } = b {
                 let path = cache.join(&blob.0);
                 if !path.exists() {
                     if let Ok(bytes) = v.get_blob(blob) {
-                        let _ = std::fs::write(&path, bytes);
+                        let _ = pim_core::store::write_private(&path, &bytes);
                     }
                 }
             }
@@ -229,8 +241,9 @@ impl App {
         let bytes = std::fs::read(&path).map_err(|e| format!("Could not read {}: {e}", path.display()))?;
         let blob = self.change(|v| v.put_blob(&bytes))?;
         if let Some(cache) = self.image_cache() {
-            let _ = ensure_private_dir(&cache);
-            let _ = std::fs::write(cache.join(&blob.0), &bytes);
+            if ensure_private_dir(&cache).is_ok() {
+                let _ = pim_core::store::write_private(&cache.join(&blob.0), &bytes);
+            }
         }
         Ok(format!("{}{}", self.image_prefix(), blob.0))
     }
@@ -1656,6 +1669,37 @@ mod tests {
 
     fn json(s: &str) -> Value {
         serde_json::from_str(s).unwrap()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn pictures_left_by_a_crash_go_at_the_next_start() {
+        use std::os::unix::fs::PermissionsExt;
+        let base = std::env::temp_dir().join(format!("pim-app-cache-{}", uuid::Uuid::now_v7()));
+        let (dir, ram) = (base.join("vault"), base.join("ram"));
+        let picture = base.join("p.png");
+        std::fs::create_dir_all(&base).unwrap();
+        std::fs::write(&picture, b"\x89PNG\r\n\x1a\n").unwrap();
+        let mut a = App::new(&dir, &ram);
+        a.set_vault(Vault::create_with_kdf(&dir, "test-password", pim_core::crypto::KdfParams::insecure_for_tests()).unwrap());
+        let src = a.add_image(&picture.display().to_string()).unwrap();
+        let cached = PathBuf::from(src.strip_prefix("file://").unwrap());
+        assert_eq!(std::fs::metadata(&cached).unwrap().permissions().mode() & 0o777, 0o600);
+        let other = ram.join("pim").join("another-vault");
+        std::fs::create_dir_all(&other).unwrap();
+        drop(a); // a crash: never locked
+        assert!(cached.exists());
+        let _b = App::new(&dir, &ram);
+        assert!(!cached.exists() && other.exists());
+
+        // No private folder to be had: no pictures anywhere.
+        std::fs::remove_dir_all(ram.join("pim")).unwrap();
+        std::fs::write(ram.join("pim"), "in the way").unwrap();
+        let mut c = App::new(&dir, &ram);
+        c.unlock("test-password").unwrap();
+        c.add_image(&picture.display().to_string()).unwrap();
+        assert_eq!(std::fs::read(ram.join("pim")).unwrap(), b"in the way");
+        std::fs::remove_dir_all(base).unwrap();
     }
 
     #[test]

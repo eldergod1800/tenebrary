@@ -148,6 +148,15 @@ impl KdfParams {
         if self.m_kib < min.m_kib || self.t < min.t || !(16..=64).contains(&self.salt.len()) {
             return Err(Error::Kdf("the server asked for an unsafe sign-in, so nothing was sent to it".into()));
         }
+        self.check_bounded()
+    }
+
+    /// Refuses settings far beyond what this app makes (64 MiB, 3 passes):
+    /// a dishonest server could freeze or crash a phone with them.
+    pub fn check_bounded(&self) -> Result<()> {
+        if self.m_kib > 256 * 1024 || self.t > 10 || self.p > 4 {
+            return Err(Error::Kdf("the server asked for too much memory or time".into()));
+        }
         Ok(())
     }
 
