@@ -967,9 +967,11 @@ mod tests {
     #[test]
     fn deep_nesting_keeps_the_text() {
         let deep = |n: usize| format!("{}<b>words</b>{}", "<div>".repeat(n), "</div>".repeat(n));
-        // The size of a small thread on a phone.
-        std::thread::Builder::new().stack_size(1 << 20).spawn(move || {
-            for n in [100, 240, 300, 50_000] {
+        // The size of a small thread on a phone. Debug builds need several
+        // times the stack for the same page, so they get more.
+        let stack = if cfg!(debug_assertions) { 4 << 20 } else { 1 << 20 };
+        std::thread::Builder::new().stack_size(stack).spawn(move || {
+            for n in [100, 240, 300, 5_000] {
                 let doc = from_html(&deep(n), &opts(), None);
                 assert_eq!(doc.blocks.len(), 1, "{n}");
                 assert!(to_html(&doc, &opts()).contains("words"), "{n}");

@@ -102,6 +102,8 @@ pub struct Listener {
     port: u16,
     stop: Arc<AtomicBool>,
     thread: Option<std::thread::JoinHandle<()>>,
+    #[cfg(test)]
+    shared: Arc<Shared>,
 }
 
 struct Shared {
@@ -120,6 +122,8 @@ impl Listener {
         let stop = Arc::new(AtomicBool::new(false));
         let shared = Arc::new(Shared { port, code, app, open: AtomicUsize::new(0) });
         let stopped = stop.clone();
+        #[cfg(test)]
+        let seen = shared.clone();
         let thread = std::thread::Builder::new().name("clipper".into()).spawn(move || {
             for conn in socket.incoming() {
                 if stopped.load(Ordering::SeqCst) {
@@ -143,7 +147,13 @@ impl Listener {
                 }
             }
         })?;
-        Ok(Listener { port, stop, thread: Some(thread) })
+        Ok(Listener {
+            port,
+            stop,
+            thread: Some(thread),
+            #[cfg(test)]
+            shared: seen,
+        })
     }
 
     pub fn port(&self) -> u16 {
@@ -369,6 +379,16 @@ mod tests {
         (Listener::start(0, &set.code_hash, app.clone()).unwrap(), code, app)
     }
 
+    /// Waits until this many connections are counted. A fixed pause isn't
+    /// enough on a busy computer: one is counted out just after it closes.
+    fn wait_open(l: &Listener, n: usize) {
+        let until = Instant::now() + Duration::from_secs(20);
+        while l.shared.open.load(Ordering::SeqCst) != n {
+            assert!(Instant::now() < until, "never {n} open connections");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
     fn raw(port: u16, req: &[u8]) -> String {
         let mut c = TcpStream::connect(("127.0.0.1", port)).unwrap();
         let _ = c.write_all(req);
@@ -432,11 +452,12 @@ mod tests {
         assert_eq!(raw(p, &vec![b'a'; MAX_HEAD * 2]), "");
         // connections that say nothing: more are turned away, and once
         // they're gone it answers again
+        wait_open(&l, 0);
         let idle: Vec<_> = (0..MAX_CONNECTIONS).map(|_| TcpStream::connect(("127.0.0.1", p)).unwrap()).collect();
-        std::thread::sleep(Duration::from_millis(200));
+        wait_open(&l, MAX_CONNECTIONS);
         assert_eq!(post(p, &code, "", &body("busy")), "");
         drop(idle);
-        std::thread::sleep(Duration::from_millis(200));
+        wait_open(&l, 0);
         assert!(post(p, &code, "", &body("after")).starts_with("HTTP/1.1 200"));
         assert_eq!(*app.got.lock().unwrap(), ["after"]);
         drop(l);
