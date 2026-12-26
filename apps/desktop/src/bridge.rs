@@ -337,6 +337,14 @@ pub mod qobject {
         fn undo_move_to_journal(self: Pin<&mut Backend>) -> i32;
         #[qinvokable]
         fn can_undo_move(self: &Backend) -> bool;
+        /// What to ask before moving an item to a section; "" = nothing.
+        #[qinvokable]
+        fn move_warning(self: &Backend, id: &QString, section: &QString) -> QString;
+        /// To another section, folder or list (`place`).
+        #[qinvokable]
+        fn move_item(self: Pin<&mut Backend>, id: &QString, section: &QString, place: &QString) -> bool;
+        #[qinvokable]
+        fn undo_move_item(self: Pin<&mut Backend>, id: &QString) -> bool;
         /// The section an item is in now ("" if gone): a link may be older.
         #[qinvokable]
         fn section_of(self: &Backend, id: &QString) -> QString;
@@ -797,6 +805,17 @@ impl qobject::Backend {
     }
     pub fn undo_move_to_journal(self: Pin<&mut Self>) -> i32 {
         self.act_s(|a| a.undo_move_to_journal().map(|n| n.to_string())).to_string().parse().unwrap_or(-1)
+    }
+    pub fn move_warning(&self, id: &QString, section: &QString) -> QString {
+        q(&self.app.move_warning(&s(id), &s(section)))
+    }
+    pub fn move_item(self: Pin<&mut Self>, id: &QString, section: &QString, place: &QString) -> bool {
+        let (i, sec, p) = (s(id), s(section), s(place));
+        self.act(move |a| a.move_item(&i, &sec, &p))
+    }
+    pub fn undo_move_item(self: Pin<&mut Self>, id: &QString) -> bool {
+        let i = s(id);
+        self.act(move |a| a.undo_move_item(&i))
     }
     pub fn can_undo_move(&self) -> bool {
         self.app.can_undo_move()

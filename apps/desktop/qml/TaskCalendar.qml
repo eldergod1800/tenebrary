@@ -15,6 +15,7 @@ ColumnLayout {
     property string currentId: ""
     property var days: ({})
     signal openTask(string id)
+    signal menuRequested(var task)
 
     spacing: 0
     readonly property int firstDay: Qt.locale().firstDayOfWeek % 7   // 0 = Sunday
@@ -161,6 +162,7 @@ ColumnLayout {
                                 elide: Text.ElideRight
                                 color: chip.modelData.id === cal.currentId ? Ink.selectedText : Ink.text
                             }
+                            TapHandler { acceptedButtons: Qt.RightButton; onTapped: cal.menuRequested(chip.modelData) }
                             HoverHandler { id: chipHover; cursorShape: Qt.PointingHandCursor }
                             TapHandler { onTapped: { cal.selected = cell.key; cal.openTask(chip.modelData.id) } }
                             Controls.ToolTip.text: (chip.modelData.time ? chip.modelData.time + "  " : "") + chip.modelData.title

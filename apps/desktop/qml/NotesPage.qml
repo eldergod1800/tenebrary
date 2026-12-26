@@ -367,7 +367,7 @@ Kirigami.Page {
                         }
                         TapHandler {
                             acceptedButtons: Qt.RightButton
-                            onTapped: { noteMenu.noteId = row.modelData.id; noteMenu.popup() }
+                            onTapped: noteMenu.popupFor(row.modelData)
                         }
                         DragHandler {
                             id: noteDrag
@@ -679,12 +679,14 @@ Kirigami.Page {
         }
     }
 
-    Controls.Menu {
+    property alias itemMenu: noteMenu
+    ItemMenu {
         id: noteMenu
-        property string noteId: ""
-        Controls.MenuItem { icon.name: "document-open"; text: qsTr("Open"); onTriggered: page.open(noteMenu.noteId) }
+        host: page
+        readonly property string noteId: item.id || ""
+        // added after the shared ones; it belongs right under Open
+        Component.onCompleted: moveItem(4, 1)
         Controls.MenuItem { icon.name: "tab-new"; text: qsTr("Open in new tab"); onTriggered: page.open(noteMenu.noteId, true) }
-        Controls.MenuItem { icon.name: "view-pim-journal"; text: qsTr("Move to Journal"); onTriggered: page.moveToJournal([noteMenu.noteId]) }
     }
 
     Controls.Menu {

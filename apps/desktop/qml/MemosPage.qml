@@ -44,6 +44,7 @@ Kirigami.ScrollablePage {
         memos = JSON.parse(backend.listItems("memo", search.text, showArchive))
         flick.contentY = y
     }
+    function open(id) { edit(id) }
     function edit(id) {
         memoDialog.itemId = id
         memoDialog.open()
@@ -274,6 +275,10 @@ Kirigami.ScrollablePage {
                             memo: modelData
                             cardColor: page.colorFor(modelData.color)
                             onOpenRequested: page.edit(modelData.id)
+                            TapHandler {
+                                acceptedButtons: Qt.RightButton
+                                onTapped: itemMenu.popupFor(modelData)
+                            }
                             onPinToggled: page.backend.setFlag(modelData.id, "pinned", modelData.pinned ? "false" : "true")
                         }
                     }
@@ -289,6 +294,9 @@ Kirigami.ScrollablePage {
             text: page.showArchive ? qsTr("No archived memos") : (search.text ? qsTr("No memos match") : qsTr("Memos you add appear here"))
         }
     }
+
+    property alias itemMenu: itemMenu
+    ItemMenu { id: itemMenu; host: page }
 
     MemoDialog {
         id: memoDialog

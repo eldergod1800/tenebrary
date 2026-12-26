@@ -925,6 +925,7 @@ QtObject {
                 t.shot("58-settings-background")
                 t.app.showSection("about")
                 t.check(/^\d+\.\d+\.\d+$/.test(t.app.sectionPage.about.version), "About shows the version: " + t.app.sectionPage.about.version)
+                t.check(t.app.sectionPage.about.summary.indexOf("important dates") > 0, "About names every section")
                 break
             case 59:
                 t.shot("59-about")
@@ -1210,11 +1211,159 @@ QtObject {
                 break
             case 86: {
                 t.shot("86-all-tasks")
+                const tp = t.app.pageStack.get(0)
+                t.check(tp.listsIn("Work", false).join() === "Work/Invoices", "lists in a folder")
+                const id = t.backend.quickAddTask("Bill the client ~Work/Invoices", "view:inbox")
+                tp.deleteListFolder("Work", false)
+                t.check(!tp.sidebarLists.some(l => l.path.startsWith("Work")) && JSON.parse(t.backend.taskDetail(id)).list === "", "folder deleted, its task is in the Inbox")
+                break
+            }
+            // ── right-click → Move to trash, in every section ──
+            case 87: {
+                const tp = t.app.pageStack.get(0)
+                const top = tp.tasks.find(x => (x.subtaskItems || []).length > 0)
+                tp.open(top.subtaskItems[0].id)
+                t.menuItem = top
+                break
+            }
+            case 88: t.rightClickOn("task"); break
+            case 89: t.shot("89-task-menu"); t.trashFromMenu("task"); t.app.showSection("note"); break
+            case 90: {
+                const np = t.app.pageStack.get(0)
+                np.open(np.notes[1].id); np.open(np.notes[0].id, true)
+                t.menuItem = np.notes[0]
+                break
+            }
+            case 91: t.rightClickOn("note"); break
+            case 92: t.shot("92-note-menu"); t.trashFromMenu("note"); break
+            case 93: {
+                const np = t.app.pageStack.get(0)
+                t.check(np.tabs.length === 1 && t.app.pageStack.depth === 2, "the other tab stays open")
+                t.app.showSection("memo")
+                break
+            }
+            case 94: t.menuItem = t.app.pageStack.get(0).memos[0]; t.rightClickOn("memo"); break
+            case 95: t.shot("95-memo-menu"); t.trashFromMenu("memo"); t.app.showSection("habit"); break
+            case 96: t.app.pageStack.get(0).scope = "all"; break
+            case 97: t.menuItem = t.app.pageStack.get(0).habits[0]; t.rightClickOn("habit"); break
+            case 98: t.shot("98-habit-menu"); t.trashFromMenu("habit"); t.app.showSection("journal"); break
+            case 99: t.menuItem = t.app.pageStack.get(0).entries[0]; t.app.pageStack.get(0).open(t.menuItem.id); break
+            case 100: t.rightClickOn("journal"); break
+            case 101: t.trashFromMenu("journal"); t.app.showSection("date"); break
+            case 102: t.menuItem = t.app.pageStack.get(0).dates[0]; t.app.pageStack.get(0).open(t.menuItem.id); break
+            case 103: t.rightClickOn("date"); break
+            case 104: t.trashFromMenu("date"); t.app.showSection("task"); t.app.pageStack.get(0).scope = "view:calendar"; break
+            case 105: {
+                const items = JSON.parse(t.backend.listTasks("view:today", ""))
+                t.menuItem = items.find(x => t.findRow(t.app.pageStack.get(0), x.id)) || items[0]
+                t.rightClickOn("calendar")
+                break
+            }
+            case 106: {
+                t.trashFromMenu("calendar")
+                t.app.showSection("note")
+                break
+            }
+            // ── Move to… ──
+            case 107: {
+                const np = t.app.pageStack.get(0)
+                t.menuItem = np.notes.find(n => n.title === "Router ports")
+                np.open(t.menuItem.id)
+                np.itemMenu.moveDialog.openFor(t.menuItem)
+                break
+            }
+            case 108: {
+                const np = t.app.pageStack.get(0), dl = np.itemMenu.moveDialog
+                t.shot("108-move-to")
+                t.shotLight("108-move-to-light")
+                t.check(dl.places[0].section === "note" && dl.places.filter(p => p.depth === 0).length === 6, "folders first, every section offered")
+                t.check(dl.places.filter(p => p.depth === 0).map(p => p.section).join() === "note,memo,task,habit,journal,date", "sections in their usual order")
+                t.check(dl.places.filter(p => dl.isHere(p)).map(p => p.place).join() === "Computer/Network", "knows where it is")
+                dl.choose(dl.places.find(p => p.place === "House"))
+                t.check(JSON.parse(t.backend.loadItem(t.menuItem.id)).folder === "House" && np.currentId === t.menuItem.id, "to another folder; it stays open")
+                t.app.undoMoveItem(t.menuItem.id)
+                t.check(JSON.parse(t.backend.loadItem(t.menuItem.id)).folder === "Computer/Network", "undone")
+                dl.openFor(np.notes.find(n => n.id === t.menuItem.id))
+                dl.choose(dl.places.find(p => p.section === "memo"))
+                t.check(t.backend.sectionOf(t.menuItem.id) === "memo" && np.currentId === "" && !np.notes.some(n => n.id === t.menuItem.id), "a note becomes a memo; its pane closes")
+                t.app.showSection("memo")
+                break
+            }
+            case 109: {
+                const mp = t.app.pageStack.get(0), dl = mp.itemMenu.moveDialog
+                const m = mp.memos.find(x => x.id === t.menuItem.id)
+                t.check(!!m && m.title === "Router ports", "and is on the memo board")
+                dl.openFor(m)
+                dl.choose(dl.places.find(p => p.section === "note" && p.place === "Recipes"))
+                t.check(JSON.parse(t.backend.loadItem(m.id)).folder === "Recipes", "a memo becomes a note in a folder")
+                t.app.showSection("habit")
+                t.app.pageStack.get(0).scope = "all"
+                break
+            }
+            case 110: {
+                const hp = t.app.pageStack.get(0), dl = hp.itemMenu.moveDialog
+                const h = hp.habits.find(x => t.backend.moveWarning(x.id, "task") !== "")
+                t.check(!!h, "a habit with a history asks first")
+                t.menuItem = h
+                hp.open(h.id)
+                dl.openFor(h)
+                dl.choose(dl.places.find(p => p.section === "task" && p.place === ""))
+                t.check(dl.warning.visible && t.backend.sectionOf(h.id) === "habit", "nothing moved yet")
+                break
+            }
+            case 111: {
+                const hp = t.app.pageStack.get(0), dl = hp.itemMenu.moveDialog
+                t.shot("111-move-warning")
+                dl.warning.close()
+                dl.move(dl.warning.target)
+                t.check(t.backend.sectionOf(t.menuItem.id) === "task" && t.app.pageStack.depth === 1, "moved after asking")
+                t.app.showSection("task")
+                break
+            }
+            case 112: {
+                t.check(t.backend.loadItem(t.menuItem.id).toLowerCase().indexOf("done on 2 days") > 0, "closing its pane didn't touch the text: " + JSON.parse(t.backend.loadItem(t.menuItem.id)).preview.join(" / "))
+                t.app.undoMoveItem(t.menuItem.id)
+                t.check(t.backend.sectionOf(t.menuItem.id) === "habit", "undo works from another section")
                 t.log("DONE failures=" + t.failures)
                 Qt.exit(t.failures === 0 ? 0 : 1)
             }
             }
         }
+    }
+    // the row or card showing an item: something that is as big as a row and
+    // knows the item (as task, memo, habit, entry or modelData)
+    function findRow(item, id) {
+        for (const c of item.children || []) {
+            const it = c.task || c.memo || c.habit || c.entry || c.modelData
+            if (it && it.id === id && c.visible && c.background !== undefined || (it && it.id === id && c.color !== undefined && c.visible)) return c
+            const r = findRow(c, id)
+            if (r) return r
+        }
+        return null
+    }
+    property var menuItem: null
+    function rightClickOn(what) {
+        const page = app.pageStack.get(0), row = findRow(page, menuItem.id)
+        check(!!row, what + ": row found")
+        if (!row) return
+        const p = row.mapToItem(null, Math.min(60, row.width / 2), row.height / 2)
+        devtools.rightClick(app, p.x, p.y)
+        check(page.itemMenu.visible && page.itemMenu.item.id === menuItem.id, what + ": right-click opens its menu")
+    }
+    function trashFromMenu(what) {
+        const page = app.pageStack.get(0), id = menuItem.id
+        const inTrash = () => JSON.parse(backend.trashItems()).some(x => x.id === id)
+        const wasOpen = app.pageStack.depth > 1
+        const more = page.tabs !== undefined && page.tabs.length > 1
+        const last = page.itemMenu.itemAt(page.itemMenu.count - 1)
+        check(last.text === "Move to trash", what + ": menu ends with Move to trash")
+        check([0, 1, 2].some(i => page.itemMenu.itemAt(i).text === "Move to…"), what + ": menu offers Move to…")
+        last.triggered()
+        page.itemMenu.close()
+        check(inTrash(), what + ": it went to the trash")
+        check(more || app.pageStack.depth === 1, what + (wasOpen ? ": the open one closed" : ": nothing left open"))
+        app.undoTrash(id)
+        check(!inTrash(), what + ": undo brings it back")
     }
     property string clipCode: ""
     property string dateId: ""

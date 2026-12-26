@@ -2,7 +2,7 @@
 Type=Application
 Name=Tenebrary
 GenericName=Personal information manager
-Comment=Private notes, memos, to-dos, habits and journal
+Comment=Private notes, memos, to-dos, habits, journal and important dates
 Exec=tenebrary
 Icon=tenebrary
 Terminal=false

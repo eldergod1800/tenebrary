@@ -22,6 +22,7 @@ pub mod clipper;
 mod dates;
 pub mod reminders;
 pub mod sync;
+mod move_to;
 mod to_journal;
 
 /// A message for the user.
@@ -71,11 +72,13 @@ pub struct App {
     pub(crate) vault: Option<Vault>,
     /// The last notes moved to the journal, to undo it. Gone on lock.
     moved: Vec<to_journal::Moved>,
+    /// Items moved elsewhere, as they were. Gone on lock.
+    moved_items: std::collections::HashMap<Uuid, move_to::Before>,
 }
 
 impl App {
     pub fn new(dir: impl Into<PathBuf>, cache_base: impl Into<PathBuf>) -> App {
-        let app = App { dir: dir.into(), cache_base: cache_base.into(), vault: None, moved: Vec::new() };
+        let app = App { dir: dir.into(), cache_base: cache_base.into(), vault: None, moved: Vec::new(), moved_items: Default::default() };
         clear_pictures(&app.dir, &app.cache_base); // left by a crash
         app
     }
@@ -145,6 +148,7 @@ impl App {
 
     pub fn lock(&mut self) {
         self.moved.clear();
+        self.moved_items.clear();
         if let Some(v) = self.vault.take() {
             let _ = std::fs::remove_dir_all(self.image_cache_of(&v));
         }

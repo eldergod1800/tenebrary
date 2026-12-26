@@ -45,6 +45,7 @@ Kirigami.Page {
         itemId = id
         reload()
     }
+    function saveNow() { saveText(); reload() }
     function patch(p) {
         if (!backend.updateHabit(itemId, JSON.stringify(p)))
             applicationWindow().showPassiveNotification(backend.lastError || qsTr("Couldn't save that."))
@@ -57,6 +58,7 @@ Kirigami.Page {
     }
     // title and notes save when they lose focus, or when the pane changes
     function saveText() {
+        if (backend.sectionOf(itemId) !== "habit") return   // moved elsewhere
         const p = {}
         if (titleField.text.trim() && titleField.text.trim() !== h.title) p.title = titleField.text
         if (notesArea.text.trim() !== (h.notes || "")) p.notes = notesArea.text

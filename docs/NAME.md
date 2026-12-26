@@ -15,8 +15,8 @@ It is a made-up word, from two real ones:
 - ***tenebrae***, Latin for "darkness" or "shadows"
 - ***library***, a place where writing is kept
 
-So: **a library in the dark.** Your notes, memos, to-dos, habits and journal are
-all on its shelves, and the lights are on only for you. Everything is encrypted
+So: **a library in the dark.** Your notes, memos, to-dos, habits, journal and
+important dates are all on its shelves, and the lights are on only for you. Everything is encrypted
 on your own device before it goes anywhere, so a sync server holds the books but
 can't read a page.
 

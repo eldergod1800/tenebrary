@@ -16,7 +16,8 @@ Controls.ItemDelegate {
     signal openRequested()
     // action: toggle | add | skip | unskip | clear | set | note
     signal checkRequested(string date, string action, string value)
-    signal menuRequested(var day)
+    signal menuRequested(var day)     // right-click on a day
+    signal itemMenuRequested()        // right-click anywhere else
 
     highlighted: selected
     hoverEnabled: true
@@ -40,6 +41,12 @@ Controls.ItemDelegate {
                 : habit.streakUnit === "months" ? (n === 1 ? qsTr("month") : qsTr("months"))
                 : (n === 1 ? qsTr("day") : qsTr("days"))
         return n + " " + u
+    }
+
+    TapHandler {
+        acceptedButtons: Qt.RightButton
+        // the days have a menu of their own
+        onTapped: point => { if (!dots.contains(dots.mapFromItem(row, point.position))) row.itemMenuRequested() }
     }
 
     contentItem: RowLayout {
@@ -72,6 +79,7 @@ Controls.ItemDelegate {
         }
         // last 7 days
         Row {
+            id: dots
             Layout.alignment: Qt.AlignVCenter
             spacing: 4
             Repeater {

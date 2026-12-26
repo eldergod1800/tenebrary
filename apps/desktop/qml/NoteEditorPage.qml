@@ -38,6 +38,7 @@ Kirigami.Page {
     property var tabTitles: ({})
     readonly property string editor_title: editor.title
     function editor_save() { editor.save() }
+    function saveNow() { editor.save() }
 
     property var meta: ({})
     property var linkedFrom: []

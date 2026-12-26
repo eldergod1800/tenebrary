@@ -35,6 +35,33 @@ Kirigami.ApplicationWindow {
         }
     }
 
+    // Trashes an item, with a chance to undo. Here, not in the pages: the
+    // Undo must still work after switching to another section.
+    function moveToTrash(id, title) {
+        if (!backend.deleteItem(id)) {
+            showPassiveNotification(backend.lastError || qsTr("Couldn't move that to the trash."))
+            return false
+        }
+        const short_ = title.length > 40 ? title.slice(0, 39) + "…" : title
+        showPassiveNotification(qsTr("Moved “%1” to the trash").arg(short_), "long", qsTr("Undo"), () => root.undoTrash(id))
+        return true
+    }
+    // place: {section, place, name} as MoveDialog lists them
+    function moveItem(id, title, place) {
+        if (!backend.moveItem(id, place.section, place.place)) {
+            showPassiveNotification(backend.lastError || qsTr("Couldn't move that."))
+            return false
+        }
+        showPassiveNotification(qsTr("Moved “%1” to %2").arg(title).arg(place.name), "long", qsTr("Undo"), () => root.undoMoveItem(id))
+        return true
+    }
+    function undoMoveItem(id) {
+        if (!backend.undoMoveItem(id)) showPassiveNotification(backend.lastError)
+    }
+    function undoTrash(id) {
+        if (!backend.restoreItem(id)) showPassiveNotification(backend.lastError)
+    }
+
     function showSection(name, openId) {
         section = name
         sectionPage = null

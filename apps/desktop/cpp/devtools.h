@@ -37,6 +37,24 @@ public:
         return window && window->grabWindow().save(path);
     }
 
+    /// A real right-click at a window (scene) position.
+    Q_INVOKABLE void rightClick(QQuickWindow *window, qreal x, qreal y)
+    {
+        if (!window)
+            return;
+        static quint64 stamp = 10000000;
+        const QPointF p(x, y);
+        for (const auto type : {QEvent::MouseButtonPress, QEvent::MouseButtonRelease}) {
+            const Qt::MouseButtons held = type == QEvent::MouseButtonPress ? Qt::RightButton : Qt::NoButton;
+            QMouseEvent ev(type, p, window->mapToGlobal(p), Qt::RightButton, held, Qt::NoModifier,
+                           QPointingDevice::primaryPointingDevice());
+            stamp += 50;
+            ev.setTimestamp(stamp);
+            QCoreApplication::sendEvent(window, &ev);
+            QCoreApplication::processEvents();
+        }
+    }
+
     /// Presses the left button at (x1,y1), moves to (x2,y2) in steps and
     /// releases: a real drag through the window's event handling.
     /// Coordinates are window (scene) coordinates.

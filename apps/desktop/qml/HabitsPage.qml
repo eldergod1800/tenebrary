@@ -205,6 +205,7 @@ Kirigami.Page {
                     selected: modelData.id === page.currentId
                     onOpenRequested: page.open(modelData.id)
                     onCheckRequested: (date, action, value) => page.check(modelData.id, date, action, value)
+                    onItemMenuRequested: itemMenu.popupFor(modelData)
                     onMenuRequested: day => dayMenu.popupFor(modelData, day)
                 }
                 Kirigami.PlaceholderMessage {
@@ -222,6 +223,9 @@ Kirigami.Page {
             }
         }
     }
+
+    property alias itemMenu: itemMenu
+    ItemMenu { id: itemMenu; host: page }
 
     // right-click on a day dot
     Controls.Menu {

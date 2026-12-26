@@ -335,6 +335,10 @@ Kirigami.Page {
         topPadding: 10
         bottomPadding: 10
         onClicked: page.open(entry.id)
+        TapHandler {
+            acceptedButtons: Qt.RightButton
+            onTapped: itemMenu.popupFor(card.entry)
+        }
         background: Rectangle {
             radius: Ink.radiusLarge
             color: card.selected ? Ink.selected : card.hovered ? Ink.hover : Qt.alpha(Ink.surface, 0.6)
@@ -439,6 +443,9 @@ Kirigami.Page {
         }
         Controls.Label { id: lbl; visible: text !== ""; font.pointSize: Ink.sizeSmall; color: parent.tint }
     }
+
+    property alias itemMenu: itemMenu
+    ItemMenu { id: itemMenu; host: page }
 
     ExportDialog {
         id: exportDialog

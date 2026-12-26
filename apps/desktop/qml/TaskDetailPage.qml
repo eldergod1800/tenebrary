@@ -41,6 +41,7 @@ Kirigami.Page {
         if (tasksPage) tasksPage.currentId = id
         showTask(id)
     }
+    function saveNow() { editor.save() }
     function patch(p) {
         editor.save()
         if (backend.updateTask(itemId, JSON.stringify(p))) reload()

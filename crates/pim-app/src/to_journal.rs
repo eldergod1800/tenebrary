@@ -20,14 +20,14 @@ pub(crate) struct Moved {
     new_title: String,
 }
 
-struct Plan {
-    fields: JournalFields,
-    title: String,
+pub(crate) struct Plan {
+    pub fields: JournalFields,
+    pub title: String,
     /// "title", "text" or "made"
-    from: &'static str,
+    pub from: &'static str,
 }
 
-fn plan(item: &Item, today: Date) -> Plan {
+pub(crate) fn plan(item: &Item, today: Date) -> Plan {
     let made = local_date(item.created.millis);
     let in_title = find_day(&item.title, made, today);
     let first = preview_lines(item, 5).into_iter().find(|l| !l.trim().is_empty()).unwrap_or_default();

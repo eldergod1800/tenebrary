@@ -929,7 +929,7 @@ impl Vault {
         let mut item = self.get(id)?;
         if let Fields::Task(t) = &mut item.fields {
             if let Some(p) = t.parent {
-                if self.get(p).map(|p| p.deleted).unwrap_or(true) {
+                if self.get(p).map(|p| p.deleted || p.section != Section::Task).unwrap_or(true) {
                     t.parent = None;
                 }
             }

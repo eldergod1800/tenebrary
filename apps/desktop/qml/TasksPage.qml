@@ -98,7 +98,7 @@ Kirigami.Page {
         const add = n => {
             const shut = n.kids.length > 0 && folded.indexOf(n.path) >= 0
             out.push({ label: n.label, path: n.path, name: n.name, count: shut ? total(n) : n.count, color: n.color,
-                       depth: n.depth, hasChildren: n.kids.length > 0, folded: shut, heading: false })
+                       depth: n.depth, hasChildren: n.kids.length > 0, folded: shut, shopping: lists[0].shopping, heading: false })
             if (!shut) walk(n.kids)
         }
         const walk = kids => kids.slice().sort((a, b) => a.label.toLowerCase() < b.label.toLowerCase() ? -1 : 1).forEach(add)
@@ -252,6 +252,7 @@ Kirigami.Page {
                         folderPath: modelData.path
                         hasChildren: modelData.hasChildren
                         folded: modelData.folded
+                        shopping: modelData.shopping
                         indent: page.anyFolders ? 14 + modelData.depth * 16 : 0
                         iconName: modelData.hasChildren ? (modelData.folded ? "folder" : "folder-open") : ""
                         swatch: modelData.hasChildren ? "transparent" : page.listColors[modelData.color % page.listColors.length]
@@ -409,6 +410,7 @@ Kirigami.Page {
                     backend: page.backend
                     currentId: page.currentId
                     onOpenTask: id => page.open(id)
+                    onMenuRequested: task => itemMenu.popupFor(task)
                 }
             }
             ListView {
@@ -465,6 +467,10 @@ Kirigami.Page {
                             if (t.collapsed && t.subtasks > 0) Qt.callLater(page.setCollapsed, t, false)
                         }
                         onToggleRequested: page.toggleDone(taskBox.task)
+                        TapHandler {
+                            acceptedButtons: Qt.RightButton
+                            onTapped: itemMenu.popupFor(taskBox.task)
+                        }
                         onCollapseRequested: Qt.callLater(page.setCollapsed, taskBox.task, !taskBox.task.collapsed)
                     }
                 }
@@ -518,6 +524,7 @@ Kirigami.Page {
         property string folderPath: ""
         property bool hasChildren: false
         property bool folded: false
+        property bool shopping: false
         text: label
         selected: page.scope === scopeKey
         count: n > 0 ? String(n) : ""
@@ -543,7 +550,7 @@ Kirigami.Page {
         TapHandler {
             acceptedButtons: Qt.RightButton
             enabled: srow.folderPath !== ""
-            onTapped: srow.listName ? listMenu.popupFor(srow.listName) : listFolderMenu.popupFor(srow.folderPath)
+            onTapped: srow.listName ? listMenu.popupFor(srow.listName) : listFolderMenu.popupFor(srow.folderPath, srow.shopping)
         }
     }
 
@@ -553,11 +560,30 @@ Kirigami.Page {
         onFinished: message => applicationWindow().showPassiveNotification(message, "long")
     }
 
+    property alias itemMenu: itemMenu
+    ItemMenu { id: itemMenu; host: page }
+
+    // the lists in a folder; shopping lists have a tree of their own
+    function listsIn(path, shop) {
+        return (overview.lists || []).map(l => l.name).filter(n => isShopping(n) === shop && partsOf(n).join("/").startsWith(path + "/"))
+    }
+    function deleteListFolder(path, shop) {
+        for (const n of listsIn(path, shop))
+            if (!backend.deleteTaskList(n)) { applicationWindow().showPassiveNotification(backend.lastError); break }
+        refresh()
+    }
+
     Controls.Menu {
         id: listFolderMenu
         property string path: ""
-        function popupFor(p) { path = p; popup() }
+        property bool shopping: false
+        function popupFor(p, shop) { path = p; shopping = shop; popup() }
         Controls.MenuItem { icon.name: "list-add"; text: qsTr("New list inside…"); onTriggered: page.newList(listFolderMenu.path) }
+        Controls.MenuItem {
+            icon.name: "edit-delete"
+            text: qsTr("Delete folder…")
+            onTriggered: { deleteListFolderDialog.path = listFolderMenu.path; deleteListFolderDialog.shopping = listFolderMenu.shopping; deleteListFolderDialog.open() }
+        }
     }
 
     Controls.Menu {
@@ -604,6 +630,25 @@ Kirigami.Page {
                 text: qsTr("Shopping list")
                 Controls.ToolTip.text: qsTr("Ticked items stay at the bottom until you clear them, and nothing here shows in All or Completed.")
                 Controls.ToolTip.visible: hovered
+            }
+        }
+    }
+
+    Kirigami.PromptDialog {
+        id: deleteListFolderDialog
+        property string path: ""
+        property bool shopping: false
+        readonly property var names: page.listsIn(path, shopping)
+        title: qsTr("Delete folder “%1”?").arg(path.split("/").pop())
+        subtitle: qsTr("This removes the lists in it: %1. Their tasks are kept and move to the Inbox.").arg(names.map(n => page.partsOf(n).pop()).join(", "))
+        standardButtons: Kirigami.Dialog.Cancel
+        customFooterActions: Kirigami.Action {
+            text: qsTr("Delete folder")
+            icon.name: "edit-delete"
+            onTriggered: {
+                const path = deleteListFolderDialog.path, shop = deleteListFolderDialog.shopping
+                deleteListFolderDialog.close()
+                page.deleteListFolder(path, shop)
             }
         }
     }

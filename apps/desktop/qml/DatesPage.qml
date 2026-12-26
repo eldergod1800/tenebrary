@@ -79,6 +79,9 @@ Kirigami.Page {
         quick.forceActiveFocus()
     }
 
+    property alias itemMenu: itemMenu
+    ItemMenu { id: itemMenu; host: page }
+
     ExportDialog {
         id: exportDialog
         backend: page.backend
@@ -197,6 +200,10 @@ Kirigami.Page {
                     padding: 14
                     Accessible.name: modelData.title + ", " + (modelData.next ? modelData.next.text : modelData.since ? modelData.since.calendar + " ago" : "")
                     onClicked: page.open(modelData.id)
+                    TapHandler {
+                        acceptedButtons: Qt.RightButton
+                        onTapped: itemMenu.popupFor(row.modelData)
+                    }
                     background: Rectangle {
                         radius: Ink.radiusLarge
                         color: row.selected ? Ink.selected : Ink.surface

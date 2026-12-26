@@ -42,6 +42,7 @@ Kirigami.Page {
         itemId = id
         reload()
     }
+    function saveNow() { editor.save() }
     function patch(p) {
         editor.save()
         if (!backend.updateJournal(itemId, JSON.stringify(p)))

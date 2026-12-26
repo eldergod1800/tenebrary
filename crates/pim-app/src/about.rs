@@ -10,7 +10,7 @@ pub const DONATE_URL: &str = "";
 pub fn about() -> String {
     json!({
         "version": env!("CARGO_PKG_VERSION"),
-        "summary": "A private, local-first app for your notes, memos, to-dos, habits and journal. Everything is encrypted on your own device.",
+        "summary": "A private, local-first app for your notes, memos, to-dos, habits, journal and important dates. Everything is encrypted on your own device.",
         "audit": "Tenebrary has not had an independent security audit.",
         "license": "Free software under the GNU General Public License, version 3 or later. It comes with no warranty.",
         "donate": DONATE_URL,

@@ -42,6 +42,7 @@ Kirigami.Page {
         reload()
         titleField.text = d.title; dateField.text = d.dateText; descArea.text = d.description
     }
+    function saveNow() { saveText(); reload() }
     function patch(p) {
         const ok = backend.updateDate(itemId, JSON.stringify(p))
         if (!ok) applicationWindow().showPassiveNotification(backend.lastError || qsTr("Couldn't save that."))
@@ -55,7 +56,7 @@ Kirigami.Page {
     }
     // typed text saves when it loses focus, or when the pane changes
     function saveText() {
-        if (!d.id) return
+        if (!d.id || backend.sectionOf(itemId) !== "date") return   // moved elsewhere
         const p = {}
         if (titleField.text.trim() && titleField.text.trim() !== d.title) p.title = titleField.text
         if (descArea.text.trim() !== d.description) p.description = descArea.text

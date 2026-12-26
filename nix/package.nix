@@ -49,7 +49,7 @@ rustPlatform.buildRustPackage {
   '';
 
   meta = {
-    description = "Private, local-first notes, memos, to-dos, habits and journal";
+    description = "Private, local-first notes, memos, to-dos, habits, journal and important dates";
     license = lib.licenses.gpl3Plus;
     platforms = lib.platforms.linux;
     mainProgram = "tenebrary";
