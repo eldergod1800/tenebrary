@@ -137,7 +137,7 @@ Controls.ItemDelegate {
             Layout.topMargin: 2
             spacing: 6
             Rectangle { implicitWidth: 8; implicitHeight: 8; radius: 3; color: row.listColor }
-            Controls.Label { text: row.task.list || ""; color: Ink.textMuted; font.pointSize: Ink.sizeSmall }
+            Controls.Label { text: (row.task.list || "").split("/").join(" › "); color: Ink.textMuted; font.pointSize: Ink.sizeSmall }
         }
     }
 

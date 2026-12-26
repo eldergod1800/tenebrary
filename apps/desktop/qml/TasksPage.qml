@@ -42,7 +42,10 @@ Kirigami.Page {
         { key: "completed", label: qsTr("Completed"), icon: "checkmark" }
     ]
 
-    title: scope.startsWith("list:") ? scope.slice(5) : (views.find(v => "view:" + v.key === scope) || {}).label || qsTr("To-dos")
+    // "Computer/NixOS" is the list NixOS in the folder Computer
+    function partsOf(name) { const p = name.split("/").map(x => x.trim()).filter(x => x); return p.length ? p : [name] }
+    readonly property string parentFolder: scope.startsWith("list:") ? partsOf(scope.slice(5)).slice(0, -1).join(" › ") : ""
+    title: scope.startsWith("list:") ? partsOf(scope.slice(5)).pop() : (views.find(v => "view:" + v.key === scope) || {}).label || qsTr("To-dos")
     padding: 0
     readonly property bool calendarMode: scope === "view:calendar"
     // the month needs room: wider while the calendar is showing
@@ -63,17 +66,63 @@ Kirigami.Page {
         if (n > 0) applicationWindow().showPassiveNotification(n === 1 ? qsTr("1 item moved to the trash") : qsTr("%1 items moved to the trash").arg(n))
         refresh()
     }
-    // the sidebar: ordinary lists, then the shopping lists under a heading
+    // the sidebar: ordinary lists, then the shopping lists under a heading,
+    // each as a folder tree
+    property var folded: []
     readonly property var sidebarLists: {
-        const all = (overview.lists || []).map((l, i) => ({ name: l.name, count: l.count, shopping: l.shopping, color: i, heading: false }))
-        const shop = all.filter(l => l.shopping)
+        const all = (overview.lists || []).map((l, i) => ({ name: l.name, count: l.count, shopping: l.shopping, color: i }))
+        const shop = treeOf(all.filter(l => l.shopping))
         if (shop.length) shop[0].heading = true
-        return all.filter(l => !l.shopping).concat(shop)
+        return treeOf(all.filter(l => !l.shopping)).concat(shop)
     }
+    // Rows in tree order, without those inside a folded folder. A row is a
+    // list, a folder (name "") or both. Folded, it counts what's inside.
+    function treeOf(lists) {
+        const top = { kids: [] }
+        for (const l of lists) {
+            const parts = partsOf(l.name)
+            let at = top
+            parts.forEach((p, i) => {
+                const last = i === parts.length - 1
+                let k = at.kids.find(x => x.label === p && !(last && x.name))
+                if (!k) {
+                    k = { label: p, path: parts.slice(0, i + 1).join("/"), name: "", count: 0, color: l.color, depth: i, kids: [] }
+                    at.kids.push(k)
+                }
+                if (last) { k.name = l.name; k.count = l.count; k.color = l.color }
+                at = k
+            })
+        }
+        const total = n => n.kids.reduce((s, k) => s + total(k), n.count)
+        const out = []
+        const add = n => {
+            const shut = n.kids.length > 0 && folded.indexOf(n.path) >= 0
+            out.push({ label: n.label, path: n.path, name: n.name, count: shut ? total(n) : n.count, color: n.color,
+                       depth: n.depth, hasChildren: n.kids.length > 0, folded: shut, heading: false })
+            if (!shut) walk(n.kids)
+        }
+        const walk = kids => kids.slice().sort((a, b) => a.label.toLowerCase() < b.label.toLowerCase() ? -1 : 1).forEach(add)
+        walk(top.kids)
+        return out
+    }
+    function setFolded(path, on) {
+        if (!backend.setListFolded(path, on)) applicationWindow().showPassiveNotification(backend.lastError)
+        folded = JSON.parse(backend.foldedLists())
+    }
+    // opens the folders a list is in
+    function revealList(name) {
+        const parts = partsOf(name)
+        for (let i = 1; i < parts.length; i++) {
+            const p = parts.slice(0, i).join("/")
+            if (folded.indexOf(p) >= 0) setFolded(p, false)
+        }
+    }
+    function newList(folder) { listDialog.mode = "new"; listDialog.target = folder; listDialog.open() }
 
     function refresh() {
         const y = list.contentY
         overview = JSON.parse(backend.taskOverview())
+        folded = JSON.parse(backend.foldedLists())
         if (scope.startsWith("list:") && !overview.lists.some(l => "list:" + l.name === scope))
             scope = "view:today"
         // (test the scope itself: calendarMode may not have caught up yet
@@ -86,7 +135,11 @@ Kirigami.Page {
         }
         list.contentY = y
     }
-    onScopeChanged: { if (scope !== "view:calendar") lastListScope = scope; refresh() }
+    onScopeChanged: {
+        if (scope !== "view:calendar") lastListScope = scope
+        refresh()
+        if (scope.startsWith("list:")) revealList(scope.slice(5))
+    }
 
     function open(id) {
         currentId = id
@@ -194,9 +247,14 @@ Kirigami.Page {
                     spacing: 2
                     SectionLabel { visible: modelData.heading; text: qsTr("Shopping") }
                     ScopeRow {
-                        scopeKey: "list:" + modelData.name
-                        label: modelData.name
-                        swatch: page.listColors[modelData.color % page.listColors.length]
+                        scopeKey: modelData.name ? "list:" + modelData.name : ""
+                        label: modelData.label
+                        folderPath: modelData.path
+                        hasChildren: modelData.hasChildren
+                        folded: modelData.folded
+                        indent: page.anyFolders ? 14 + modelData.depth * 16 : 0
+                        iconName: modelData.hasChildren ? (modelData.folded ? "folder" : "folder-open") : ""
+                        swatch: modelData.hasChildren ? "transparent" : page.listColors[modelData.color % page.listColors.length]
                         n: modelData.count
                         listName: modelData.name
                     }
@@ -234,9 +292,9 @@ Kirigami.Page {
                 }
                 Controls.Label {
                     Layout.fillWidth: true
-                    text: page.scope === "view:today" || page.calendarMode ? new Date().toLocaleDateString(Qt.locale(), "dddd, MMMM d")
+                    text: (page.parentFolder ? qsTr("in %1").arg(page.parentFolder) + " · " : "") + (page.scope === "view:today" || page.calendarMode ? new Date().toLocaleDateString(Qt.locale(), "dddd, MMMM d")
                         : page.shopping ? qsTr("%1 to buy").arg(page.tasks.length - page.ticked)
-                        : page.tasks.length === 1 ? qsTr("1 task") : qsTr("%1 tasks").arg(page.tasks.length)
+                        : page.tasks.length === 1 ? qsTr("1 task") : qsTr("%1 tasks").arg(page.tasks.length))
                     color: Ink.bandMuted
                     elide: Text.ElideRight
                 }
@@ -449,20 +507,43 @@ Kirigami.Page {
     // the last list view, so List | Calendar can switch back
     property string lastListScope: "view:today"
 
+    readonly property bool anyFolders: sidebarLists.some(l => l.hasChildren)
+
     component ScopeRow: NavItem {
         id: srow
         property string scopeKey
         property string label
         property int n: 0
         property string listName: ""
+        property string folderPath: ""
+        property bool hasChildren: false
+        property bool folded: false
         text: label
         selected: page.scope === scopeKey
         count: n > 0 ? String(n) : ""
-        onClicked: page.scope = scopeKey
+        // a folder that isn't a list itself just opens and closes
+        onClicked: scopeKey ? page.scope = scopeKey : page.setFolded(folderPath, !folded)
+        onDoubleClicked: if (scopeKey && hasChildren) page.setFolded(folderPath, !folded)
+        Controls.ToolButton {
+            visible: srow.hasChildren
+            x: srow.leftPadding - 19
+            anchors.verticalCenter: parent.verticalCenter
+            icon.name: srow.folded ? "arrow-right" : "arrow-down"
+            icon.color: Ink.textFaint
+            icon.width: 12
+            icon.height: 12
+            implicitWidth: 18
+            implicitHeight: 18
+            padding: 0
+            flat: true
+            display: Controls.AbstractButton.IconOnly
+            text: srow.folded ? qsTr("Expand") : qsTr("Collapse")
+            onClicked: page.setFolded(srow.folderPath, !srow.folded)
+        }
         TapHandler {
             acceptedButtons: Qt.RightButton
-            enabled: srow.listName !== ""
-            onTapped: listMenu.popupFor(srow.listName)
+            enabled: srow.folderPath !== ""
+            onTapped: srow.listName ? listMenu.popupFor(srow.listName) : listFolderMenu.popupFor(srow.folderPath)
         }
     }
 
@@ -473,9 +554,17 @@ Kirigami.Page {
     }
 
     Controls.Menu {
+        id: listFolderMenu
+        property string path: ""
+        function popupFor(p) { path = p; popup() }
+        Controls.MenuItem { icon.name: "list-add"; text: qsTr("New list inside…"); onTriggered: page.newList(listFolderMenu.path) }
+    }
+
+    Controls.Menu {
         id: listMenu
         property string name: ""
         function popupFor(n) { name = n; popup() }
+        Controls.MenuItem { icon.name: "list-add"; text: qsTr("New list inside…"); onTriggered: page.newList(listMenu.name) }
         Controls.MenuItem { icon.name: "edit-rename"; text: qsTr("Rename…"); onTriggered: { listDialog.mode = "rename"; listDialog.target = listMenu.name; listDialog.open() } }
         Controls.MenuItem {
             checkable: true
@@ -490,11 +579,11 @@ Kirigami.Page {
         id: listDialog
         property string mode: "new"
         property string target: ""
-        title: mode === "new" ? qsTr("New list") : qsTr("Rename list")
+        title: mode === "new" ? (target ? qsTr("New list in “%1”").arg(target.split("/").pop()) : qsTr("New list")) : qsTr("Rename list")
         standardButtons: Kirigami.Dialog.Ok | Kirigami.Dialog.Cancel
         onOpened: { listName.text = mode === "rename" ? target : ""; listName.selectAll(); shopBox.checked = false; listName.forceActiveFocus() }
         onAccepted: {
-            const r = mode === "new" ? page.backend.addTaskList(listName.text)
+            const r = mode === "new" ? page.backend.addTaskList(target && listName.text.trim() ? target + "/" + listName.text.trim() : listName.text)
                     : (listName.text.trim() === target ? target : page.backend.renameTaskList(target, listName.text))
             if (r && mode === "new" && shopBox.checked) page.backend.setShoppingList(r, true)
             if (r) { page.refresh(); page.scope = "list:" + r }

@@ -1142,6 +1142,74 @@ QtObject {
             case 80: {
                 t.check(t.app.section === "journal", "an old link to a moved note opens the journal")
                 t.shot("80-moved")
+                // ── folder colors ──
+                const put = (folder, title, text) => {
+                    const id = t.backend.createItem("note", title)
+                    t.backend.saveItem(id, title, "<p>" + text + "</p>", "")
+                    if (folder) t.backend.setFolder(id, folder)
+                }
+                put("Recipes", "Chili for a crowd", "Brown two pounds of beef, then add beans and tomatoes.")
+                put("Computer/NixOS", "Rebuild notes", "Run the rebuild, then check that the old generation still boots.")
+                put("House", "Paint colors", "Living room: warm white. Trim: semi-gloss.")
+                put("Computer/Network", "Router ports", "Port 1 goes to the switch in the closet.")
+                put("Recipes/Desserts", "Apple crisp", "Six apples, oats, butter and brown sugar.")
+                put("", "Loose thought", "Something not filed anywhere yet.")
+                t.app.showSection("note")
+                break
+            }
+            case 81: {
+                const np = t.app.pageStack.get(0)
+                const c = np.folderColors
+                const names = Object.keys(c)
+                t.check(names.indexOf("Computer") >= 0 && names.every(n => n.indexOf("/") < 0) && new Set(names.map(n => c[n])).size === names.length,
+                        "every main folder has its own color: " + JSON.stringify(c))
+                t.check(np.colorOf("Computer/NixOS") === np.colorOf("Computer") && np.colorOf("Computer") !== np.colorOf("Recipes"), "subfolders share it")
+                np.revealFolder("Computer/NixOS")
+                np.open(np.notes.find(n => n.title === "Router ports").id)
+                break
+            }
+            case 82: {
+                const np = t.app.pageStack.get(0)
+                t.shot("82-note-colors")
+                t.shotLight("82-note-colors-light")
+                np.setColor("Recipes", 9)
+                t.check(np.folderColors.Recipes === 9, "a color can be picked")
+                np.pickColor("Computer/NixOS")
+                break
+            }
+            case 83: {
+                const np = t.app.pageStack.get(0)
+                t.check(np.colorDialog.name === "Computer", "the color belongs to the main folder")
+                t.shot("83-pick-color")
+                np.colorDialog.close()
+                // ── to-do lists as folders ──
+                t.app.height = 1150
+                t.app.showSection("task")
+                for (const n of ["Home", "Home/Garden", "Home/Garden/Beds", "Tech/Network", "Work/Invoices"]) t.backend.addTaskList(n)
+                t.backend.quickAddTask("Order seeds ~Home/Garden/Beds", "view:today")
+                break
+            }
+            case 84: {
+                const tp = t.app.pageStack.get(0)
+                const row = l => tp.sidebarLists.find(x => x.path === l && !(x.name && tp.isShopping(x.name)))
+                t.check(!!row("Tech") && row("Tech").hasChildren && row("Work").name === "" && row("Work").hasChildren && row("Tech/Computer").label === "Computer" && row("Tech/Computer").depth === 1,
+                        "lists shown as folders: " + tp.sidebarLists.map(x => x.depth + x.label).join(", "))
+                t.check(row("Home").name === "Home" && row("Home").hasChildren && row("Home/Garden/Beds").depth === 2, "a list can hold lists")
+                tp.setFolded("Home", true)
+                t.check(!row("Home/Garden") && row("Home").folded && row("Home").count === 1, "folded: hidden and counted")
+                tp.refresh()
+                t.check(row("Home").folded, "stays folded")
+                tp.scope = "list:Home/Garden/Beds"
+                t.check(!row("Home").folded && tp.title === "Beds" && tp.parentFolder === "Home › Garden" && tp.tasks.length === 1, "opening a list opens its folders")
+                break
+            }
+            case 85:
+                t.shot("85-list-folders")
+                t.shotLight("85-list-folders-light")
+                t.app.pageStack.get(0).scope = "view:all"
+                break
+            case 86: {
+                t.shot("86-all-tasks")
                 t.log("DONE failures=" + t.failures)
                 Qt.exit(t.failures === 0 ? 0 : 1)
             }

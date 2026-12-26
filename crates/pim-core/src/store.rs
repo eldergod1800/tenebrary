@@ -480,6 +480,14 @@ impl Vault {
             .collect();
         self.save_folders(list)?;
         self.move_notes(|f| is_within(f, &from).then(|| reparent(f, &from, &to)))?;
+        // a renamed main folder keeps its color
+        let mut colors: std::collections::BTreeMap<String, usize> = self.meta_json("folder-colors")?.unwrap_or_default();
+        if to != from && !to.contains('/') && !colors.contains_key(&to) {
+            if let Some(c) = colors.remove(&from) {
+                colors.insert(to.clone(), c);
+                self.meta_set("folder-colors", &serde_json::to_string(&colors)?)?;
+            }
+        }
         Ok(to)
     }
 
@@ -494,7 +502,49 @@ impl Vault {
         self.move_notes(|f| is_within(f, &path).then(|| up.clone()))
     }
 
+    /// A color number (0..`palette`) for every main folder. New folders get
+    /// the least used one and keep it. Kept on this device only (not synced):
+    /// it's how this screen looks.
+    pub fn folder_colors(&self, palette: usize) -> Result<std::collections::BTreeMap<String, usize>> {
+        let saved: std::collections::BTreeMap<String, usize> = self.meta_json("folder-colors")?.unwrap_or_default();
+        let mut now = saved.clone();
+        let tops: std::collections::BTreeSet<String> =
+            self.note_folders()?.into_iter().map(|(p, _)| p).filter(|p| !p.contains('/')).collect();
+        now.retain(|name, c| tops.contains(name) && *c < palette);
+        for name in tops {
+            if !now.contains_key(&name) {
+                let least = (0..palette).min_by_key(|c| now.values().filter(|v| *v == c).count()).unwrap_or(0);
+                now.insert(name, least);
+            }
+        }
+        if now != saved {
+            self.meta_set("folder-colors", &serde_json::to_string(&now)?)?;
+        }
+        Ok(now)
+    }
+
+    pub fn set_folder_color(&mut self, name: &str, color: usize) -> Result<()> {
+        let mut all: std::collections::BTreeMap<String, usize> = self.meta_json("folder-colors")?.unwrap_or_default();
+        all.insert(name.to_string(), color);
+        self.meta_set("folder-colors", &serde_json::to_string(&all)?)
+    }
+
     // ───────────── task lists ─────────────
+
+    /// Folders of task lists ("Computer" of "Computer/NixOS") that are folded
+    /// in the sidebar. This device only, like [`Vault::collapsed_tasks`].
+    pub fn folded_lists(&self) -> Result<std::collections::BTreeSet<String>> {
+        Ok(self.meta_json("lists-folded")?.unwrap_or_default())
+    }
+
+    pub fn set_list_folded(&mut self, path: &str, folded: bool) -> Result<()> {
+        let mut set = self.folded_lists()?;
+        let changed = if folded { set.insert(path.to_string()) } else { set.remove(path) };
+        if changed {
+            self.meta_set("lists-folded", &serde_json::to_string(&set)?)?;
+        }
+        Ok(())
+    }
 
     fn saved_task_lists(&self) -> Result<Vec<String>> {
         Ok(self.meta_get("task-lists")?.and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default())
@@ -1951,6 +2001,32 @@ mod tests {
         let back = v.get(t.id).unwrap();
         assert!(!back.deleted && matches!(&back.fields, Fields::Task(f) if f.list.is_empty()));
         assert_eq!(v.task_lists().unwrap(), [("Errands".into(), 0)]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn folder_colors_stay_put() {
+        let dir = tmpdir("foldercolors");
+        let mut v = new_vault(&dir);
+        v.add_folder("Linux/NixOS").unwrap();
+        v.add_folder("Recipes").unwrap();
+        let first = v.folder_colors(3).unwrap();
+        assert_eq!(first.len(), 2, "main folders only: {first:?}");
+        assert_ne!(first["Linux"], first["Recipes"]);
+        // one that sorts first doesn't shift the others
+        v.add_folder("Aquarium").unwrap();
+        let then = v.folder_colors(3).unwrap();
+        assert_eq!((then["Linux"], then["Recipes"]), (first["Linux"], first["Recipes"]));
+        assert!(!first.values().any(|c| *c == then["Aquarium"]));
+        v.set_folder_color("Linux", 2).unwrap();
+        v.rename_folder("Linux", "Computers").unwrap();
+        let after = v.folder_colors(3).unwrap();
+        assert_eq!(after["Computers"], 2, "renamed along");
+        assert!(!after.contains_key("Linux"));
+        v.set_list_folded("Computer", true).unwrap();
+        assert!(v.folded_lists().unwrap().contains("Computer"));
+        v.set_list_folded("Computer", false).unwrap();
+        assert!(v.folded_lists().unwrap().is_empty());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

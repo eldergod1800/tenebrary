@@ -14,6 +14,12 @@ Kirigami.Page {
     property string currentId: ""
     property var notes: []
     property var folders: []
+    // each main folder has a color; its subfolders and notes share it
+    property var folderColors: ({})
+    function colorOf(path) {
+        const c = path && path !== "*" ? folderColors[path.split("/")[0]] : undefined
+        return c === undefined ? Ink.textFaint : Ink.folderColors[c % Ink.folderColors.length]
+    }
     // "*" = all notes, "" = notes not in a folder, else a folder path
     property string folder: "*"
     property var expanded: ({})
@@ -28,6 +34,7 @@ Kirigami.Page {
     function refresh() {
         const y = list.contentY
         folders = JSON.parse(backend.noteFolders())
+        folderColors = JSON.parse(backend.folderColors(Ink.folderColors.length))
         notesTotal = backend.notesTotal()
         canUndoMove = backend.canUndoMove()
         if (folder !== "*" && folder !== "" && !folders.some(f => f.path === folder))
@@ -313,12 +320,12 @@ Kirigami.Page {
                     boundsBehavior: Flickable.StopAtBounds
                     model: page.notes
                     reuseItems: true
-                    Controls.ScrollBar.vertical: Controls.ScrollBar { }
+                    Controls.ScrollBar.vertical: Controls.ScrollBar { id: notesBar }
                     delegate: ColumnLayout {
                       id: rowBox
                       required property var modelData
                       required property int index
-                      width: ListView.view.width
+                      width: ListView.view.width - (notesBar.size < 1 ? notesBar.width + 4 : 0)
                       spacing: 0
                       // "Pinned" above the first pinned note, "Recent" above the
                       // first unpinned one (only when something is pinned).
@@ -326,7 +333,6 @@ Kirigami.Page {
                           : index === 0 ? qsTr("Pinned")
                           : (!modelData.pinned && page.notes[index - 1].pinned) ? qsTr("Recent") : ""
                       readonly property bool selected: modelData.id === page.currentId
-                      readonly property bool nextSelected: index + 1 < page.notes.length && page.notes[index + 1].id === page.currentId
                       SectionLabel {
                         visible: rowBox.heading !== ""
                         text: rowBox.heading
@@ -338,7 +344,12 @@ Kirigami.Page {
                         Layout.fillWidth: true
                         highlighted: rowBox.selected
                         hoverEnabled: true
-                        leftPadding: 12
+                        // (the desktop style insets backgrounds)
+                        leftInset: 0
+                        rightInset: 0
+                        topInset: 0
+                        bottomInset: 0
+                        leftPadding: 20
                         rightPadding: 12
                         topPadding: 10
                         bottomPadding: 10
@@ -369,11 +380,23 @@ Kirigami.Page {
                                 : ghost.end()
                             onCentroidChanged: if (active) ghost.follow()
                         }
+                        // a card in its main folder's color, with a bar at the left
+                        readonly property color tint: page.colorOf(modelData.folder)
+                        readonly property bool filed: !!modelData.folder
                         background: Rectangle {
-                            radius: Ink.radiusLarge
-                            color: rowBox.selected ? Ink.selected : row.hovered ? Qt.alpha(Ink.hover, 0.8) : "transparent"
-                            border.width: rowBox.selected ? 1 : 0
-                            border.color: Ink.selectedRing
+                            radius: Ink.radius
+                            color: Qt.tint(Ink.surface, Qt.alpha(row.tint, (row.filed ? 0.09 : 0) + (rowBox.selected ? 0.13 : row.hovered ? 0.06 : 0)))
+                            border.width: rowBox.selected ? 2 : 1
+                            border.color: rowBox.selected ? row.tint : row.filed ? Qt.alpha(row.tint, 0.3) : Ink.line
+                            Rectangle {
+                                x: 6
+                                y: 8
+                                width: 4
+                                height: parent.height - 16
+                                radius: 2
+                                color: row.tint
+                                opacity: row.filed ? 1 : 0.4
+                            }
                         }
                         contentItem: ColumnLayout {
                             spacing: 3
@@ -423,7 +446,7 @@ Kirigami.Page {
                                 Layout.topMargin: 4
                                 spacing: 6
                                 visible: (page.folder === "*" && !!row.modelData.folder) || (row.modelData.tags || []).length > 0
-                                Chip { visible: page.folder === "*" && !!row.modelData.folder; text: (row.modelData.folder || "").split("/").pop(); iconName: "folder" }
+                                Chip { visible: page.folder === "*" && !!row.modelData.folder; text: (row.modelData.folder || "").split("/").join(" › "); iconName: "folder"; tint: row.tint }
                                 Repeater {
                                     model: row.modelData.tags || []
                                     delegate: Chip { required property string modelData; text: modelData }
@@ -431,15 +454,7 @@ Kirigami.Page {
                             }
                         }
                     }
-                      // a faint line between notes (not next to the selected one)
-                      Rectangle {
-                        Layout.fillWidth: true
-                        Layout.leftMargin: 12
-                        Layout.rightMargin: 12
-                        implicitHeight: 1
-                        color: Ink.line
-                        opacity: rowBox.selected || rowBox.nextSelected || index === page.notes.length - 1 ? 0 : 0.7
-                      }
+                      Item { implicitHeight: 8 }   // space between cards
                     }
 
                     Kirigami.PlaceholderMessage {
@@ -458,23 +473,25 @@ Kirigami.Page {
     component Chip: Rectangle {
         property alias text: chipLabel.text
         property string iconName: ""
-        implicitWidth: chipRow.implicitWidth + 14
+        property color tint: "transparent"   // a folder's color
+        implicitWidth: Math.min(chipRow.implicitWidth + 14, parent ? parent.width : 1000)
         implicitHeight: chipRow.implicitHeight + 4
         radius: 6
-        color: Ink.selectedNav
+        color: tint.a > 0 ? Qt.alpha(tint, 0.18) : Ink.selectedNav
         RowLayout {
             id: chipRow
             anchors.centerIn: parent
+            width: Math.min(implicitWidth, parent.width - 14)
             spacing: 4
             Kirigami.Icon {
                 visible: parent.parent.iconName !== ""
                 source: parent.parent.iconName
                 isMask: true
-                color: Ink.accentSoft
+                color: parent.parent.tint.a > 0 ? parent.parent.tint : Ink.accentSoft
                 implicitWidth: 11
                 implicitHeight: 11
             }
-            Controls.Label { id: chipLabel; color: Ink.accentSoft; font.pointSize: Ink.sizeSmall }
+            Controls.Label { id: chipLabel; Layout.fillWidth: true; elide: Text.ElideMiddle; color: chipRow.parent.tint.a > 0 ? Ink.textSecondary : Ink.accentSoft; font.pointSize: Ink.sizeSmall }
         }
     }
 
@@ -488,6 +505,7 @@ Kirigami.Page {
         text: label
         width: ListView.view ? ListView.view.width : implicitWidth
         iconName: path === "*" ? "view-pim-notes" : path === "" ? "folder-open-recent" : (page.expanded[path] && hasChildren ? "folder-open" : "folder")
+        iconColor: path === "*" || path === "" ? "transparent" : page.colorOf(path)
         // real folders sit one step in, leaving room for the expand arrow
         indent: path === "*" || path === "" ? 0 : 14 + depth * 16
         selected: page.folder === path
@@ -675,11 +693,50 @@ Kirigami.Page {
         function popupFor(p) { path = p; popup() }
         Controls.MenuItem { icon.name: "folder-new"; text: qsTr("New folder inside…"); onTriggered: page.newFolder(folderMenu.path) }
         Controls.MenuItem { icon.name: "edit-rename"; text: qsTr("Rename…"); onTriggered: page.renameFolder(folderMenu.path) }
+        Controls.MenuItem { icon.name: "color-picker"; text: qsTr("Color…"); onTriggered: page.pickColor(folderMenu.path) }
         Controls.MenuItem { icon.name: "view-pim-journal"; text: qsTr("Move notes to Journal…"); onTriggered: page.openMove(folderMenu.path) }
         Controls.MenuItem {
             icon.name: "edit-delete"
             text: qsTr("Delete folder…")
             onTriggered: { deleteFolderDialog.path = folderMenu.path; deleteFolderDialog.open() }
+        }
+    }
+
+    property alias colorDialog: colorDialog
+    function pickColor(path) { colorDialog.name = path.split("/")[0]; colorDialog.open() }
+    function setColor(name, i) {
+        if (!backend.setFolderColor(name, i)) applicationWindow().showPassiveNotification(backend.lastError)
+        refresh()
+    }
+    Kirigami.PromptDialog {
+        id: colorDialog
+        property string name: ""     // a main folder
+        title: qsTr("Color for “%1”").arg(name)
+        standardButtons: Kirigami.Dialog.Cancel
+        GridLayout {
+            columns: 6
+            columnSpacing: 10
+            rowSpacing: 10
+            Repeater {
+                model: Ink.folderColors.length
+                delegate: Controls.AbstractButton {
+                    id: dot
+                    required property int index
+                    readonly property bool on: page.folderColors[colorDialog.name] === index
+                    implicitWidth: 38
+                    implicitHeight: 38
+                    hoverEnabled: true
+                    Accessible.name: qsTr("Color %1").arg(index + 1)
+                    background: Rectangle {
+                        radius: 19
+                        color: "transparent"
+                        border.width: dot.on || dot.hovered || dot.visualFocus ? 2 : 0
+                        border.color: dot.on ? Ink.textStrong : Ink.textFaint
+                        Rectangle { anchors.centerIn: parent; width: 28; height: 28; radius: 14; color: Ink.folderColors[dot.index] }
+                    }
+                    onClicked: { page.setColor(colorDialog.name, index); colorDialog.close() }
+                }
+            }
         }
     }
 

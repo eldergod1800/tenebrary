@@ -142,6 +142,16 @@ pub mod qobject {
         /// JSON [{path,name,depth,count,hasChildren}] in tree order.
         #[qinvokable]
         fn note_folders(self: &Backend) -> QString;
+        /// JSON {"main folder": color number below `palette`}.
+        #[qinvokable]
+        fn folder_colors(self: &Backend, palette: i32) -> QString;
+        #[qinvokable]
+        fn set_folder_color(self: Pin<&mut Backend>, name: &QString, color: i32) -> bool;
+        /// JSON array of the list folders folded in the sidebar.
+        #[qinvokable]
+        fn folded_lists(self: &Backend) -> QString;
+        #[qinvokable]
+        fn set_list_folded(self: Pin<&mut Backend>, path: &QString, folded: bool) -> bool;
         /// Returns the new folder's path, or "" on failure (see lastError).
         #[qinvokable]
         fn add_folder(self: Pin<&mut Backend>, path: &QString) -> QString;
@@ -604,6 +614,20 @@ impl qobject::Backend {
     }
     pub fn note_folders(&self) -> QString {
         q(&self.app.note_folders())
+    }
+    pub fn folder_colors(&self, palette: i32) -> QString {
+        q(&self.app.folder_colors(palette.max(1) as usize))
+    }
+    pub fn set_folder_color(self: Pin<&mut Self>, name: &QString, color: i32) -> bool {
+        let n = s(name);
+        self.act(move |a| a.set_folder_color(&n, color.max(0) as usize))
+    }
+    pub fn folded_lists(&self) -> QString {
+        q(&self.app.folded_lists())
+    }
+    pub fn set_list_folded(self: Pin<&mut Self>, path: &QString, folded: bool) -> bool {
+        let p = s(path);
+        self.act(move |a| a.set_list_folded(&p, folded))
     }
     pub fn add_folder(self: Pin<&mut Self>, path: &QString) -> QString {
         let p = s(path);

@@ -313,6 +313,15 @@ impl App {
         Value::Array(rows).to_string()
     }
 
+    /// JSON {"main folder": color number below `palette`}.
+    pub fn folder_colors(&self, palette: usize) -> String {
+        json!(self.vault.as_ref().and_then(|v| v.folder_colors(palette).ok()).unwrap_or_default()).to_string()
+    }
+
+    pub fn set_folder_color(&mut self, name: &str, color: usize) -> Res<()> {
+        self.change(|v| v.set_folder_color(name, color))
+    }
+
     pub fn add_folder(&mut self, path: &str) -> Res<String> {
         self.change(|v| v.add_folder(path))
     }
@@ -849,6 +858,15 @@ impl App {
             v.put(&mut item)
         })?;
         Ok(item.id.to_string())
+    }
+
+    /// JSON array of the list folders that are folded in the sidebar.
+    pub fn folded_lists(&self) -> String {
+        json!(self.vault.as_ref().and_then(|v| v.folded_lists().ok()).unwrap_or_default()).to_string()
+    }
+
+    pub fn set_list_folded(&mut self, path: &str, folded: bool) -> Res<()> {
+        self.change(|v| v.set_list_folded(path, folded))
     }
 
     pub fn add_task_list(&mut self, name: &str) -> Res<String> {

@@ -12,6 +12,7 @@ Controls.AbstractButton {
     property bool selected: false
     property int indent: 0
     property color swatch: "transparent"   // a colored square instead of an icon (lists)
+    property color iconColor: "transparent"  // instead of the text's color
     property bool strong: false            // top-level sections: slightly larger
 
     hoverEnabled: true
@@ -56,7 +57,7 @@ Controls.AbstractButton {
             implicitWidth: item.strong ? 20 : 16
             implicitHeight: implicitWidth
             isMask: true
-            color: item.selected && item.strong ? Ink.selectedText : item.selected ? Ink.textStrong : Ink.textSecondary
+            color: item.iconColor.a > 0 ? item.iconColor : item.selected && item.strong ? Ink.selectedText : item.selected ? Ink.textStrong : Ink.textSecondary
         }
         Controls.Label {
             Layout.fillWidth: true

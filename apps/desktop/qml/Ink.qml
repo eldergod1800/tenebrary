@@ -52,6 +52,10 @@ QtObject {
     readonly property color info: dark ? "#6ea8fe" : "#2a68c8"
     readonly property color success: dark ? "#5fb3a1" : "#23766a"
     readonly property color plum: dark ? "#d07fd6" : "#9a3fa2"
+    // note folders: one per main folder (neighbours are easy to tell apart)
+    readonly property var folderColors: dark
+        ? ["#6ea8fe", "#e8a25a", "#5fb38a", "#d07fd6", "#f2766b", "#4fc1d0", "#d9c04f", "#9b8cff", "#f08bb0", "#9ac45a", "#c79a78", "#8fa3bf"]
+        : ["#2a68c8", "#b8650a", "#23805a", "#9a3fa2", "#c5352a", "#0f7f92", "#8f7400", "#6a58e0", "#c03a72", "#55801a", "#8a5a36", "#53687f"]
     // priority 0–3
     readonly property var priority: dark ? ["#5d606b", "#6ea8fe", "#e8a25a", "#f2766b"] : ["#8b8e99", "#2a68c8", "#c4741a", "#c5352a"]
     // shape
