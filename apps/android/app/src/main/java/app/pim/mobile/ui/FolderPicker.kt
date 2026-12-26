@@ -45,7 +45,7 @@ import org.json.JSONObject
 @Composable
 fun FolderButton(folder: String, count: Int, onClick: () -> Unit, onClear: () -> Unit, modifier: Modifier = Modifier) = PickButton(
     when (folder) { "*" -> "All notes"; "" -> "Not in a folder"; else -> folder.substringAfterLast('/') }, onClick, modifier,
-    icon = iconOf(folder), count = count, above = folder.substringBeforeLast('/', "").split("/").joinToString(" › "),
+    icon = iconOf(folder), tint = folderColor(folder), count = count, above = folder.substringBeforeLast('/', "").split("/").joinToString(" › "),
     onClear = if (folder == "*") null else onClear, hint = "Choose a folder",
 )
 
@@ -96,7 +96,7 @@ fun FolderSheet(folders: List<JSONObject>, current: String, onPick: (String) -> 
                 val path = f.str("path")
                 val isFolded = path in folded
                 PickRow(
-                    if (q.isEmpty()) f.str("name") else path.split("/").joinToString(" › "), current == path, { pick(path) }, iconOf(path),
+                    if (q.isEmpty()) f.str("name") else path.split("/").joinToString(" › "), current == path, { pick(path) }, iconOf(path), folderColor(path),
                     count = f.optInt("count"), depth = if (q.isEmpty()) f.optInt("depth") else 0,
                     fold = if (q.isEmpty() && f.optBoolean("hasChildren")) isFolded else null,
                     onFold = { folded = if (isFolded) folded - path else folded + path },

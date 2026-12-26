@@ -41,7 +41,10 @@ import androidx.compose.material3.SnackbarResult
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.focus.focusProperties
 import app.pim.mobile.Pim
+import app.pim.mobile.io
+import app.pim.mobile.obj
 import app.pim.mobile.reason
+import androidx.compose.runtime.produceState
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
@@ -83,6 +86,10 @@ fun MainScreen() {
                 }
             }
         }
+    }
+    val rev by Pim.revision.collectAsState()
+    val folderColors by produceState(emptyMap<String, Int>(), rev) {
+        value = io { Pim.core.folderColors(FOLDER_COLORS.toUInt()) }.obj().let { o -> o.keys().asSequence().associateWith { o.optInt(it) } }
     }
     var moving by remember { mutableStateOf<Moving?>(null) }
     // After typing in the sheet, Android gives focus to the first text field
@@ -150,7 +157,7 @@ fun MainScreen() {
         },
     ) { pad ->
         val m = Modifier.focusProperties { if (!canFocus) this.canFocus = false }.padding(pad)
-        CompositionLocalProvider(LocalMove provides { moving = it }) { tabs.SaveableStateProvider(tab.name) { when (tab) {
+        CompositionLocalProvider(LocalMove provides { moving = it }, LocalFolderColors provides folderColors) { tabs.SaveableStateProvider(tab.name) { when (tab) {
             Tab.Todos -> TodosScreen(m)
             Tab.Notes -> NotesScreen("note", m, open = { editing = it })
             Tab.Memos -> NotesScreen("memo", m, open = { editing = it })
@@ -159,5 +166,5 @@ fun MainScreen() {
             Tab.Dates -> DatesScreen(m)
         } } }
     }
-    moving?.let { MoveFlow(it) { moving = null } }
+    moving?.let { CompositionLocalProvider(LocalFolderColors provides folderColors) { MoveFlow(it) { moving = null } } }
 }

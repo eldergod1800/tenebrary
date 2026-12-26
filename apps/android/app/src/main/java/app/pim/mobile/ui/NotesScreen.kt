@@ -57,6 +57,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.compositeOver
 import app.pim.mobile.Pim
 import app.pim.mobile.io
 import app.pim.mobile.objects
@@ -175,8 +180,16 @@ fun NotesScreen(section: String, modifier: Modifier, open: (String) -> Unit) {
 @Composable
 private fun NoteCard(item: JSONObject, onHold: () -> Unit, onClick: () -> Unit) {
     val c = MaterialTheme.colorScheme
-    Surface(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).tapOrHold(onClick, onHold), shape = RoundedCornerShape(14.dp), color = c.surfaceContainerLow, border = BorderStroke(1.dp, c.outlineVariant)) {
-        Column(Modifier.padding(14.dp)) {
+    // a card in its main folder's colour, with a bar at the left, as on the desktop
+    val tint = folderColor(item.str("folder"))
+    Surface(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).tapOrHold(onClick, onHold), shape = RoundedCornerShape(14.dp),
+        color = tint?.copy(alpha = 0.09f)?.compositeOver(c.surfaceContainerLow) ?: c.surfaceContainerLow, border = BorderStroke(1.dp, tint?.copy(alpha = 0.3f) ?: c.outlineVariant),
+    ) {
+        val bar = tint ?: c.outline.copy(alpha = 0.4f)
+        Column(Modifier.drawBehind {
+            drawRoundRect(bar, Offset(7.dp.toPx(), 10.dp.toPx()), Size(4.dp.toPx(), size.height - 20.dp.toPx()), CornerRadius(2.dp.toPx()))
+        }.padding(start = 20.dp, end = 14.dp, top = 14.dp, bottom = 14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (item.optBoolean("pinned")) {
                     Icon(Icons.Filled.PushPin, "Pinned", Modifier.size(16.dp), tint = c.primary)
@@ -191,7 +204,7 @@ private fun NoteCard(item: JSONObject, onHold: () -> Unit, onClick: () -> Unit) 
                 Text(text, style = MaterialTheme.typography.bodyMedium, color = c.onSurfaceVariant, maxLines = 3, overflow = TextOverflow.Ellipsis)
             }
             if (item.str("folder").isNotEmpty()) {
-                Text(item.str("folder"), style = MaterialTheme.typography.labelSmall, color = c.primary)
+                Text(item.str("folder").split("/").joinToString(" › "), style = MaterialTheme.typography.labelSmall, color = tint ?: c.primary)
             }
         }
     }

@@ -567,6 +567,57 @@ fn deleted_for_good_stays_deleted_unless_edited_meanwhile() {
 }
 
 #[test]
+fn folder_colors_are_the_same_everywhere() {
+    let target = FolderTarget::new(tmp("target")).unwrap();
+    let mut a = first_device(&target);
+    for f in ["Computer", "House", "Recipes"] {
+        a.add_folder(f).unwrap();
+    }
+    sync(&mut a, &target).unwrap();
+    let mut b = join_device(&target);
+    sync(&mut b, &target).unwrap();
+    // The computer has picks the other one never heard of (its older version
+    // ignored them), and that one gives every folder a color of its own.
+    for (f, c) in [("Computer", 7), ("House", 5), ("Recipes", 9)] {
+        a.set_folder_color(f, c).unwrap();
+    }
+    assert_ne!(b.folder_colors(12).unwrap()["Recipes"], 9);
+    sync(&mut a, &target).unwrap();
+    for _ in 0..2 {
+        sync(&mut b, &target).unwrap();
+        sync(&mut a, &target).unwrap();
+    }
+    let picked = a.folder_colors(12).unwrap();
+    assert_eq!(picked.values().copied().collect::<Vec<_>>(), [7, 5, 9], "picks win");
+    assert_eq!(b.folder_colors(12).unwrap(), picked);
+
+    // Both pick for the same folder, and both see a new one first.
+    a.set_folder_color("House", 1).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(3));
+    b.set_folder_color("House", 2).unwrap();
+    a.add_folder("Boat").unwrap();
+    b.add_folder("Boat").unwrap();
+    a.add_folder("Attic").unwrap();
+    a.folder_colors(12).unwrap();
+    b.folder_colors(12).unwrap();
+    for _ in 0..2 {
+        sync(&mut a, &target).unwrap();
+        sync(&mut b, &target).unwrap();
+    }
+    let (ca, cb) = (a.folder_colors(12).unwrap(), b.folder_colors(12).unwrap());
+    assert_eq!(ca, cb);
+    assert_eq!((ca["House"], ca.len()), (2, 5), "the later pick");
+    // Settled, and a new device has them too.
+    sync(&mut a, &target).unwrap();
+    sync(&mut b, &target).unwrap();
+    assert_eq!((sync(&mut a, &target).unwrap().sent, sync(&mut b, &target).unwrap().sent), (0, 0));
+    let mut c = join_device(&target);
+    sync(&mut c, &target).unwrap();
+    assert_eq!(c.folder_colors(12).unwrap(), ca);
+    assert_eq!(sync(&mut c, &target).unwrap().sent, 0);
+}
+
+#[test]
 fn records_from_before_versions_still_sync() {
     // What a 0.2.9 device writes: the same records without versions.
     let strip = |r: Record| match r {

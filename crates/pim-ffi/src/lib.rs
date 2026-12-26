@@ -98,6 +98,10 @@ impl PimApp {
     pub fn note_folders(&self) -> String {
         self.a().note_folders()
     }
+    /// JSON {"main folder": color number below `palette`}.
+    pub fn folder_colors(&self, palette: u32) -> String {
+        self.a().folder_colors(palette as usize)
+    }
     pub fn set_folder(&self, id: String, path: String) -> R<()> {
         self.a().set_folder(&id, &path).map_err(fail)
     }

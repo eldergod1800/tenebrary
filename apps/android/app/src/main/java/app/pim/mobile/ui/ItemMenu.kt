@@ -195,7 +195,7 @@ private fun MoveSheet(moving: Moving, onPick: (Place) -> Unit, onDismiss: () -> 
             items(shown, key = { it.section + ":" + it.path }) { p ->
                 val isFolded = p.path in folded
                 PickRow(
-                    if (q.isEmpty()) p.label else if (p.path.isEmpty()) p.label else p.name, isHere(p), { pick(p) }, p.icon,
+                    if (q.isEmpty()) p.label else if (p.path.isEmpty()) p.label else p.name, isHere(p), { pick(p) }, p.icon, tint = if (p.section == "note" && p.path.isNotEmpty()) folderColor(p.path) else null,
                     depth = if (q.isEmpty()) p.depth else 0,
                     fold = if (q.isEmpty() && p.parent) isFolded else null, onFold = { folded = if (isFolded) folded - p.path else folded + p.path },
                 )

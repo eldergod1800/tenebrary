@@ -25,7 +25,14 @@ use crate::sync::{merge_items, merge_set, relate, Envelope, Record, Relation, Ve
 pub(crate) const VAULT_FILE: &str = "vault.json";
 const HEADER_DIRTY: &str = "sync/header-dirty";
 /// Settings that sync (as string sets).
-const SYNCED_META: [&str; 3] = ["task-lists", "note-folders", "shopping-lists"];
+const SYNCED_META: [&str; 4] = ["task-lists", "note-folders", "shopping-lists", FOLDER_COLORS];
+const FOLDER_COLORS: &str = "note-folder-colors";
+/// Where a device kept its own until 0.2.22.
+const OLD_FOLDER_COLORS: &str = "folder-colors";
+/// Given by the app; anything else counts more.
+const COLOR_AUTO: i64 = 0;
+/// From before colors synced, or carried over by a rename.
+const COLOR_KEPT: i64 = 1;
 pub(crate) const DB_FILE: &str = "pim.db";
 const FORMAT: u32 = 1;
 /// A vault whose master key was replaced: versions before 0.2.12 can't follow.
@@ -481,11 +488,11 @@ impl Vault {
         self.save_folders(list)?;
         self.move_notes(|f| is_within(f, &from).then(|| reparent(f, &from, &to)))?;
         // a renamed main folder keeps its color
-        let mut colors: std::collections::BTreeMap<String, usize> = self.meta_json("folder-colors")?.unwrap_or_default();
+        let mut colors = self.saved_colors()?;
         if to != from && !to.contains('/') && !colors.contains_key(&to) {
-            if let Some(c) = colors.remove(&from) {
-                colors.insert(to.clone(), c);
-                self.meta_set("folder-colors", &serde_json::to_string(&colors)?)?;
+            if let Some((when, c)) = colors.remove(&from) {
+                colors.insert(to.clone(), (when.max(COLOR_KEPT), c));
+                self.save_colors(&colors)?;
             }
         }
         Ok(to)
@@ -499,34 +506,83 @@ impl Vault {
         let up = parent(&path).to_string();
         let list = self.saved_folders()?.into_iter().filter(|f| !is_within(f, &path)).collect();
         self.save_folders(list)?;
+        let mut colors = self.saved_colors()?;
+        if colors.remove(&path).is_some() {
+            self.save_colors(&colors)?;
+        }
         self.move_notes(|f| is_within(f, &path).then(|| up.clone()))
     }
 
-    /// A color number (0..`palette`) for every main folder. New folders get
-    /// the least used one and keep it. Kept on this device only (not synced):
-    /// it's how this screen looks.
-    pub fn folder_colors(&self, palette: usize) -> Result<std::collections::BTreeMap<String, usize>> {
-        let saved: std::collections::BTreeMap<String, usize> = self.meta_json("folder-colors")?.unwrap_or_default();
-        let mut now = saved.clone();
-        let tops: std::collections::BTreeSet<String> =
-            self.note_folders()?.into_iter().map(|(p, _)| p).filter(|p| !p.contains('/')).collect();
-        now.retain(|name, c| tops.contains(name) && *c < palette);
-        for name in tops {
-            if !now.contains_key(&name) {
-                let least = (0..palette).min_by_key(|c| now.values().filter(|v| *v == c).count()).unwrap_or(0);
-                now.insert(name, least);
+    /// Colors of main folders as they sync: `"<when> <color> <folder>"`.
+    /// `when` is the time of a pick in ms, [`COLOR_KEPT`] or [`COLOR_AUTO`].
+    /// Two devices can each have added one for a folder: the latest counts,
+    /// then the lowest number, so every device shows the same.
+    fn saved_colors(&self) -> Result<std::collections::BTreeMap<String, (i64, usize)>> {
+        let list: Vec<String> = self.meta_json(FOLDER_COLORS)?.unwrap_or_default();
+        let mut out: std::collections::BTreeMap<String, (i64, usize)> = Default::default();
+        let entry = |e: &str| -> Option<(String, (i64, usize))> {
+            let mut p = e.splitn(3, ' ');
+            let at = (p.next()?.parse().ok()?, p.next()?.parse().ok()?);
+            Some((p.next()?.to_string(), at))
+        };
+        let rank = |(when, color): (i64, usize)| (when, std::cmp::Reverse(color));
+        for (name, new) in list.iter().filter_map(|e| entry(e)) {
+            if out.get(&name).is_none_or(|old| rank(new) > rank(*old)) {
+                out.insert(name, new);
             }
         }
-        if now != saved {
-            self.meta_set("folder-colors", &serde_json::to_string(&now)?)?;
+        // Until 0.2.22 they were kept on each device only. Written with the
+        // next change; see folder_colors.
+        let old: std::collections::BTreeMap<String, usize> = self.meta_json(OLD_FOLDER_COLORS)?.unwrap_or_default();
+        for (name, color) in old {
+            if out.get(&name).is_none_or(|(when, _)| *when < COLOR_KEPT) {
+                out.insert(name, (COLOR_KEPT, color));
+            }
+        }
+        Ok(out)
+    }
+
+    fn save_colors(&self, colors: &std::collections::BTreeMap<String, (i64, usize)>) -> Result<()> {
+        let list: Vec<String> = colors.iter().map(|(name, (when, color))| format!("{when} {color} {name}")).collect();
+        self.meta_set_synced(FOLDER_COLORS, &serde_json::to_string(&list)?)?;
+        self.db.execute("DELETE FROM meta WHERE key = ?1", [OLD_FOLDER_COLORS])?;
+        Ok(())
+    }
+
+    /// A color number (0..`palette`) for every main folder, the same on every
+    /// device. New folders get the least used one and keep it.
+    pub fn folder_colors(&self, palette: usize) -> Result<std::collections::BTreeMap<String, usize>> {
+        let palette = palette.max(1);
+        let mut all = self.saved_colors()?;
+        let mut new = self.meta_get(OLD_FOLDER_COLORS)?.is_some();
+        let tops: std::collections::BTreeSet<String> =
+            self.note_folders()?.into_iter().map(|(p, _)| p).filter(|p| !p.contains('/')).collect();
+        let mut now: std::collections::BTreeMap<String, usize> =
+            tops.iter().filter_map(|n| all.get(n).map(|(_, c)| (n.clone(), c % palette))).collect();
+        for name in tops {
+            if !now.contains_key(&name) {
+                // of those, rather not one a folder that isn't here now has:
+                // it may come back
+                let used = |c: &usize| (now.values().filter(|v| *v == c).count(), all.values().filter(|(_, v)| v % palette == *c).count());
+                let least = (0..palette).min_by_key(used).unwrap_or(0);
+                all.insert(name.clone(), (COLOR_AUTO, least));
+                now.insert(name, least);
+                new = true;
+            }
+        }
+        // A color whose folder isn't here stays: the folder may still be on
+        // its way from another device.
+        if new {
+            self.save_colors(&all)?;
         }
         Ok(now)
     }
 
     pub fn set_folder_color(&mut self, name: &str, color: usize) -> Result<()> {
-        let mut all: std::collections::BTreeMap<String, usize> = self.meta_json("folder-colors")?.unwrap_or_default();
-        all.insert(name.to_string(), color);
-        self.meta_set("folder-colors", &serde_json::to_string(&all)?)
+        let mut all = self.saved_colors()?;
+        let last = all.get(name).map_or(0, |(when, _)| *when);
+        all.insert(name.to_string(), ((Hlc::now_millis() as i64).max(last + 1), color));
+        self.save_colors(&all)
     }
 
     // ───────────── task lists ─────────────
@@ -2023,6 +2079,28 @@ mod tests {
         let after = v.folder_colors(3).unwrap();
         assert_eq!(after["Computers"], 2, "renamed along");
         assert!(!after.contains_key("Linux"));
+        // looking at them again writes nothing (it would sync for ever)
+        let version = v.meta_get("sync/meta-version/note-folder-colors").unwrap();
+        v.folder_colors(3).unwrap();
+        assert_eq!(v.meta_get("sync/meta-version/note-folder-colors").unwrap(), version);
+        // a folder that's gone for a while finds its color still free
+        let mut n = Item::new(Section::Note, "clip");
+        n.fields = Fields::Note { folder: "Web clips".into(), notebook: None, pinned: false, favorite: false };
+        v.put(&mut n).unwrap();
+        let clips = v.folder_colors(12).unwrap()["Web clips"];
+        n.deleted = true;
+        v.put(&mut n).unwrap();
+        assert!(!v.folder_colors(12).unwrap().contains_key("Web clips"));
+        v.add_folder("Garage").unwrap();
+        assert_ne!(v.folder_colors(12).unwrap()["Garage"], clips);
+        n.deleted = false;
+        v.put(&mut n).unwrap();
+        assert_eq!(v.folder_colors(12).unwrap()["Web clips"], clips);
+        // what 0.2.22 kept on this device wins from an automatic one
+        v.meta_set(OLD_FOLDER_COLORS, r#"{"Aquarium":2,"Computers":0}"#).unwrap();
+        let kept = v.folder_colors(3).unwrap();
+        assert_eq!((kept["Aquarium"], kept["Computers"]), (2, 2), "but not from a pick");
+        assert!(v.meta_get(OLD_FOLDER_COLORS).unwrap().is_none());
         v.set_list_folded("Computer", true).unwrap();
         assert!(v.folded_lists().unwrap().contains("Computer"));
         v.set_list_folded("Computer", false).unwrap();
