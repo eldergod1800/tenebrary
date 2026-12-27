@@ -9,7 +9,7 @@ Kirigami.ScrollablePage {
     id: page
     required property var backend
     readonly property var about: JSON.parse(backend.about())
-    header: InkHeader { page: page }
+    header: InkHeader { forPage: page }
     background: Rectangle { color: Ink.list }
     title: qsTr("About")
 

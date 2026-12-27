@@ -40,6 +40,7 @@ fn main() {
         "qml/SectionLabel.qml",
         "qml/Sidebar.qml",
         "qml/PaneHeader.qml",
+        "qml/PaneWidth.qml",
         "qml/InkButton.qml",
         "qml/InkHeader.qml",
         "qml/HeaderBand.qml",

@@ -7,7 +7,7 @@ import QtQuick.Controls as Controls
 import org.kde.kirigami as Kirigami
 
 Kirigami.Page {
-    header: InkHeader { page: page; showTitle: false }
+    header: InkHeader { forPage: page; showTitle: false }
     background: Rectangle { color: Ink.surface }
     id: page
     required property var backend

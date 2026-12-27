@@ -31,9 +31,12 @@ Kirigami.Page {
 
     title: (views.find(v => v.key === scope) || views[0]).label
     padding: 0
-    Kirigami.ColumnView.minimumWidth: 420
-    Kirigami.ColumnView.maximumWidth: 720
-    Kirigami.ColumnView.preferredWidth: 560
+    readonly property PaneWidth paneWidth: PaneWidth {
+        of: page
+        minimum: 420
+        maximum: 720
+        preferred: 560
+    }
 
     function refresh() {
         const y = list.contentY

@@ -37,9 +37,12 @@ Kirigami.Page {
     function plural(n, one, many) { return n + " " + (n === 1 ? one : many) }
     title: (views.find(v => v.key === scope) || {}).label || qsTr("Habits")
     padding: 0
-    Kirigami.ColumnView.minimumWidth: 420
-    Kirigami.ColumnView.maximumWidth: 680
-    Kirigami.ColumnView.preferredWidth: 520
+    readonly property PaneWidth paneWidth: PaneWidth {
+        of: page
+        minimum: 420
+        maximum: 680
+        preferred: 520
+    }
 
     function refresh() {
         const y = list.contentY

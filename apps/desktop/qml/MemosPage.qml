@@ -133,7 +133,7 @@ Kirigami.ScrollablePage {
     }
 
     header: InkHeader {
-        page: page
+        forPage: page
         subtitle: page.memos.length === 1 ? qsTr("1 memo") : qsTr("%1 memos").arg(page.memos.length)
         RowLayout {
             Layout.topMargin: 14

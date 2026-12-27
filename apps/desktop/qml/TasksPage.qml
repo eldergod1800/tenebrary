@@ -52,9 +52,12 @@ Kirigami.Page {
     // … as far as the to-do open beside it leaves any
     readonly property bool pane: currentId !== "" && window.pageStack.depth > 1
     readonly property int monthWidth: pane ? Math.max(480, Math.min(820, window.pageStack.width - Ink.px(400))) : 820
-    Kirigami.ColumnView.minimumWidth: calendarMode ? Math.min(640, monthWidth) : 380
-    Kirigami.ColumnView.maximumWidth: calendarMode ? 1100 : 600
-    Kirigami.ColumnView.preferredWidth: calendarMode ? monthWidth : 460
+    readonly property PaneWidth paneWidth: PaneWidth {
+        of: page
+        minimum: page.calendarMode ? Math.min(640, page.monthWidth) : 380
+        maximum: page.calendarMode ? 1100 : 600
+        preferred: page.calendarMode ? page.monthWidth : 460
+    }
 
     // a shopping list keeps its ticked items at the bottom until cleared
     readonly property bool shopping: scope.startsWith("list:") && isShopping(scope.slice(5))

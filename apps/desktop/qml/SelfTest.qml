@@ -35,6 +35,19 @@ QtObject {
             }
         return true
     }
+    /// The page's header knows its page: its title and buttons come from there.
+    function checkHeader(page, what) {
+        check(page.header && page.header.forPage === page, what + ": the header has its page")
+    }
+    /// The list pane has its width, and the page beside it gets the rest.
+    function checkPanes(what) {
+        const list = app.pageStack.get(0), w = list.paneWidth
+        const beside = app.pageStack.depth > 1 ? app.pageStack.get(1) : null
+        const right = beside ? beside.mapToItem(app.pageStack, beside.width, 0).x : 0
+        const left = list.mapToItem(app.pageStack, 0, 0).x
+        check(Math.abs(left) < 2 && list.width >= w.minimum - 1 && (!beside || list.width <= w.maximum + 1) && (!beside || Math.abs(right - app.pageStack.width) < 3),
+              "pane widths, " + what + ": " + Math.round(list.width) + " from " + Math.round(left) + (beside ? " + " + Math.round(beside.width) + " ends at " + Math.round(right) + " of " + Math.round(app.pageStack.width) : ""))
+    }
     function shot(name) {
         if (!devtools.grabWindow(app, outDir + "/" + name + ".png"))
             log("screenshot failed: " + name)
@@ -321,6 +334,7 @@ QtObject {
                 np.refresh()
                 t.check(np.notes.length === 2 && np.notes[0].id === extra && np.hasPinned, "pinned note on top of the folder")
                 t.shot("03-note-editor")
+                t.checkPanes("notes")
                 break
             }
             case 6: {
@@ -661,6 +675,8 @@ QtObject {
                 dp.timePicker.selected = "17:30"
                 dp.timePicker.open()
                 t.shot("13-tasks")
+                t.checkHeader(t.app.pageStack.get(1), "to-do")
+                t.checkPanes("to-dos")
                 break
             }
             case 35:
@@ -671,10 +687,10 @@ QtObject {
                     const id = t.backend.createItem("note", n)
                     t.backend.saveItem(id, n, "<p>Some text for " + n + "</p>", "")
                 }
-                let long = ""
-                for (let i = 1; i <= 80; i++) long += "<p>Paragraph " + i + "</p>"
+                let longText = ""
+                for (let i = 1; i <= 80; i++) longText += "<p>Paragraph " + i + "</p>"
                 t.longNote = t.backend.createItem("note", "Long note")
-                t.backend.saveItem(t.longNote, "Long note", long, "")
+                t.backend.saveItem(t.longNote, "Long note", longText, "")
                 t.app.showSection("note")
                 break
             case 36: {
@@ -894,6 +910,8 @@ QtObject {
                 dp.patch({ schedule: { kind: "weekdays", days: [1, 3, 5] } })
                 t.check(dp.h.scheduleText === "Mon, Wed, Fri", "weekday schedule: " + dp.h.scheduleText)
                 t.shot("20-habit-detail")
+                t.checkHeader(t.app.pageStack.get(1), "habit")
+                t.checkPanes("habits")
                 t.shotLight("20-habit-detail-light")
                 break
             }
@@ -963,6 +981,8 @@ QtObject {
                 t.check(jp.entries.length === 1, "search finds the entry by its text")
                 t.searchJournal("")
                 t.shot("22-journal")
+                t.checkHeader(t.app.pageStack.get(1), "journal entry")
+                t.checkPanes("journal")
                 t.shotLight("22-journal-light")
                 const has = text => t.texts(t.app.contentItem, []).indexOf(text) >= 0
                 const due = () => JSON.parse(t.backend.parseDue("jan 5 2031 5pm")).text
@@ -1105,6 +1125,7 @@ QtObject {
                         t.check(!t.app.desktopControl.autostart, "and off again")
                 }
                 t.shot("58-settings-background")
+                t.checkHeader(t.app.sectionPage, "settings")
                 t.app.showSection("about")
                 t.check(/^\d+\.\d+\.\d+$/.test(t.app.sectionPage.about.version), "About shows the version: " + t.app.sectionPage.about.version)
                 t.check(t.app.sectionPage.about.summary.indexOf("important dates") > 0, "About names every section")
@@ -1113,6 +1134,7 @@ QtObject {
                 if (!t.hadAutostart && t.app.desktopControl.flatpak)
                     t.check(!t.app.desktopControl.autostart, "and off again")
                 t.shot("59-about")
+                t.checkHeader(t.app.sectionPage, "about")
                 break
             case 60: {
                 t.app.showSection("task")
@@ -1281,6 +1303,8 @@ QtObject {
             case 75:
                 t.check(t.texts(t.app.pageStack.get(1), []).includes("142 weeks, 6 days") && t.texts(t.app.pageStack.get(1), []).includes("1,000 days"), "days and weeks are on the page")
                 t.shot("75-dates")
+                t.checkHeader(t.app.pageStack.get(1), "date")
+                t.checkPanes("dates")
                 t.shotLight("75-dates-light")
                 t.app.pageStack.get(0).open(t.app.pageStack.get(0).dates.find(x => x.title === "Ann's birthday").id)
                 break

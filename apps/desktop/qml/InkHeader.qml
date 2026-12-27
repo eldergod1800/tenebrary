@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // A page's header in the Ink look: title (and a quiet subtitle) with the
-// page's actions on the right. Use as `header: InkHeader { page: thePage }`.
+// page's actions on the right. Use as `header: InkHeader { forPage: thePage }`.
 import QtQuick
 import QtQuick.Layouts
 import QtQuick.Controls as Controls
@@ -8,7 +8,7 @@ import org.kde.kirigami as Kirigami
 
 Rectangle {
     id: head
-    required property var page
+    required property var forPage // not "page": older Qt takes `page: page` for itself
     property string subtitle: ""
     property alias title: titleLabel.text
     property bool showTitle: true
@@ -45,7 +45,7 @@ Rectangle {
                 id: titleLabel
                 visible: head.showTitle
                 Layout.fillWidth: true
-                text: head.page ? head.page.title : ""
+                text: head.forPage ? head.forPage.title : ""
                 color: Ink.bandText
                 font.pointSize: Ink.sizeHeading
                 font.weight: Font.Bold
@@ -63,7 +63,7 @@ Rectangle {
             Layout.preferredWidth: head.showTitle ? implicitWidth : -1
             Layout.maximumWidth: head.showTitle ? implicitWidth : -1
             alignment: Qt.AlignRight
-            actions: head.page ? head.page.actions : []
+            actions: head.forPage ? head.forPage.actions : []
         }
     }
 }

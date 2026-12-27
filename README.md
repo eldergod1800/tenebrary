@@ -60,6 +60,8 @@ Packages of the desktop app for other systems are made from this source too:
 - **Flatpak:** in `packaging/flatpak`, run `./cargo-sources.py`, then the
   `flatpak-builder` command at the top of `com.tech4mortals.Tenebrary.yaml`.
 - **Arch Linux:** in `packaging/arch`, run `makepkg -si`.
+- **Debian 13, Ubuntu 26.04 and newer:** `packaging/deb/build.sh`; what it needs is
+  listed at its top.
 
 To work on it:
 

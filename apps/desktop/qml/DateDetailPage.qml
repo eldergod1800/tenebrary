@@ -8,7 +8,7 @@ import org.kde.kirigami as Kirigami
 
 Kirigami.Page {
     id: page
-    header: InkHeader { page: page; showTitle: false }
+    header: InkHeader { forPage: page; showTitle: false }
     background: Rectangle { color: Ink.surface }
     required property var backend
     required property var window

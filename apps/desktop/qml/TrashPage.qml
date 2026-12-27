@@ -6,7 +6,7 @@ import org.kde.kirigami as Kirigami
 
 Kirigami.ScrollablePage {
     // Ink: own header row and background
-    header: InkHeader { page: page }
+    header: InkHeader { forPage: page }
     background: Rectangle { color: Ink.list }
     id: page
     required property var backend

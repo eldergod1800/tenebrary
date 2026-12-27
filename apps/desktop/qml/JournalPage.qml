@@ -41,9 +41,12 @@ Kirigami.Page {
          : scope.startsWith("month:") ? dateOf(scope.slice(6) + "-01").toLocaleDateString(Qt.locale(), "MMMM yyyy")
          : (views.find(v => v.key === scope) || {}).label || qsTr("Journal")
     padding: 0
-    Kirigami.ColumnView.minimumWidth: 380
-    Kirigami.ColumnView.maximumWidth: 640
-    Kirigami.ColumnView.preferredWidth: 480
+    readonly property PaneWidth paneWidth: PaneWidth {
+        of: page
+        minimum: 380
+        maximum: 640
+        preferred: 480
+    }
 
     function refresh() {
         const y = list.contentY

@@ -27,9 +27,12 @@ Kirigami.Page {
 
     title: folder === "*" ? qsTr("All notes") : folder === "" ? qsTr("Not in a folder") : folder.split("/").pop()
     padding: 0
-    Kirigami.ColumnView.minimumWidth: 300
-    Kirigami.ColumnView.maximumWidth: 440
-    Kirigami.ColumnView.preferredWidth: 340
+    readonly property PaneWidth paneWidth: PaneWidth {
+        of: page
+        minimum: 300
+        maximum: 440
+        preferred: 340
+    }
 
     function refresh() {
         const y = list.contentY
