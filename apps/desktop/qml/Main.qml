@@ -11,6 +11,7 @@ Kirigami.ApplicationWindow {
     height: 800
     minimumWidth: Kirigami.Units.gridUnit * 24
     color: Ink.app
+    font.pointSize: Ink.pt(10)   // all controls take it from here, also when it's changed
 
     // Ink: no title bar per page (each pane draws its own header), and no
     // lines between the columns.
@@ -20,6 +21,12 @@ Kirigami.ApplicationWindow {
     property string section: "note"
 
     Backend { id: backend }
+    // texts made by the backend: again when the setting changes
+    function applyDisplay() { backend.setDisplay(Ink.clock24, Ink.firstDay) }
+    Connections {
+        target: Ink
+        function onClock24Changed() { root.applyDisplay() }
+    }
     // Children that declare their own `backend` property must not write
     // `backend: backend` (that refers to themselves); they use this instead.
     readonly property var appBackend: backend
@@ -129,6 +136,7 @@ Kirigami.ApplicationWindow {
     readonly property bool startHidden: Qt.application.arguments.indexOf("--background") >= 0
     visible: false
     Component.onCompleted: {
+        applyDisplay()
         restoreWindow()
         if (!startHidden) showWindow()
         if (!selfTesting) backend.clipperStart()
@@ -374,7 +382,7 @@ Kirigami.ApplicationWindow {
         handleVisible: false
         drawerOpen: backend.unlocked
         interactive: false
-        width: 232
+        width: Ink.px(232)
         leftPadding: 0
         rightPadding: 0
         topPadding: 0

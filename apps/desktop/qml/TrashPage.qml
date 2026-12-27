@@ -13,7 +13,7 @@ Kirigami.ScrollablePage {
     property var items: []
     title: qsTr("Trash")
 
-    readonly property var sectionNames: ({ note: qsTr("Note"), memo: qsTr("Memo"), task: qsTr("To-do"), habit: qsTr("Habit"), journal: qsTr("Journal") })
+    readonly property var sectionNames: ({ note: qsTr("Note"), memo: qsTr("Memo"), task: qsTr("To-do"), habit: qsTr("Habit"), journal: qsTr("Journal"), date: qsTr("Date") })
     function refresh() { items = JSON.parse(backend.trashItems()) }
     Component.onCompleted: refresh()
     Connections {
@@ -54,8 +54,8 @@ Kirigami.ScrollablePage {
                         elide: Text.ElideRight
                     }
                     Controls.Label {
-                        text: page.sectionNames[row.modelData.section] + " · " + new Date(row.modelData.updated).toLocaleString(Qt.locale(), Locale.ShortFormat)
-                        font: Kirigami.Theme.smallFont
+                        text: page.sectionNames[row.modelData.section] + " · " + Ink.dateTime(row.modelData.updated)
+                        font.pointSize: Ink.sizeSmall
                         opacity: 0.6
                     }
                 }

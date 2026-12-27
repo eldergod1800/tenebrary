@@ -31,7 +31,7 @@ Kirigami.Page {
         h = j
         if (!titleField.activeFocus) { titleField.text = h.title; titleField.cursorPosition = 0 } // or a long one shows its end
         if (!notesArea.activeFocus) notesArea.text = h.notes || ""
-        if (!remindersField.activeFocus) remindersField.text = (h.reminders || []).join(", ")
+        if (!remindersField.activeFocus) remindersField.text = (h.reminders || []).map(Ink.time).join(", ")
         if (!startField.activeFocus) startField.text = h.start || ""
         if (!endField.activeFocus) endField.text = h.end || ""
         if (!targetField.activeFocus) targetField.text = String(h.rawTarget || "")
@@ -139,7 +139,7 @@ Kirigami.Page {
                 placeholderText: qsTr("Habit name")
                 color: Ink.textStrong
                 placeholderTextColor: Ink.textFaint
-                font.pointSize: 16
+                font.pointSize: Ink.pt(16)
                 font.weight: Font.Bold
                 font.letterSpacing: -0.3
                 background: null
@@ -299,9 +299,9 @@ Kirigami.Page {
                         delegate: Controls.Label {
                             required property int index
                             height: grid.cell
-                            width: 22
+                            width: Ink.px(22)
                             verticalAlignment: Text.AlignVCenter
-                            text: index % 2 === 0 ? Qt.locale().dayName((index + 1) % 7, Locale.NarrowFormat) : ""
+                            text: index % 2 === 0 ? Qt.locale().dayName((Ink.firstDay + index) % 7, Locale.NarrowFormat) : ""
                             color: Ink.textFaint
                             font.pointSize: Ink.sizeLabel
                         }
@@ -403,10 +403,10 @@ Kirigami.Page {
                             model: 7
                             delegate: Controls.AbstractButton {
                                 required property int index
-                                readonly property int dayNo: index + 1
+                                readonly property int dayNo: (Ink.firstDay + index + 6) % 7 + 1   // 1 = Monday
                                 readonly property bool on: page.h.schedule && (page.h.schedule.days || []).indexOf(dayNo) >= 0
-                                implicitWidth: 28
-                                implicitHeight: 26
+                                implicitWidth: Ink.px(28)
+                                implicitHeight: Ink.px(26)
                                 hoverEnabled: true
                                 text: Qt.locale().dayName(dayNo % 7, Locale.ShortFormat).slice(0, 2)
                                 background: Rectangle { radius: 6; color: parent.on ? Qt.alpha(page.tint, 0.85) : parent.hovered ? Ink.field : "transparent"; border.width: parent.on ? 0 : 1; border.color: Ink.line }
@@ -426,7 +426,7 @@ Kirigami.Page {
                         Controls.Label { visible: page.kind === "every_n_days"; text: qsTr("Every"); color: Ink.textMuted }
                         SmallField {
                             id: nField
-                            implicitWidth: 52
+                            implicitWidth: Ink.px(52)
                             validator: IntValidator { bottom: 1; top: page.kind === "per_week" ? 7 : page.kind === "per_month" ? 31 : 365 }
                             onEditingFinished: if (acceptableInput && Number(text) !== (page.h.schedule.n || page.h.schedule.times)) page.setSchedule(page.kind, Number(text))
                         }
@@ -443,7 +443,7 @@ Kirigami.Page {
                         spacing: 6
                         SmallField {
                             id: targetField
-                            implicitWidth: 64
+                            implicitWidth: Ink.px(64)
                             validator: DoubleValidator { bottom: 0.1 }
                             onEditingFinished: if (acceptableInput && Number(text) !== page.h.rawTarget) page.patch({ target: Number(text) })
                         }
@@ -462,7 +462,7 @@ Kirigami.Page {
                     label: qsTr("Each + adds")
                     SmallField {
                         id: stepField
-                        implicitWidth: 64
+                        implicitWidth: Ink.px(64)
                         validator: DoubleValidator { bottom: 0.1 }
                         onEditingFinished: if (acceptableInput && Number(text) !== page.h.step) page.patch({ step: Number(text) })
                     }
@@ -472,11 +472,10 @@ Kirigami.Page {
                     SmallField {
                         id: remindersField
                         Layout.fillWidth: true
-                        placeholderText: qsTr("e.g. 08:00, 20:30")
+                        placeholderText: qsTr("e.g. %1, %2").arg(Ink.time("08:00")).arg(Ink.time("20:30"))
                         onEditingFinished: {
-                            const times = text.split(/[ ,;]+/).map(s => s.trim()).filter(s => s)
-                            const bad = times.filter(s => !/^\d{1,2}:\d{2}$/.test(s))
-                            if (bad.length) { applicationWindow().showPassiveNotification(qsTr("Use 24-hour times like 08:00 or 20:30.")); return }
+                            const times = text.split(/[,;]+|\s+(?=\d)/).map(s => s.trim()).filter(s => s).map(s => page.backend.parseTime(s))
+                            if (times.indexOf("") >= 0) { applicationWindow().showPassiveNotification(qsTr("Use times like 8:00 AM or 20:30, with commas between them.")); return }
                             if (times.join(",") !== (page.h.reminders || []).join(",")) page.patch({ reminders: times })
                         }
                     }
@@ -541,7 +540,7 @@ Kirigami.Page {
                 Layout.leftMargin: 20
                 Layout.rightMargin: 20
                 Layout.topMargin: 6
-                Layout.minimumHeight: 80
+                Layout.minimumHeight: Ink.px(80)
                 wrapMode: TextEdit.Wrap
                 placeholderText: qsTr("Why this habit, the tiny version, what it follows…")
                 color: Ink.textBody
@@ -574,13 +573,13 @@ Kirigami.Page {
                         Controls.Label {
                             text: new Date(modelData.date + "T12:00:00").toLocaleDateString(Qt.locale(), "MMM d")
                             color: Ink.textFaint
-                            Layout.preferredWidth: 52
+                            Layout.preferredWidth: Ink.px(52)
                         }
                         Controls.Label { Layout.fillWidth: true; text: modelData.note; color: Ink.textBody; wrapMode: Text.Wrap }
                     }
                 }
             }
-            Item { implicitHeight: 24 }
+            Item { implicitHeight: Ink.px(24) }
         }
     }
 
@@ -679,7 +678,7 @@ Kirigami.Page {
             Controls.Label {
                 text: stat.value
                 color: stat.accent
-                font.pointSize: Ink.sizeTitle + 1
+                font.pointSize: Ink.sizeTitle + Ink.pt(1)
                 font.weight: Font.Bold
             }
         }

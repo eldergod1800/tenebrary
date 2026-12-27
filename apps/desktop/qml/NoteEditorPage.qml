@@ -9,7 +9,7 @@ Kirigami.Page {
     // open notes as tabs, with this note's buttons on the right
     header: Rectangle {
         color: Ink.tabStrip
-        implicitHeight: 44
+        implicitHeight: Ink.px(44)
         RowLayout {
             anchors.fill: parent
             anchors.rightMargin: 8
@@ -163,7 +163,7 @@ Kirigami.Page {
                                 readonly property bool current: modelData === page.itemId
                                 readonly property string label: (current ? page.editor_title : page.tabTitles[modelData]) || qsTr("Untitled")
                                 hoverEnabled: true
-                                height: 36
+                                height: Ink.px(36)
                                 width: Math.max(110, Math.min(220, tabRow.implicitWidth + leftPadding + rightPadding))
                                 leftPadding: 14
                                 rightPadding: 6
@@ -201,8 +201,8 @@ Kirigami.Page {
                                         icon.width: 12
                                         icon.height: 12
                                         icon.color: Ink.textFaint
-                                        implicitWidth: 22
-                                        implicitHeight: 22
+                                        implicitWidth: Ink.px(22)
+                                        implicitHeight: Ink.px(22)
                                         padding: 0
                                         flat: true
                                         opacity: tab.current || tab.hovered || hovered ? 1 : 0

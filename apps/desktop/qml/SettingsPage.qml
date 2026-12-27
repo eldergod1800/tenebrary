@@ -30,7 +30,7 @@ Kirigami.ScrollablePage {
         const s = Math.max(0, Math.round((Date.now() - ms) / 1000))
         if (s < 60) return qsTr("just now")
         if (s < 3600) return Math.round(s / 60) === 1 ? qsTr("1 minute ago") : qsTr("%1 minutes ago").arg(Math.round(s / 60))
-        return new Date(ms).toLocaleString(Qt.locale(), Locale.ShortFormat)
+        return Ink.dateTime(ms)
     }
 
     Connections {
@@ -111,11 +111,29 @@ Kirigami.ScrollablePage {
         Kirigami.Separator { Kirigami.FormData.isSection: true; Kirigami.FormData.label: qsTr("Appearance") }
         Controls.ComboBox {
             id: themeBox
+            Layout.preferredWidth: Ink.px(190)
             Kirigami.FormData.label: qsTr("Theme:")
             readonly property var modes: ["system", "light", "dark"]
             model: [qsTr("Match my desktop"), qsTr("Light"), qsTr("Dark")]
             currentIndex: Math.max(0, modes.indexOf(Ink.control.mode))
             onActivated: index => Ink.control.setMode(modes[index])
+        }
+        Controls.ComboBox {
+            id: textSizeBox
+            Layout.preferredWidth: Ink.px(190)
+            Kirigami.FormData.label: qsTr("Text size:")
+            readonly property var scales: [0.9, 1, 1.15, 1.3, 1.5]
+            model: [qsTr("Small"), qsTr("Normal"), qsTr("Large"), qsTr("Larger"), qsTr("Largest")]
+            currentIndex: Math.max(0, scales.findIndex(s => Math.abs(s - Ink.scale) < 0.01))
+            onActivated: index => Ink.control.setTextScale(scales[index])
+        }
+        Controls.ComboBox {
+            id: clockBox
+            Layout.preferredWidth: Ink.px(190)
+            Kirigami.FormData.label: qsTr("Times:")
+            model: [qsTr("12-hour (5:00 PM)"), qsTr("24-hour (17:00)")]
+            currentIndex: Ink.clock24 ? 1 : 0
+            onActivated: index => Ink.control.setClock24(index === 1)
         }
 
         Kirigami.Separator { Kirigami.FormData.isSection: true; Kirigami.FormData.label: qsTr("Reminders and background") }

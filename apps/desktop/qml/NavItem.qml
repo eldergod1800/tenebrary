@@ -17,7 +17,7 @@ Controls.AbstractButton {
 
     hoverEnabled: true
     Layout.fillWidth: true
-    implicitHeight: strong ? 40 : 32
+    implicitHeight: Ink.px(strong ? 40 : 32)
     leftPadding: 10 + indent
     rightPadding: 10
     focusPolicy: Qt.TabFocus
@@ -34,7 +34,7 @@ Controls.AbstractButton {
             x: -12
             anchors.verticalCenter: parent.verticalCenter
             width: 4
-            height: 22
+            height: Ink.px(22)
             topRightRadius: 3
             bottomRightRadius: 3
             color: Ink.accent
@@ -65,7 +65,7 @@ Controls.AbstractButton {
             elide: Text.ElideRight
             color: item.selected && item.strong ? Ink.selectedText : item.selected ? Ink.textStrong : Ink.textSecondary
             font.weight: item.selected ? Font.DemiBold : Font.Medium
-            font.pointSize: item.strong ? 11 : 10
+            font.pointSize: Ink.pt(item.strong ? 11 : 10)
         }
         Controls.Label {
             visible: item.count !== ""

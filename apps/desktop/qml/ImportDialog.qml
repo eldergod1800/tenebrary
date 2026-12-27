@@ -98,7 +98,7 @@ Kirigami.Dialog {
                     text: modelData.hint
                     wrapMode: Text.Wrap
                     opacity: 0.7
-                    font: Kirigami.Theme.smallFont
+                    font.pointSize: Ink.sizeSmall
                 }
             }
         }

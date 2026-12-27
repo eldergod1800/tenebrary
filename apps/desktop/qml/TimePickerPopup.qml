@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Pick a time: common ones on top, then hour, minute and AM/PM.
+// Pick a time: common ones on top, then hour, minute and (12-hour) AM/PM.
 // Emits picked("HH:MM", 24-hour), or cleared().
 import QtQuick
 import QtQuick.Layouts
@@ -21,14 +21,15 @@ Controls.Popup {
         const p = /^(\d\d):(\d\d)/.exec(time)
         // nothing set yet: start at the next full hour
         const h = p ? Number(p[1]) : (new Date().getHours() + 1) % 24
-        hourBox.currentIndex = (h + 11) % 12
+        hourBox.currentIndex = Ink.clock24 ? h : (h + 11) % 12
         minuteBox.value = p ? Number(p[2]) : 0
         halfBox.currentIndex = h < 12 ? 0 : 1
     }
     function current() {
-        const h = (hourBox.currentIndex + 1) % 12 + (halfBox.currentIndex === 1 ? 12 : 0)
+        const h = Ink.clock24 ? hourBox.currentIndex : (hourBox.currentIndex + 1) % 12 + (halfBox.currentIndex === 1 ? 12 : 0)
         return String(h).padStart(2, "0") + ":" + String(minuteBox.value).padStart(2, "0")
     }
+    function hourText(i) { return Ink.clock24 ? String(i).padStart(2, "0") : String(i + 1) }
     function choose(time) { close(); picked(time) }
     onAboutToShow: show(selected)
 
@@ -37,8 +38,8 @@ Controls.Popup {
         RowLayout {
             spacing: 6
             Repeater {
-                model: [{ label: qsTr("9 AM"), time: "09:00" }, { label: qsTr("Noon"), time: "12:00" },
-                        { label: qsTr("5 PM"), time: "17:00" }, { label: qsTr("8 PM"), time: "20:00" }]
+                model: [{ label: Ink.time("09:00"), time: "09:00" }, { label: qsTr("Noon"), time: "12:00" },
+                        { label: Ink.time("17:00"), time: "17:00" }, { label: Ink.time("20:00"), time: "20:00" }]
                 delegate: InkButton {
                     required property var modelData
                     text: modelData.label
@@ -52,13 +53,13 @@ Controls.Popup {
             Controls.ComboBox {
                 id: hourBox
                 Layout.fillWidth: true
-                Layout.preferredWidth: 70
-                model: 12
-                displayText: String(currentIndex + 1)
+                Layout.preferredWidth: Ink.px(70)
+                model: Ink.clock24 ? 24 : 12
+                displayText: pop.hourText(currentIndex)
                 delegate: Controls.ItemDelegate {
                     required property int index
                     width: ListView.view ? ListView.view.width : implicitWidth
-                    text: String(index + 1)
+                    text: pop.hourText(index)
                     highlighted: hourBox.highlightedIndex === index
                 }
                 Accessible.name: qsTr("Hour")
@@ -78,8 +79,9 @@ Controls.Popup {
             }
             Controls.ComboBox {
                 id: halfBox
+                visible: !Ink.clock24
                 Layout.fillWidth: true
-                Layout.preferredWidth: 70
+                Layout.preferredWidth: Ink.px(70)
                 model: [qsTr("AM"), qsTr("PM")]
                 Accessible.name: qsTr("AM or PM")
             }

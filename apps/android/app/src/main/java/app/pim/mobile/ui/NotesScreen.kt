@@ -174,7 +174,7 @@ fun NotesScreen(section: String, modifier: Modifier, open: (String) -> Unit) {
             modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
         ) { Icon(Icons.Filled.Add, if (memo) "New memo" else "New note") }
     }
-    if (picking) FolderSheet(folders, folder, onPick = { folder = it; picking = false }, onDismiss = { picking = false })
+    if (picking) FolderSheet(folders, folder, onMoved = { from, to -> if (folder == from || folder.startsWith("$from/")) folder = if (to.isEmpty()) "*" else to + folder.removePrefix(from) }, onPick = { folder = it; picking = false }, onDismiss = { picking = false })
 }
 
 @Composable

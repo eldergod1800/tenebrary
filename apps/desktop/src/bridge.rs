@@ -214,6 +214,12 @@ pub mod qobject {
         /// "fri 5pm" → {"date","time","text"} or null.
         #[qinvokable]
         fn parse_due(self: &Backend, text: &QString) -> QString;
+        /// How times and weeks are shown. `first_day`: 0 = Sunday.
+        #[qinvokable]
+        fn set_display(self: Pin<&mut Backend>, clock24: bool, first_day: i32);
+        /// "9:15 PM" → "21:15"; "" if it isn't a time.
+        #[qinvokable]
+        fn parse_time(self: &Backend, text: &QString) -> QString;
         /// "every 2 weeks" → {"rule":{…},"text"} or null.
         #[qinvokable]
         fn parse_repeat(self: &Backend, text: &QString) -> QString;
@@ -787,6 +793,12 @@ impl qobject::Backend {
     }
     pub fn parse_due(&self, text: &QString) -> QString {
         q(&self.app.parse_due(&s(text)))
+    }
+    pub fn set_display(self: Pin<&mut Self>, clock24: bool, first_day: i32) {
+        pim_app::set_display(clock24, first_day.rem_euclid(7) as u8);
+    }
+    pub fn parse_time(&self, text: &QString) -> QString {
+        q(&pim_app::parse_time(&s(text)))
     }
     pub fn parse_repeat(&self, text: &QString) -> QString {
         q(&self.app.parse_repeat(&s(text)))

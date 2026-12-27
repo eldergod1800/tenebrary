@@ -109,6 +109,18 @@ impl PimApp {
     pub fn set_folder(&self, id: String, path: String) -> R<()> {
         self.a().set_folder(&id, &path).map_err(fail)
     }
+    pub fn rename_folder(&self, from: String, to: String) -> R<String> {
+        self.a().rename_folder(&from, &to).map_err(fail)
+    }
+    pub fn delete_folder(&self, path: String) -> R<()> {
+        self.a().delete_folder(&path).map_err(fail)
+    }
+    pub fn rename_task_list(&self, from: String, to: String) -> R<String> {
+        self.a().rename_task_list(&from, &to).map_err(fail)
+    }
+    pub fn delete_task_list(&self, name: String) -> R<()> {
+        self.a().delete_task_list(&name).map_err(fail)
+    }
     pub fn add_folder(&self, path: String) -> R<String> {
         self.a().add_folder(&path).map_err(fail)
     }
@@ -187,6 +199,14 @@ impl PimApp {
     }
     pub fn tasks_calendar(&self, from: String, to: String) -> String {
         self.a().tasks_calendar(&from, &to)
+    }
+    /// How this phone shows times and weeks. `first_day`: 0 = Sunday.
+    pub fn set_display(&self, clock24: bool, first_day: u8) {
+        pim_app::set_display(clock24, first_day)
+    }
+    /// "9:15 PM" → "21:15"; "" if it isn't a time.
+    pub fn parse_time(&self, text: String) -> String {
+        pim_app::parse_time(&text)
     }
     pub fn parse_due(&self, text: String) -> String {
         self.a().parse_due(&text)

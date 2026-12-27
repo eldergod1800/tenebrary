@@ -46,6 +46,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.draw.clip
 import androidx.compose.material3.CardDefaults
+import app.pim.mobile.Display
 import app.pim.mobile.Pim
 import app.pim.mobile.io
 import app.pim.mobile.obj
@@ -173,7 +174,7 @@ private fun EntryCard(e: JSONObject, yearsAgo: Boolean, onHold: () -> Unit, onCl
                 }
                 val head = buildList {
                     add(dayText(e.str("date")))
-                    if (e.str("time").isNotEmpty()) add(e.str("time"))
+                    if (e.str("time").isNotEmpty()) add(Display.time(e.str("time")))
                     if (yearsAgo && e.optInt("yearsAgo") > 0) add("${e.optInt("yearsAgo")} year${if (e.optInt("yearsAgo") == 1) "" else "s"} ago")
                     if (e.str("moodLabel").isNotEmpty()) add(e.str("moodLabel"))
                 }.joinToString(" · ")

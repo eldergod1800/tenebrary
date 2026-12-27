@@ -171,7 +171,7 @@ Kirigami.ScrollablePage {
             Kirigami.SearchField {
                 id: search
                 Layout.fillWidth: page.showArchive
-                Layout.preferredWidth: 260
+                Layout.preferredWidth: Ink.px(260)
                 Layout.fillHeight: true
                 placeholderText: qsTr("Search memos…")
                 color: Ink.text
@@ -188,14 +188,14 @@ Kirigami.ScrollablePage {
     }
     component CaptureButton: Controls.AbstractButton {
         property string iconName
-        implicitWidth: 32
-        implicitHeight: 32
+        implicitWidth: Ink.px(32)
+        implicitHeight: Ink.px(32)
         hoverEnabled: true
         Controls.ToolTip.text: text
         Controls.ToolTip.visible: hovered
         background: Rectangle { radius: Ink.radiusSmall; color: parent.hovered ? Ink.hover : "transparent" }
         contentItem: Item {
-            Kirigami.Icon { anchors.centerIn: parent; implicitWidth: 18; implicitHeight: 18; source: parent.parent.iconName; isMask: true; color: Ink.textSecondary }
+            Kirigami.Icon { anchors.centerIn: parent; implicitWidth: Ink.px(18); implicitHeight: Ink.px(18); source: parent.parent.iconName; isMask: true; color: Ink.textSecondary }
         }
     }
 

@@ -29,7 +29,7 @@ fn long(d: Date) -> String {
 }
 
 fn clock(hhmm: &str) -> String {
-    pim_core::dates::parse_time(hhmm).map(|t| Date::constant(2000, 1, 1).to_datetime(t).strftime("%-I:%M %p").to_string()).unwrap_or_default()
+    pim_core::dates::parse_time(hhmm).map(crate::clock).unwrap_or_default()
 }
 
 fn date_text(d: &DateFields) -> String {

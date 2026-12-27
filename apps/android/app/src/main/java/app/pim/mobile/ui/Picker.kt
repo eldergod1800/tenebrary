@@ -116,7 +116,7 @@ fun PickRow(
 @Composable
 fun Picker(
     title: String, options: List<Pick>, chosen: Set<String>, onPick: (String) -> Unit, modifier: Modifier = Modifier,
-    multi: Boolean = false, none: String = "None", action: Pick? = null, onAction: () -> Unit = {},
+    multi: Boolean = false, none: String = "None", action: Pick? = null, onAction: () -> Unit = {}, canHold: (Pick) -> Boolean = { false }, onHold: (String) -> Unit = {}, hint: String = "",
 ) {
     var open by remember { mutableStateOf(false) }
     val on = options.filter { it.key in chosen }
@@ -134,13 +134,14 @@ fun Picker(
             Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
             if (multi) TextButton(onClick = { close() }) { Text("OK") }
         }
+        if (hint.isNotEmpty()) Text(hint, Modifier.padding(start = 20.dp, end = 20.dp, top = 2.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         LazyColumn(Modifier.fillMaxWidth(), contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             options.forEachIndexed { i, o ->
                 if (o.group.isNotEmpty() && o.group != options.getOrNull(i - 1)?.group) item("g:" + o.group) {
                     Text(o.group, Modifier.padding(start = 12.dp, top = 12.dp, bottom = 4.dp), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 item("o:" + o.key) {
-                    PickRow(o.label, o.key in chosen, icon = o.icon, tint = o.tint, count = o.count, check = multi, onClick = { if (multi) onPick(o.key) else close { onPick(o.key) } })
+                    PickRow(o.label, o.key in chosen, icon = o.icon, tint = o.tint, count = o.count, check = multi, onClick = { if (multi) onPick(o.key) else close { onPick(o.key) } }, onHold = if (canHold(o)) ({ close { onHold(o.key) } }) else null)
                 }
             }
             if (action != null) item("action") { PickRow(action.label, false, icon = action.icon, tint = MaterialTheme.colorScheme.primary, onClick = { close(onAction) }) }

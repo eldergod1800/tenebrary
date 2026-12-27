@@ -44,6 +44,7 @@ object Pim {
         val dir = File(ctx.filesDir, "vault")
         val cache = File(ctx.cacheDir, "pim")
         core = PimApp(dir.path, cache.path)
+        Display.init(ctx)
     }
 
     /** The vault was just opened (unlock, create or join). */

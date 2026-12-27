@@ -89,7 +89,7 @@ fun TaskSheet(id: String, onDismiss: () -> Unit) {
     var subtask by remember { mutableStateOf("") }
     var pickDate by remember { mutableStateOf(false) }
     var pickTime by remember { mutableStateOf(false) }
-    val clock24 = android.text.format.DateFormat.is24HourFormat(LocalContext.current)
+    val clock24 = app.pim.mobile.Display.clock24
 
     fun patch(p: JSONObject, after: () -> Unit = {}) = co.launch {
         try {
@@ -251,7 +251,7 @@ fun TaskSheet(id: String, onDismiss: () -> Unit) {
                 val current = task.optJSONArray("reminders")?.let { a -> List(a.length()) { a.optLong(it) } } ?: emptyList()
                 val hasTime = task.optJSONObject("due")?.let { !it.isNull("time") && it.optString("time").isNotEmpty() } ?: false
                 val options = if (hasTime) listOf(0L to "On time", 15L to "15 min before", 60L to "1 hour before", 1440L to "1 day before")
-                else listOf(0L to "9 AM that day", 1440L to "9 AM the day before")
+                else listOf(0L to "${app.pim.mobile.Display.time("09:00")} that day", 1440L to "${app.pim.mobile.Display.time("09:00")} the day before")
                 Picker(
                     "Remind me", options.map { (m, label) -> Pick("$m", label, Icons.Outlined.Notifications) }, current.map { "$it" }.toSet(),
                     { k -> val m = k.toLong(); patch(JSONObject().put("reminders", org.json.JSONArray(if (m in current) current - m else (current + m).sorted()))) },

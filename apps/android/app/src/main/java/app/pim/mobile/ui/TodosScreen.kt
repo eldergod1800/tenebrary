@@ -6,7 +6,16 @@ import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.DateRange
 import androidx.compose.material.icons.outlined.Inbox
 import androidx.compose.material.icons.outlined.Today
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -90,12 +99,26 @@ fun TodosScreen(modifier: Modifier) {
     val co = rememberCoroutineScope()
 
     val overview by produceState(JSONObject(), rev) { value = io { Pim.core.taskOverview() }.obj() }
-    val tasks by produceState(emptyList<JSONObject>(), rev, scope) { value = io { Pim.core.listTasks(scope, "") }.objects() }
+    var searching by rememberSaveable { mutableStateOf(false) }
+    var query by rememberSaveable { mutableStateOf("") }
+    val finding = searching && query.isNotBlank()
+    // a search looks in every list, and in what's done after what's open
+    val tasks by produceState(emptyList<JSONObject>(), rev, scope, if (finding) query else "") {
+        value = if (finding) io { Pim.core.listTasks("view:all", query).objects() + Pim.core.listTasks("view:completed", query).objects() }.distinctBy { it.str("id") }
+        else io { Pim.core.listTasks(scope, "") }.objects()
+    }
+    BackHandler(enabled = searching) { searching = false; query = "" }
 
     val lists = overview.optJSONArray("lists")?.toString()?.objects() ?: emptyList()
-    val shopping = lists.any { it.optBoolean("shopping") && scope == "list:" + it.str("name") }
+    val shopping = !finding && lists.any { it.optBoolean("shopping") && scope == "list:" + it.str("name") }
     val ticked = if (shopping) tasks.count { it.optBoolean("done") } else 0
     var newList by rememberSaveable { mutableStateOf(false) }
+    var managing by rememberSaveable { mutableStateOf<String?>(null) } // a list that was held
+    var doing by rememberSaveable { mutableStateOf("") } // "rename" or "delete" it
+    LaunchedEffect(overview) {
+        // renamed or deleted elsewhere
+        if (overview.has("lists") && scope.startsWith("list:") && lists.none { "list:" + it.str("name") == scope }) scope = "view:today"
+    }
 
     fun toggle(t: JSONObject, done: Boolean) {
         co.launch {
@@ -147,7 +170,15 @@ fun TodosScreen(modifier: Modifier) {
 
     Column(modifier.fillMaxSize().imePadding()) {
         val counts = overview.optJSONObject("views") ?: JSONObject()
-        Picker(
+        Row(Modifier.padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (searching) {
+            val focus = remember { FocusRequester() }
+            LaunchedEffect(Unit) { focus.requestFocus() }
+            OutlinedTextField(
+                query, { query = it }, Modifier.weight(1f).focusRequester(focus), placeholder = { Text("Search all to-dos") },
+                leadingIcon = { Icon(Icons.Filled.Search, null) }, singleLine = true, shape = RoundedCornerShape(16.dp),
+            )
+        } else Picker(
             "To-dos",
             views.map { (key, label) ->
                 Pick(key, label, viewIcon(key), if (key == "view:completed") 0 else counts.optInt(key.removePrefix("view:")))
@@ -155,9 +186,15 @@ fun TodosScreen(modifier: Modifier) {
                 val shop = l.optBoolean("shopping")
                 Pick("list:" + l.str("name"), l.str("name"), if (shop) Icons.Outlined.ShoppingCart else Icons.AutoMirrored.Outlined.ListAlt, l.optInt("count"), group = if (shop) "Shopping lists" else "Lists")
             },
-            setOf(scope), { scope = it }, Modifier.padding(horizontal = 12.dp, vertical = 8.dp), none = scope.removePrefix("list:"),
+            setOf(scope), { scope = it }, Modifier.weight(1f), none = scope.removePrefix("list:"),
             action = Pick("", "New list", Icons.Filled.Add), onAction = { newList = true },
+            canHold = { it.key.startsWith("list:") }, onHold = { managing = it.removePrefix("list:"); doing = "" },
+            hint = if (lists.isEmpty()) "" else "Press and hold a list to rename or delete it",
         )
+            IconButton(onClick = { searching = !searching; query = "" }) {
+                Icon(if (searching) Icons.Filled.Close else Icons.Filled.Search, if (searching) "Close search" else "Search to-dos")
+            }
+        }
         if (shopping) Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp).height(40.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("${tasks.size - ticked} to buy", Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (ticked > 0) TextButton(onClick = {
@@ -175,7 +212,7 @@ fun TodosScreen(modifier: Modifier) {
         PullToRefreshBox(isRefreshing = syncing, onRefresh = { Pim.syncSoon(0) }, modifier = Modifier.weight(1f)) {
             if (tasks.isEmpty()) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text(if (scope == "view:completed") "Nothing completed yet." else if (shopping) "Nothing to buy." else "Nothing to do here.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(if (finding) "Nothing found." else if (scope == "view:completed") "Nothing completed yet." else if (shopping) "Nothing to buy." else "Nothing to do here.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
             LazyColumn(Modifier.fillMaxSize()) {
@@ -192,7 +229,7 @@ fun TodosScreen(modifier: Modifier) {
                 }
             }
         }
-        Surface(tonalElevation = 3.dp) {
+        if (!searching) Surface(tonalElevation = 3.dp) {
             Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 OutlinedTextField(
                     line, { line = it }, Modifier.weight(1f),
@@ -203,6 +240,34 @@ fun TodosScreen(modifier: Modifier) {
                 )
                 IconButton(onClick = { add() }, enabled = line.isNotBlank()) { Icon(Icons.AutoMirrored.Filled.Send, "Add") }
             }
+        }
+    }
+
+    managing?.let { name ->
+        fun close() { managing = null; doing = "" }
+        fun change(next: String, work: () -> Unit) = co.launch {
+            try {
+                io(work)
+                if (scope == "list:$name") scope = next
+                Pim.changed()
+            } catch (e: Exception) {
+                Pim.notices.value = e.reason()
+            }
+            close()
+        }
+        when (doing) {
+            "rename" -> RenameDialog(
+                "Rename list", name, problem = { n -> if (lists.any { it.str("name") == n }) "There's already a list with that name." else "" },
+                onSave = { to -> change("list:$to") { Pim.core.renameTaskList(name, to) } }, onDismiss = ::close,
+            )
+            "delete" -> DeleteDialog(
+                "Delete list “$name”?", "The list is removed. Its to-dos are kept and move to the Inbox.", "Delete list",
+                onDelete = { change("view:inbox") { Pim.core.deleteTaskList(name) } }, onDismiss = ::close,
+            )
+            else -> ActionsDialog(
+                name, listOf(Pick("rename", "Rename", Icons.Outlined.Edit), Pick("delete", "Delete", Icons.Outlined.Delete, tint = MaterialTheme.colorScheme.error)),
+                onPick = { doing = it }, onDismiss = ::close,
+            )
         }
     }
 

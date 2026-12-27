@@ -15,7 +15,7 @@ Rectangle {
     readonly property string current: win ? win.section : ""
 
     color: Ink.sidebar
-    implicitWidth: 232
+    implicitWidth: Ink.px(232)
 
     ColumnLayout {
         anchors.fill: parent
@@ -37,7 +37,7 @@ Rectangle {
                 text: "Tenebrary"
                 color: Ink.accentSoft
                 font.weight: Font.Bold
-                font.pointSize: 14
+                font.pointSize: Ink.pt(14)
             }
         }
         Rectangle {
@@ -66,10 +66,23 @@ Rectangle {
             }
         }
 
-        Loader {
+        // scrolls when the window is too short for all of it
+        Flickable {
+            id: middle
             Layout.fillWidth: true
             Layout.fillHeight: true
-            sourceComponent: bar.extra
+            clip: true
+            contentWidth: width
+            contentHeight: part.height
+            interactive: contentHeight > height
+            boundsBehavior: Flickable.StopAtBounds
+            Controls.ScrollBar.vertical: Controls.ScrollBar { policy: middle.interactive ? Controls.ScrollBar.AlwaysOn : Controls.ScrollBar.AlwaysOff }
+            Loader {
+                id: part
+                width: middle.width - (middle.interactive ? 10 : 0)
+                height: Math.max(middle.height, item ? item.implicitHeight : 0)
+                sourceComponent: bar.extra
+            }
         }
 
         NavItem {

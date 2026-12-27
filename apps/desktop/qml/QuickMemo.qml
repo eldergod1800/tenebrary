@@ -61,6 +61,7 @@ Window {
                 textFormat: TextEdit.PlainText
                 placeholderText: qsTr("What's on your mind?")
                 color: Ink.text
+                font.pointSize: Ink.pt(10)
                 background: null
             }
         }

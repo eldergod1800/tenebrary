@@ -172,9 +172,23 @@ impl DateFields {
     }
 }
 
+/// "21:15", "9:15 PM", "9pm".
 pub fn parse_time(s: &str) -> Option<Time> {
-    let (h, m) = s.trim().split_once(':')?;
-    Time::new(h.parse().ok()?, m.parse().ok()?, 0, 0).ok()
+    let s = s.trim().to_lowercase().replace('.', "");
+    let (t, pm) = match (s.strip_suffix("am"), s.strip_suffix("pm")) {
+        (Some(t), _) => (t, Some(false)),
+        (_, Some(t)) => (t, Some(true)),
+        _ => (s.as_str(), None),
+    };
+    let t = t.trim();
+    let (h, m) = t.split_once(':').or(pm.map(|_| (t, "0")))?;
+    let h: i8 = h.parse().ok()?;
+    let h = match pm {
+        None => h,
+        Some(_) if !(1..=12).contains(&h) => return None,
+        Some(pm) => h % 12 + if pm { 12 } else { 0 },
+    };
+    Time::new(h, m.parse().ok()?, 0, 0).ok()
 }
 
 /// 12345 → "12,345"
@@ -417,5 +431,16 @@ mod tests {
     fn reads_newer_and_older_versions() {
         let x: DateFields = serde_json::from_str(r#"{"date":"2020-01-02","kind":"graduation","mystery":1}"#).unwrap();
         assert_eq!((x.kind, x.date.as_str(), x.time.as_str()), (Kind::Event, "2020-01-02", "09:00"));
+    }
+
+    #[test]
+    fn times_are_read_both_ways() {
+        let t = |s: &str| parse_time(s).map(|t| t.strftime("%H:%M").to_string()).unwrap_or_default();
+        for (text, want) in [
+            ("21:15", "21:15"), ("9:15 PM", "21:15"), ("9:15pm", "21:15"), ("9 p.m.", "21:00"), ("8:05", "08:05"),
+            ("12:30 AM", "00:30"), ("12 pm", "12:00"), ("0:10", "00:10"), ("13 pm", ""), ("25:00", ""), ("9", ""), ("", ""), ("pm", ""),
+        ] {
+            assert_eq!(t(text), want, "{text}");
+        }
     }
 }

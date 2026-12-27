@@ -40,7 +40,9 @@ import app.pim.mobile.Privacy
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import app.pim.mobile.Display
 import app.pim.mobile.Locked
+import app.pim.mobile.MainActivity
 import app.pim.mobile.Pim
 import app.pim.mobile.io
 import app.pim.mobile.obj
@@ -76,6 +78,22 @@ fun SettingsScreen(modifier: Modifier, onAbout: () -> Unit, onTrash: () -> Unit)
     }
 
     Column(modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Appearance", style = MaterialTheme.typography.titleMedium)
+                val activity = LocalContext.current as FragmentActivity
+                val scale = Display.textScale(ctx)
+                Choice("Text size", Display.sizes.minBy { kotlin.math.abs(it.first - scale) }.second, Display.sizes.map { it.second }) { i ->
+                    if (Display.sizes[i].first != scale) {
+                        Display.setTextScale(ctx, Display.sizes[i].first)
+                        MainActivity.reopen(activity)
+                    }
+                }
+                Text("On top of the text size set in Android.", style = MaterialTheme.typography.bodySmall)
+                val clocks = listOf("12-hour (5:00 PM)", "24-hour (17:00)")
+                Choice("Times", clocks[if (Display.clock24) 1 else 0], clocks) { Display.setClock24(ctx, it == 1) }
+            }
+        }
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("Sync", style = MaterialTheme.typography.titleMedium)
@@ -151,6 +169,21 @@ fun SettingsScreen(modifier: Modifier, onAbout: () -> Unit, onTrash: () -> Unit)
             }
         }
         Text("Rich formatting, tables and pictures are edited on the desktop.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+/** A setting with a few choices. */
+@Composable
+private fun Choice(label: String, now: String, choices: List<String>, onPick: (Int) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, Modifier.weight(1f))
+        Box {
+            TextButton(onClick = { open = true }) { Text(now) }
+            DropdownMenu(open, { open = false }) {
+                choices.forEachIndexed { i, c -> DropdownMenuItem(text = { Text(c) }, onClick = { open = false; onPick(i) }) }
+            }
+        }
     }
 }
 

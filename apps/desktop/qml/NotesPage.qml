@@ -238,7 +238,7 @@ Kirigami.Page {
         const d = new Date(ms), now = new Date()
         const day = x => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime()
         const diff = Math.round((day(now) - day(d)) / 86400000)
-        if (diff === 0) return d.toLocaleTimeString(Qt.locale(), "h:mm AP")
+        if (diff === 0) return Ink.timeOf(d)
         if (diff === 1) return qsTr("Yesterday")
         return d.toLocaleDateString(Qt.locale(), d.getFullYear() === now.getFullYear() ? "MMM d" : "MMM d, yyyy")
     }
@@ -257,6 +257,7 @@ Kirigami.Page {
                 Component.onCompleted: page.folderList = this
                 Layout.fillWidth: true
                 Layout.fillHeight: true
+                Layout.minimumHeight: Math.min(contentHeight, Ink.px(34) * 5)
                 clip: true
                 spacing: 2
                 interactive: Kirigami.Settings.isMobile || contentHeight > height
@@ -521,8 +522,8 @@ Kirigami.Page {
             icon.color: Ink.textFaint
             icon.width: 12
             icon.height: 12
-            implicitWidth: 18
-            implicitHeight: 18
+            implicitWidth: Ink.px(18)
+            implicitHeight: Ink.px(18)
             padding: 0
             flat: true
             display: Controls.AbstractButton.IconOnly
@@ -725,8 +726,8 @@ Kirigami.Page {
                     id: dot
                     required property int index
                     readonly property bool on: page.folderColors[colorDialog.name] === index
-                    implicitWidth: 38
-                    implicitHeight: 38
+                    implicitWidth: Ink.px(38)
+                    implicitHeight: Ink.px(38)
                     hoverEnabled: true
                     Accessible.name: qsTr("Color %1").arg(index + 1)
                     background: Rectangle {

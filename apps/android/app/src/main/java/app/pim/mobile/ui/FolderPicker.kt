@@ -18,7 +18,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.FolderOff
 import androidx.compose.material3.AlertDialog
@@ -71,10 +74,11 @@ private fun iconOf(folder: String): ImageVector = when (folder) {
     else -> Icons.Outlined.Folder
 }
 
-/** Every folder in a list, with subfolders under theirs. */
+/** Every folder in a list, with subfolders under theirs. `onMoved(from, to)`:
+ *  one was renamed; for a deleted one `to` is the folder above it, or "". */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun FolderSheet(folders: List<JSONObject>, current: String, onPick: (String) -> Unit, onDismiss: () -> Unit) {
+fun FolderSheet(folders: List<JSONObject>, current: String, onMoved: (String, String) -> Unit, onPick: (String) -> Unit, onDismiss: () -> Unit) {
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val co = rememberCoroutineScope()
     var find by remember { mutableStateOf("") }
@@ -84,6 +88,8 @@ fun FolderSheet(folders: List<JSONObject>, current: String, onPick: (String) -> 
         value = io { Pim.core.listNotes("*", "").objects().size to Pim.core.listNotes("", "").objects().size }
     }
     var coloring by remember { mutableStateOf<String?>(null) } // a main folder
+    var managing by remember { mutableStateOf<String?>(null) } // a folder that was held
+    var doing by remember { mutableStateOf("") } // "rename" or "delete" it
     val keyboard = LocalSoftwareKeyboardController.current
     val focus = LocalFocusManager.current
     fun pick(path: String) {
@@ -101,7 +107,7 @@ fun FolderSheet(folders: List<JSONObject>, current: String, onPick: (String) -> 
         BackHandler(enabled = find.isNotEmpty()) { find = "" }
         Text("Folders", Modifier.padding(horizontal = 20.dp), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
         if (folders.isNotEmpty()) Text(
-            "Press and hold a folder to change its color", Modifier.padding(start = 20.dp, end = 20.dp, top = 2.dp),
+            "Press and hold a folder to rename, color or delete it", Modifier.padding(start = 20.dp, end = 20.dp, top = 2.dp),
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         if (folders.size > 8) OutlinedTextField(
@@ -121,10 +127,41 @@ fun FolderSheet(folders: List<JSONObject>, current: String, onPick: (String) -> 
                     count = f.optInt("count"), depth = if (q.isEmpty()) f.optInt("depth") else 0,
                     fold = if (q.isEmpty() && f.optBoolean("hasChildren")) isFolded else null,
                     onFold = { folded = if (isFolded) folded - path else folded + path },
-                    onHold = { keyboard?.hide(); coloring = path.substringBefore('/') },
+                    onHold = { keyboard?.hide(); managing = path; doing = "" },
                 )
             }
             if (q.isNotEmpty() && shown.isEmpty()) item("nothing") { Text("No folder matches.", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        }
+    }
+    managing?.let { path ->
+        val name = path.substringAfterLast('/')
+        val up = path.substringBeforeLast('/', "")
+        fun close() { managing = null; doing = "" }
+        fun change(to: String, work: () -> Unit) = co.launch {
+            try {
+                io(work)
+                onMoved(path, to)
+                Pim.changed()
+            } catch (e: Exception) {
+                Pim.notices.value = e.reason()
+            }
+            close()
+        }
+        fun renamed(n: String) = (if (up.isEmpty()) "" else "$up/") + n.replace('/', '-')
+        when (doing) {
+            "rename" -> RenameDialog(
+                "Rename folder", name, problem = { n -> if (folders.any { it.str("path") == renamed(n) }) "There's already a folder with that name here." else "" },
+                onSave = { n -> change(renamed(n)) { Pim.core.renameFolder(path, renamed(n)) } }, onDismiss = ::close,
+            )
+            "delete" -> DeleteDialog(
+                "Delete folder “$name”?", "The folder and its subfolders are removed. Their notes are kept and move to “${up.replace("/", " › ").ifEmpty { "Not in a folder" }}”.", "Delete folder",
+                onDelete = { change(up) { Pim.core.deleteFolder(path) } }, onDismiss = ::close,
+            )
+            else -> ActionsDialog(
+                name,
+                listOf(Pick("rename", "Rename", Icons.Outlined.Edit), Pick("color", "Color", Icons.Outlined.Palette, tint = folderColor(path)), Pick("delete", "Delete", Icons.Outlined.Delete, tint = MaterialTheme.colorScheme.error)),
+                onPick = { if (it == "color") { close(); coloring = path.substringBefore('/') } else doing = it }, onDismiss = ::close,
+            )
         }
     }
     coloring?.let { ColorDialog(it, hasSubfolders = folders.any { f -> f.str("path").startsWith("$it/") }) { coloring = null } }

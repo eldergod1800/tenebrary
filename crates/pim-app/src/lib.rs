@@ -5,6 +5,7 @@
 //! A front end only draws what it gets and sends back what the user did, so
 //! both behave the same way.
 
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::path::{Path, PathBuf};
 
 use pim_core::export::{self, Format};
@@ -35,6 +36,31 @@ pub(crate) fn err(e: impl std::fmt::Display) -> String {
 
 pub(crate) fn parse_id(id: &str) -> Option<Uuid> {
     Uuid::parse_str(id.trim()).ok()
+}
+
+// How this device shows times and weeks. For the whole program: texts are
+// made in many places, some without an App at hand.
+static CLOCK24: AtomicBool = AtomicBool::new(false);
+static FIRST_DAY: AtomicU8 = AtomicU8::new(0);
+
+/// `first_day`: of the week, 0 = Sunday … 6 = Saturday.
+pub fn set_display(clock24: bool, first_day: u8) {
+    CLOCK24.store(clock24, Ordering::Relaxed);
+    FIRST_DAY.store(first_day % 7, Ordering::Relaxed);
+}
+
+fn clock_as(t: jiff::civil::Time, clock24: bool) -> String {
+    jiff::civil::date(2000, 1, 1).to_datetime(t).strftime(if clock24 { "%H:%M" } else { "%-I:%M %p" }).to_string()
+}
+
+/// "5:00 PM" or "17:00", as set.
+pub(crate) fn clock(t: jiff::civil::Time) -> String {
+    clock_as(t, CLOCK24.load(Ordering::Relaxed))
+}
+
+/// What was typed as "HH:MM"; "" if it isn't a time.
+pub fn parse_time(text: &str) -> String {
+    pim_core::dates::parse_time(text).map(|t| t.strftime("%H:%M").to_string()).unwrap_or_default()
 }
 
 fn tags_of(p: &Value) -> Option<Vec<String>> {
@@ -463,7 +489,20 @@ impl App {
         let matches: std::collections::HashSet<Uuid> = if query.trim().is_empty() {
             all.iter().map(|i| i.id).collect()
         } else {
-            v.search(query, Some(Section::Task)).unwrap_or_default().iter().map(|i| i.id).collect()
+            let mut found: std::collections::HashSet<Uuid> = v.search(query, Some(Section::Task)).unwrap_or_default().iter().map(|i| i.id).collect();
+            // a subtask shows under its task, so that one has to be there
+            let parents: std::collections::HashMap<Uuid, Uuid> =
+                all.iter().filter_map(|i| if let Fields::Task(t) = &i.fields { t.parent.map(|p| (i.id, p)) } else { None }).collect();
+            for id in found.clone() {
+                let mut at = id;
+                while let Some(p) = parents.get(&at) {
+                    if !found.insert(*p) {
+                        break;
+                    }
+                    at = *p;
+                }
+            }
+            found
         };
         let today = today();
         let shopping = v.shopping_lists().unwrap_or_default();
@@ -958,9 +997,10 @@ impl App {
         j["end"] = json!(h.end.clone().unwrap_or_default());
         j["notes"] = json!(item.body.plain_text().trim());
         j["noteToday"] = json!(h.entry(today).map(|e| e.note.clone()).unwrap_or_default());
-        // History grid: whole weeks (Mon–Sun) ending with this week.
+        // History grid: whole weeks, from the first day of the week, ending with this week.
         let weeks = weeks.clamp(1, 60) as i64;
-        let back = today.weekday().to_monday_one_offset() as i64 - 1 + (weeks - 1) * 7;
+        let first = FIRST_DAY.load(Ordering::Relaxed) as i64;
+        let back = (today.weekday().to_sunday_zero_offset() as i64 - first).rem_euclid(7) + (weeks - 1) * 7;
         let mut d = today.checked_sub(jiff::Span::new().days(back)).unwrap_or(today);
         let mut days = Vec::new();
         for _ in 0..weeks * 7 {
@@ -1099,11 +1139,7 @@ impl App {
                     let mut times: Vec<String> = r
                         .iter()
                         .filter_map(Value::as_str)
-                        .filter_map(|t| {
-                            let (hh, mm) = t.trim().split_once(':')?;
-                            let (hh, mm): (u8, u8) = (hh.parse().ok()?, mm.parse().ok()?);
-                            (hh < 24 && mm < 60).then(|| format!("{hh:02}:{mm:02}"))
-                        })
+                        .filter_map(|t| Some(pim_core::dates::parse_time(t)?.strftime("%H:%M").to_string()))
                         .collect();
                     times.sort();
                     times.dedup();
@@ -1244,10 +1280,9 @@ impl App {
                     j.time = match text(t) {
                         None => None,
                         Some(t) => {
-                            let ok = t.split_once(':').and_then(|(h, m)| Some((h.parse::<u8>().ok()?, m.parse::<u8>().ok()?)));
-                            match ok {
-                                Some((h, m)) if h < 24 && m < 60 => Some(format!("{h:02}:{m:02}")),
-                                _ => return Err(pim_core::Error::BadFile("Use a 24-hour time like 08:30 or 21:15.".into())),
+                            match pim_core::dates::parse_time(&t) {
+                                Some(t) => Some(t.strftime("%H:%M").to_string()),
+                                None => return Err(pim_core::Error::BadFile("Use a time like 9:15 PM or 21:15.".into())),
                             }
                         }
                     };
@@ -1596,7 +1631,7 @@ pub fn due_text(d: &pim_core::tasks::Due, today: jiff::civil::Date) -> String {
         _ => date.strftime("%b %-d, %Y").to_string(),
     };
     match d.time() {
-        Some(t) => format!("{day} {}", jiff::civil::DateTime::from_parts(date, t).strftime("%-I:%M %p")),
+        Some(t) => format!("{day} {}", clock(t)),
         None => day,
     }
 }
@@ -1820,6 +1855,18 @@ mod tests {
     }
 
     #[test]
+    fn search_finds_subtasks() {
+        let mut a = app();
+        let top = a.quick_add_task("Fix the truck", "view:inbox").unwrap();
+        a.quick_add_task("Mow", "view:inbox").unwrap();
+        a.add_subtask(&top, "Order brake pads").unwrap();
+        let found: Vec<Value> = serde_json::from_str(&a.list_tasks("view:all", "brake")).unwrap();
+        assert_eq!(found.len(), 1, "under its task");
+        assert_eq!(found[0]["title"], "Fix the truck");
+        assert_eq!(found[0]["subtaskItems"][0]["title"], "Order brake pads");
+    }
+
+    #[test]
     fn a_new_time_reminds() {
         let mut a = app();
         let rem = |a: &App, id: &str| serde_json::from_str::<Value>(&a.task_detail(id)).unwrap()["reminders"].clone();
@@ -1976,5 +2023,13 @@ mod tests {
         b.set_vault(vb);
         assert_eq!(json(&b.list_tasks("view:all", "From A")).as_array().unwrap().len(), 1);
         assert_eq!(json(&b.sync_info())["kind"], "folder");
+    }
+
+    #[test]
+    fn both_clocks() {
+        let t = jiff::civil::time(17, 5, 0, 0);
+        assert_eq!((clock_as(t, false).as_str(), clock_as(t, true).as_str()), ("5:05 PM", "17:05"));
+        assert_eq!(clock_as(jiff::civil::time(0, 5, 0, 0), false), "12:05 AM");
+        assert_eq!((parse_time("9:15 pm").as_str(), parse_time("soon").as_str()), ("21:15", ""));
     }
 }

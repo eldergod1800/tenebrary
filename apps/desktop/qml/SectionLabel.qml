@@ -40,8 +40,8 @@ RowLayout {
         icon.color: Ink.textFaint
         icon.width: 14
         icon.height: 14
-        implicitWidth: 24
-        implicitHeight: 24
+        implicitWidth: Ink.px(24)
+        implicitHeight: Ink.px(24)
         padding: 0
         flat: true
         display: Controls.AbstractButton.IconOnly

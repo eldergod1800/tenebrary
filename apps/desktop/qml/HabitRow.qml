@@ -109,8 +109,8 @@ Controls.ItemDelegate {
         }
         Rectangle {
             id: circle
-            implicitWidth: 22
-            implicitHeight: 22
+            implicitWidth: Ink.px(22)
+            implicitHeight: Ink.px(22)
             radius: 11
             color: dot.st === "done" ? row.tint
                  : dot.st === "partial" ? Qt.alpha(row.tint, 0.35)

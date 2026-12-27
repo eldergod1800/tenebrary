@@ -15,7 +15,7 @@ Controls.Popup {
     property int year: new Date().getFullYear()
     property int month: new Date().getMonth()   // 0–11
     property string todayIso: iso(new Date())
-    readonly property int firstDay: Qt.locale().firstDayOfWeek % 7   // 0 = Sunday
+    readonly property int firstDay: Ink.firstDay
     readonly property date gridStart: new Date(year, month, 1 - ((new Date(year, month, 1).getDay() - firstDay + 7) % 7))
 
     padding: 12
@@ -92,7 +92,7 @@ Controls.Popup {
                 delegate: Controls.Label {
                     required property int index
                     Layout.fillWidth: true
-                    Layout.preferredWidth: 38
+                    Layout.preferredWidth: Ink.px(38)
                     horizontalAlignment: Text.AlignHCenter
                     text: Qt.locale().dayName((pop.firstDay + index) % 7, Locale.ShortFormat)
                     font.pointSize: Ink.sizeSmall
@@ -109,8 +109,8 @@ Controls.Popup {
                     readonly property bool inMonth: day.getMonth() === pop.month
                     readonly property bool on: key === pop.selected
                     Layout.fillWidth: true
-                    Layout.preferredWidth: 38
-                    implicitHeight: 32
+                    Layout.preferredWidth: Ink.px(38)
+                    implicitHeight: Ink.px(32)
                     hoverEnabled: true
                     text: day.getDate()
                     Accessible.name: day.toLocaleDateString(Qt.locale(), Locale.LongFormat)

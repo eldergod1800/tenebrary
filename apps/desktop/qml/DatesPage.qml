@@ -214,8 +214,8 @@ Kirigami.Page {
                         spacing: 14
                         // the number that matters: days until, else days since
                         Rectangle {
-                            Layout.preferredWidth: 78
-                            Layout.preferredHeight: 58
+                            Layout.preferredWidth: Ink.px(78)
+                            Layout.preferredHeight: Ink.px(58)
                             radius: Ink.radiusSmall + 2
                             color: Qt.alpha(row.kind.tint, 0.15)
                             ColumnLayout {
@@ -226,7 +226,7 @@ Kirigami.Page {
                                     readonly property var c: row.modelData.next || row.modelData.since
                                     text: !c || c.days === 0 ? qsTr("Today") : Number(c.days).toLocaleString(Qt.locale(), "f", 0)
                                     color: row.kind.tint
-                                    font.pointSize: text.length > 5 ? 12 : 15
+                                    font.pointSize: Ink.pt(text.length > 5 ? 12 : 15)
                                     font.weight: Font.Bold
                                 }
                                 Controls.Label {

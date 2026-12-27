@@ -778,7 +778,7 @@ void DocumentHandler::setHtml(const QString &html)
     if (QTextDocument *doc = textDocument()) {
         if (m_linkColor.isValid())
             doc->setDefaultStyleSheet(QStringLiteral("a { color: %1; }").arg(m_linkColor.name()));
-        doc->setHtml(html);
+        doc->setHtml(html.trimmed()); // a line end after a last code block would become a space in it
         doc->setModified(false);
         notify();
     }

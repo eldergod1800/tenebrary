@@ -27,6 +27,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
+import app.pim.mobile.Display
 import app.pim.mobile.Pim
 import app.pim.mobile.io
 import app.pim.mobile.obj
@@ -56,7 +57,7 @@ fun JournalMeta(id: String) {
     Column(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             AssistChip(onClick = { dialog = "date" }, label = { Text(dayText(e.str("date"))) })
-            AssistChip(onClick = { dialog = "time" }, label = { Text(e.str("time").ifEmpty { "Add time" }) })
+            AssistChip(onClick = { dialog = "time" }, label = { Text(Display.time(e.str("time")).ifEmpty { "Add time" }) })
             AssistChip(onClick = { dialog = "location" }, label = { Text(e.str("location").ifEmpty { "Add place" }) })
             AssistChip(onClick = { dialog = "weather" }, label = { Text(e.str("weather").ifEmpty { "Add weather" }) })
         }
@@ -67,7 +68,7 @@ fun JournalMeta(id: String) {
     }
 
     dialog?.let { field ->
-        var text by remember(field) { mutableStateOf(if (field == "date") "" else e.str(field)) }
+        var text by remember(field) { mutableStateOf(when (field) { "date" -> ""; "time" -> Display.time(e.str(field)); else -> e.str(field) }) }
         val parsed by produceState("", text, field) { value = if (field == "date" && text.isNotBlank()) io { Pim.core.parseJournalDate(text) } else "" }
         fun save() {
             when (field) {
@@ -78,11 +79,11 @@ fun JournalMeta(id: String) {
         }
         AlertDialog(
             onDismissRequest = { dialog = null },
-            title = { Text(when (field) { "date" -> "Which day?"; "time" -> "Time (24-hour)"; "location" -> "Place"; else -> "Weather" }) },
+            title = { Text(when (field) { "date" -> "Which day?"; "time" -> "Time"; "location" -> "Place"; else -> "Weather" }) },
             text = {
                 OutlinedTextField(
                     text, { text = it }, singleLine = true, modifier = Modifier.width(280.dp),
-                    placeholder = { Text(when (field) { "date" -> "yesterday, monday, dec 20"; "time" -> "08:30"; "location" -> "Home"; else -> "Sunny, 40°F" }) },
+                    placeholder = { Text(when (field) { "date" -> "yesterday, monday, dec 20"; "time" -> Display.time("08:30"); "location" -> "Home"; else -> "Sunny, 40°F" }) },
                     supportingText = { if (field == "date" && parsed.isNotEmpty()) Text("→ ${dayText(parsed)}") },
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                     keyboardActions = KeyboardActions(onDone = { save() }),

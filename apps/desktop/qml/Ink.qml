@@ -26,7 +26,7 @@ QtObject {
     readonly property color bandTo: dark ? "#27506f" : "#c3e0f3"
     readonly property color bandText: dark ? "#ffffff" : "#1b1838"
     readonly property color bandMuted: dark ? "#d3d2ea" : "#47456a"
-    readonly property int bandHeight: 64
+    readonly property int bandHeight: px(64)
     // selection
     readonly property color selected: dark ? "#26243a" : "#e9e6ff"
     readonly property color selectedNav: dark ? "#2a2840" : "#dedaff"
@@ -66,11 +66,28 @@ QtObject {
     readonly property int gap: 4
     readonly property int pad: 12
     readonly property int padLarge: 18
-    // type (point sizes relative to the base 10 pt)
-    readonly property real sizeSmall: 8.5
-    readonly property real sizeLabel: 7.75
-    readonly property real sizeTitle: 13
-    readonly property real sizeHeading: 18
-    readonly property real sizeDisplay: 24
+    // type (point sizes relative to the base 10 pt), all times the text size
+    // chosen in Settings. px(): for what has to grow along with its text.
+    readonly property real scale: control.textScale
+    function pt(size) { return size * scale }
+    function px(size) { return Math.round(size * scale) }
+    readonly property real sizeSmall: pt(8.5)
+    readonly property real sizeLabel: pt(7.75)
+    readonly property real sizeTitle: pt(13)
+    readonly property real sizeHeading: pt(18)
+    readonly property real sizeDisplay: pt(24)
+    // times and weeks (Settings → Appearance; the week as the system has it)
+    readonly property bool clock24: control.clock24
+    readonly property int firstDay: Qt.locale().firstDayOfWeek % 7   // 0 = Sunday
+    /// "21:15" → "9:15 PM", or as it is
+    function time(hhmm) {
+        const p = /^(\d{1,2}):(\d\d)/.exec(hhmm || "")
+        return p ? timeOf(new Date(2000, 0, 1, Number(p[1]), Number(p[2]))) : ""
+    }
+    function timeOf(date) { return date.toLocaleTimeString(Qt.locale("en_US"), clock24 ? "HH:mm" : "h:mm AP") }
+    function dateTime(ms) {
+        const d = new Date(ms)
+        return d.toLocaleDateString(Qt.locale(), Locale.ShortFormat) + " " + timeOf(d)
+    }
     readonly property string fontFamily: Qt.application.font.family
 }

@@ -40,8 +40,8 @@ Controls.AbstractButton {
     }
 
     component PinButton: Controls.AbstractButton {
-        implicitWidth: 26
-        implicitHeight: 26
+        implicitWidth: Ink.px(26)
+        implicitHeight: Ink.px(26)
         opacity: card.memo.pinned || card.hovered || activeFocus ? 1 : 0
         text: card.memo.pinned ? qsTr("Unpin") : qsTr("Pin")
         Controls.ToolTip.text: text
@@ -92,7 +92,7 @@ Controls.AbstractButton {
                     Layout.fillWidth: true
                     text: card.memo.title || ""
                     color: Ink.textStrong
-                    font.pointSize: 12
+                    font.pointSize: Ink.pt(12)
                     font.weight: Font.DemiBold
                     wrapMode: Text.Wrap
                     maximumLineCount: 2

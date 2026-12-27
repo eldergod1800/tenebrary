@@ -121,7 +121,7 @@ Kirigami.Page {
                 spacing: 4
                 RowLayout {
                     Layout.fillWidth: true
-                    Controls.ToolButton { icon.name: "go-previous"; display: Controls.AbstractButton.IconOnly; text: qsTr("Previous month"); flat: true; implicitWidth: 26; implicitHeight: 26; onClicked: page.shiftMonth(-1) }
+                    Controls.ToolButton { icon.name: "go-previous"; display: Controls.AbstractButton.IconOnly; text: qsTr("Previous month"); flat: true; implicitWidth: Ink.px(26); implicitHeight: Ink.px(26); onClicked: page.shiftMonth(-1) }
                     Controls.AbstractButton {
                         Layout.fillWidth: true
                         hoverEnabled: true
@@ -137,7 +137,7 @@ Kirigami.Page {
                         Controls.ToolTip.visible: hovered
                         Controls.ToolTip.delay: 600
                     }
-                    Controls.ToolButton { icon.name: "go-next"; display: Controls.AbstractButton.IconOnly; text: qsTr("Next month"); flat: true; implicitWidth: 26; implicitHeight: 26; onClicked: page.shiftMonth(1) }
+                    Controls.ToolButton { icon.name: "go-next"; display: Controls.AbstractButton.IconOnly; text: qsTr("Next month"); flat: true; implicitWidth: Ink.px(26); implicitHeight: Ink.px(26); onClicked: page.shiftMonth(1) }
                 }
                 GridLayout {
                     id: calGrid
@@ -146,8 +146,7 @@ Kirigami.Page {
                     columnSpacing: 0
                     rowSpacing: 0
                     readonly property var first: page.dateOf(page.calMonth + "-01")
-                    // Monday first
-                    readonly property int lead: (first.getDay() + 6) % 7
+                    readonly property int lead: (first.getDay() - Ink.firstDay + 7) % 7
                     readonly property int days: new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate()
                     Repeater {
                         model: 7
@@ -155,7 +154,7 @@ Kirigami.Page {
                             required property int index
                             Layout.fillWidth: true
                             horizontalAlignment: Text.AlignHCenter
-                            text: Qt.locale().dayName((index + 1) % 7, Locale.NarrowFormat)
+                            text: Qt.locale().dayName((Ink.firstDay + index) % 7, Locale.NarrowFormat)
                             color: Ink.textFaint
                             font.pointSize: Ink.sizeLabel
                         }
@@ -171,13 +170,13 @@ Kirigami.Page {
                             readonly property bool isToday: iso === page.isoDay(new Date())
                             readonly property bool on: page.scope === "day:" + iso
                             Layout.fillWidth: true
-                            implicitHeight: 28
+                            implicitHeight: Ink.px(28)
                             enabled: dayNo >= 1
                             opacity: dayNo >= 1 ? 1 : 0
                             hoverEnabled: true
                             background: Rectangle {
                                 anchors.centerIn: parent
-                                width: 26; height: 26; radius: 7
+                                width: Ink.px(26); height: Ink.px(26); radius: 7
                                 color: dayCell.on ? Ink.selectedNav : dayCell.hovered ? Ink.hover : "transparent"
                                 border.width: dayCell.isToday ? 1 : 0
                                 border.color: Ink.accent
@@ -350,7 +349,7 @@ Kirigami.Page {
             // the day
             ColumnLayout {
                 Layout.alignment: Qt.AlignTop
-                Layout.preferredWidth: 40
+                Layout.preferredWidth: Ink.px(40)
                 spacing: -2
                 Controls.Label {
                     Layout.alignment: Qt.AlignHCenter
@@ -370,7 +369,7 @@ Kirigami.Page {
                     visible: card.entry.mood > 0
                     Layout.alignment: Qt.AlignHCenter
                     Layout.topMargin: 4
-                    implicitWidth: 18; implicitHeight: 4; radius: 2
+                    implicitWidth: Ink.px(18); implicitHeight: 4; radius: 2
                     color: card.entry.mood > 0 ? page.moodColors[card.entry.mood - 1] : "transparent"
                 }
             }
@@ -413,7 +412,7 @@ Kirigami.Page {
                 Flow {
                     Layout.fillWidth: true
                     spacing: 10
-                    Meta { visible: !!card.entry.time; icon: "chronometer"; text: card.entry.time }
+                    Meta { visible: !!card.entry.time; icon: "chronometer"; text: Ink.time(card.entry.time) }
                     Meta { visible: card.entry.mood > 0; icon: ""; text: card.entry.moodLabel; tint: card.entry.mood > 0 ? page.moodColors[card.entry.mood - 1] : Ink.textFaint }
                     Meta { visible: !!card.entry.location; icon: "mark-location"; text: card.entry.location }
                     Meta { visible: !!card.entry.weather; icon: "weather-few-clouds-symbolic"; text: card.entry.weather }

@@ -82,8 +82,8 @@ Kirigami.Page {
 
         Rectangle {
             Layout.alignment: Qt.AlignHCenter
-            implicitWidth: 48
-            implicitHeight: 48
+            implicitWidth: Ink.px(48)
+            implicitHeight: Ink.px(48)
             radius: 14
             color: Ink.accent
             Kirigami.Icon {
@@ -91,8 +91,8 @@ Kirigami.Page {
                 source: "object-locked"
                 isMask: true
                 color: Ink.accentInk
-                implicitWidth: 24
-                implicitHeight: 24
+                implicitWidth: Ink.px(24)
+                implicitHeight: Ink.px(24)
             }
         }
         Controls.Label {

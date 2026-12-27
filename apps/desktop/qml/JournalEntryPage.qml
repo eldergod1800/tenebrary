@@ -23,12 +23,13 @@ Kirigami.Page {
     title: editor.title || (e.date ? new Date(e.date + "T12:00:00").toLocaleDateString(Qt.locale(), "MMMM d") : qsTr("Entry"))
     padding: 0
     Kirigami.ColumnView.fillWidth: true
+    readonly property bool narrow: width < Ink.px(430)
 
     function reload() {
         const j = JSON.parse(backend.journalEntry(itemId))
         if (!j.id) return
         e = j
-        if (!timeField.activeFocus) timeField.text = e.time || ""
+        if (!timeField.activeFocus) timeField.text = Ink.time(e.time)
         if (!placeField.activeFocus) placeField.text = e.location || ""
         if (!weatherField.activeFocus) weatherField.text = e.weather || ""
         if (!tagsField.activeFocus) tagsField.text = (e.tags || []).map(x => "#" + x).join(" ")
@@ -134,9 +135,9 @@ Kirigami.Page {
                         font.letterSpacing: 0.8
                     }
                     Controls.Label {
-                        text: page.e.date ? new Date(page.e.date + "T12:00:00").toLocaleDateString(Qt.locale(), "MMMM d, yyyy") : ""
+                        text: page.e.date ? new Date(page.e.date + "T12:00:00").toLocaleDateString(Qt.locale(), page.narrow ? "MMM d, yyyy" : "MMMM d, yyyy") : ""
                         color: dayButton.hovered ? Ink.textStrong : Ink.text
-                        font.pointSize: Ink.sizeTitle + 2
+                        font.pointSize: Ink.sizeTitle + Ink.pt(2)
                         font.weight: Font.Bold
                     }
                 }
@@ -164,9 +165,9 @@ Kirigami.Page {
             }
             MetaField {
                 id: timeField
-                implicitWidth: 64
+                implicitWidth: Ink.px(84)
                 placeholderText: qsTr("time")
-                onEditingFinished: if (text.trim() !== (page.e.time || "")) page.patch({ time: text.trim() })
+                onEditingFinished: if (text.trim() !== Ink.time(page.e.time)) page.patch({ time: text.trim() })
             }
         }
 
@@ -185,7 +186,7 @@ Kirigami.Page {
                     readonly property int mood: index + 1
                     readonly property bool on: page.e.mood === mood
                     hoverEnabled: true
-                    implicitHeight: 28
+                    implicitHeight: Ink.px(28)
                     implicitWidth: moodLabel.implicitWidth + 26
                     background: Rectangle {
                         radius: 14
@@ -211,12 +212,14 @@ Kirigami.Page {
                 }
             }
         }
-        RowLayout {
+        GridLayout {
             Layout.fillWidth: true
             Layout.leftMargin: page.sideMargin
             Layout.rightMargin: page.sideMargin
             Layout.topMargin: 6
-            spacing: 14
+            columnSpacing: 14
+            rowSpacing: 4
+            columns: page.narrow ? 1 : 3
             RowLayout {
                 spacing: 4
                 Kirigami.Icon { source: "mark-location"; implicitWidth: 15; implicitHeight: 15; isMask: true; color: Ink.textFaint }
@@ -263,7 +266,7 @@ Kirigami.Page {
             placeholderText: qsTr("Title (optional)")
             color: Ink.textStrong
             placeholderTextColor: Ink.textFaint
-            font.pointSize: Ink.sizeTitle + 4
+            font.pointSize: Ink.sizeTitle + Ink.pt(4)
             font.weight: Font.Bold
             source: editor.title
             onTextEdited: editor.title = text

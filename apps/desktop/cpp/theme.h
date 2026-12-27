@@ -106,6 +106,21 @@ inline void applyColors(bool dark)
         p.setColor(QPalette::Disabled, role, QColor(QLatin1String(dark ? "#6e717c" : "#a0a2ad")));
     QGuiApplication::setPalette(p);
 }
+
+inline qreal cleanScale(qreal s)
+{
+    return s >= 0.8 && s <= 1.6 ? s : 1.0;
+}
+inline qreal savedScale()
+{
+    return cleanScale(QSettings().value(QStringLiteral("textScale"), 1.0).toDouble());
+}
+inline void applyFontSize(qreal scale)
+{
+    QFont f = QGuiApplication::font();
+    f.setPointSizeF(10.0 * scale);
+    QGuiApplication::setFont(f);
+}
 } // namespace ink
 
 /// The QML side of it: `Ink.control`.
@@ -115,6 +130,8 @@ class AppTheme : public QObject
     QML_ELEMENT
     Q_PROPERTY(QString mode READ mode NOTIFY changed)
     Q_PROPERTY(bool dark READ dark NOTIFY changed)
+    Q_PROPERTY(bool clock24 READ clock24 NOTIFY clockChanged)
+    Q_PROPERTY(qreal textScale READ textScale NOTIFY textScaleChanged)
 
 public:
     explicit AppTheme(QObject *parent = nullptr)
@@ -127,6 +144,26 @@ public:
     }
     QString mode() const { return m_mode; }
     bool dark() const { return m_dark; }
+    bool clock24() const { return m_clock24; }
+    qreal textScale() const { return m_textScale; }
+
+    /// 17:00 instead of 5:00 PM.
+    Q_INVOKABLE void setClock24(bool on, bool save = true)
+    {
+        m_clock24 = on;
+        if (save)
+            QSettings().setValue(QStringLiteral("clock24"), on);
+        Q_EMIT clockChanged();
+    }
+    /// Of all text in the app; 1 = normal.
+    Q_INVOKABLE void setTextScale(qreal scale, bool save = true)
+    {
+        m_textScale = ink::cleanScale(scale);
+        if (save)
+            QSettings().setValue(QStringLiteral("textScale"), m_textScale);
+        ink::applyFontSize(m_textScale);
+        Q_EMIT textScaleChanged();
+    }
 
     /// "system", "dark" or "light"; `save` keeps it for the next start.
     Q_INVOKABLE void setMode(const QString &mode, bool save = true)
@@ -139,6 +176,8 @@ public:
 
 Q_SIGNALS:
     void changed();
+    void clockChanged();
+    void textScaleChanged();
 
 private Q_SLOTS:
     void onSetting(const QString &group, const QString &key, const QDBusVariant &)
@@ -159,6 +198,8 @@ private:
     }
     QString m_mode;
     bool m_dark;
+    bool m_clock24 = QSettings().value(QStringLiteral("clock24"), false).toBool();
+    qreal m_textScale = ink::savedScale();
 };
 
 /// At startup, before any window: colors, app identity, icon and font.
@@ -180,7 +221,7 @@ inline void pim_apply_ink(const QString &schemeDir)
     const QStringList families = QFontDatabase::applicationFontFamilies(id);
     if (!families.isEmpty()) {
         QFont f(families.first());
-        f.setPointSizeF(10.0);
+        f.setPointSizeF(10.0 * ink::savedScale());
         f.setHintingPreference(QFont::PreferNoHinting);
         QGuiApplication::setFont(f);
     }

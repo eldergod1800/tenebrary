@@ -68,8 +68,7 @@ Kirigami.Page {
         patch({ reminders: r.indexOf(days) >= 0 ? r.filter(x => x !== days) : r.concat([days]) })
     }
     function clock(hhmm) {
-        const p = (hhmm || "09:00").split(":")
-        return new Date(2000, 0, 1, Number(p[0]), Number(p[1])).toLocaleTimeString(Qt.locale(), Locale.ShortFormat)
+        return Ink.time(hhmm || "09:00")
     }
     function close() { if (datesPage) Qt.callLater(datesPage.open, ""); else page.Kirigami.PageStack.pop() }
 
@@ -134,7 +133,7 @@ Kirigami.Page {
             anchors { left: parent.left; right: parent.right; top: parent.top; margins: 14 }
             spacing: 2
             Caption { text: cnt.label.toUpperCase() }
-            Controls.Label { Layout.fillWidth: true; text: cnt.big; color: Ink.textStrong; font.pointSize: 18; font.weight: Font.Bold; wrapMode: Text.Wrap }
+            Controls.Label { Layout.fillWidth: true; text: cnt.big; color: Ink.textStrong; font.pointSize: Ink.pt(18); font.weight: Font.Bold; wrapMode: Text.Wrap }
             Repeater {
                 model: cnt.lines
                 delegate: Controls.Label { required property string modelData; Layout.fillWidth: true; text: modelData; color: Ink.textSecondary; wrapMode: Text.Wrap }
@@ -160,7 +159,7 @@ Kirigami.Page {
                 placeholderText: qsTr("What the date is for")
                 color: Ink.textStrong
                 placeholderTextColor: Ink.textFaint
-                font.pointSize: 16
+                font.pointSize: Ink.pt(16)
                 font.weight: Font.Bold
                 background: null
                 onEditingFinished: page.saveText()
@@ -292,7 +291,7 @@ Kirigami.Page {
                 Layout.rightMargin: 20
                 Layout.topMargin: 6
                 Layout.bottomMargin: 24
-                Layout.minimumHeight: 110
+                Layout.minimumHeight: Ink.px(110)
                 wrapMode: TextEdit.Wrap
                 textFormat: TextEdit.PlainText
                 placeholderText: qsTr("Anything worth remembering: gift ideas, how it happened, who was there…")

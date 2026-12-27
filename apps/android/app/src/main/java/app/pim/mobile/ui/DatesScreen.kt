@@ -67,6 +67,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -75,6 +76,7 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.draw.clip
+import app.pim.mobile.Display
 import app.pim.mobile.Pim
 import app.pim.mobile.io
 import app.pim.mobile.obj
@@ -146,10 +148,11 @@ private fun DateRow(d: JSONObject, onHold: () -> Unit, onClick: () -> Unit) {
     val next = d.optJSONObject("next")
     val since = d.optJSONObject("since")
     val days = (next ?: since)?.optLong("days") ?: 0
+    val big = LocalDensity.current.fontScale.coerceIn(1f, 1.7f) // room for "days to go"
     Surface(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).tapOrHold(onClick, onHold), shape = RoundedCornerShape(14.dp), color = c.surfaceContainerLow, border = BorderStroke(1.dp, c.outlineVariant)) {
         Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(
-                Modifier.width(76.dp).height(58.dp).background(tint.copy(alpha = 0.15f), RoundedCornerShape(10.dp)),
+                Modifier.width(76.dp * big).height(58.dp * big).background(tint.copy(alpha = 0.15f), RoundedCornerShape(10.dp)),
                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
             ) {
                 Text(if (days == 0L) "Today" else grouped(days), color = tint, fontWeight = FontWeight.Bold, style = if (days > 99_999) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium, maxLines = 1)
@@ -240,7 +243,7 @@ internal fun DateSheet(id: String, onDismiss: () -> Unit) {
     val rev by Pim.revision.collectAsState()
     val loaded by produceState<JSONObject?>(null, rev, id) { value = io { Pim.core.dateDetail(id) }.obj() }
     val co = rememberCoroutineScope()
-    val clock24 = DateFormat.is24HourFormat(LocalContext.current)
+    val clock24 = Display.clock24
     var title by remember(id) { mutableStateOf<String?>(null) }
     var day by remember(id) { mutableStateOf<String?>(null) }
     var about by remember(id) { mutableStateOf<String?>(null) }
@@ -331,7 +334,7 @@ internal fun DateSheet(id: String, onDismiss: () -> Unit) {
                 on.map { "$it" }.toSet(), { k -> val n = k.toInt(); patch(JSONObject().put("reminders", JSONArray(if (n in on) on - n else on + n))) }, multi = true, none = "No reminder",
             )
             val time = runCatching { LocalTime.parse(d.str("time")) }.getOrDefault(LocalTime.of(9, 0))
-            if (on.isNotEmpty()) OutlinedButton(onClick = { pickTime = true }) { Text("At ${time.format(DateTimeFormatter.ofPattern(if (clock24) "HH:mm" else "h:mm a"))}") }
+            if (on.isNotEmpty()) OutlinedButton(onClick = { pickTime = true }) { Text("At ${Display.time(time)}") }
             if (pickTime) {
                 val state = rememberTimePickerState(time.hour, time.minute, clock24)
                 AlertDialog(

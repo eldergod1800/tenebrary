@@ -38,6 +38,38 @@ QtObject {
         check(Ink.dark && Ink.surface.toString() === "#1d1f24", "back to dark: " + name)
         Ink.control.setMode(was, false)
     }
+    // the same screen with bigger text (not saved either)
+    function shotBig(name, scale) {
+        Ink.control.setTextScale(scale, false)
+        shot(name)
+        Ink.control.setTextScale(1, false)
+    }
+    // the text size is only for showing: it must not end up in the notes
+    function textSizeStaysOut(rich) {
+        const html = () => JSON.parse(backend.loadItem(noteId)).html
+        const before = html()
+        Ink.control.setTextScale(1.5, false)
+        check(Qt.application.font.pointSize === 15 && rich.textArea.font.pointSize === 15, "text size reaches the editor: " + rich.textArea.font.pointSize)
+        rich.dirty = true
+        rich.save()
+        check(html() === before, "saving with bigger text changes nothing in the note")
+        shot("03b-note-big")
+        const area = rich.textArea
+        const at = area.getText(0, area.length).indexOf("Bring")
+        area.select(at, at + 5)
+        area.copy()
+        area.cursorPosition = area.length
+        area.paste()
+        rich.dirty = true
+        rich.save()
+        check(html() !== before && html().indexOf("font-size") < 0, "nor does copying and pasting: " + (/.{60}font-size.{30}/.exec(html()) || [""])[0])
+        Ink.control.setTextScale(1, false)
+        rich.handler.setHtml(before)
+        rich.dirty = true
+        rich.save()
+        if (html() !== before) log("DIFF was " + JSON.stringify(before) + " NOW " + JSON.stringify(html()))
+        check(html() === before, "note put back")
+    }
     function memoCards(item, found) {
         for (const c of item.children || []) {
             if (c.uniformHeight !== undefined) found.push(c)
@@ -155,6 +187,7 @@ QtObject {
                 t.check(it.html.indexOf("color:#da4453") >= 0, "text color survived")
                 t.check(it.html.indexOf("<blockquote>") >= 0, "quote survived")
                 t.check(JSON.stringify(it.preview).indexOf("☐ Pack food") >= 0, "checklist preview")
+                t.textSizeStaysOut(t.findEditor(t.app.pageStack.currentItem))
                 // folders
                 const np = t.app.pageStack.get(0)
                 t.check(t.backend.addFolder("Recipes") === "Recipes", "folder created")
@@ -256,6 +289,7 @@ QtObject {
                 break
             case 13:
                 t.check(t.page().items.length === 1, "one item in trash")
+                t.check(["note", "memo", "task", "habit", "journal", "date"].every(k => !!t.page().sectionNames[k]), "every kind of item has a name in the trash")
                 t.shot("06-trash")
                 t.app.showSection("note", t.noteId)
                 break
@@ -465,7 +499,13 @@ QtObject {
                 break
             }
             case 33: {
+                const cp = t.app.pageStack.depth > 1 ? t.app.pageStack.get(1) : null
+                if (cp) {
+                    const right = cp.mapToItem(t.app.contentItem, cp.width, 0).x
+                    t.check(right <= t.app.width + 1 && cp.width > 300, "the to-do beside the calendar fits: " + Math.round(cp.width) + " wide, ends at " + Math.round(right))
+                } else t.check(false, "a to-do is open beside the calendar")
                 t.shot("14-calendar")
+                t.shotBig("14-calendar-big", 1.5)
                 t.app.pageStack.get(0).scope = "view:all"
                 const tp = t.app.pageStack.get(0)
                 t.check(tp.tasks.length === 4, "back from the calendar, the list shows its tasks: " + tp.tasks.length)
@@ -809,9 +849,20 @@ QtObject {
                 t.searchJournal("")
                 t.shot("22-journal")
                 t.shotLight("22-journal-light")
+                const has = text => t.texts(t.app.contentItem, []).indexOf(text) >= 0
+                const due = () => JSON.parse(t.backend.parseDue("jan 5 2031 5pm")).text
+                t.check(has("9:15 PM") && !has("21:15") && due().endsWith(" 5:00 PM"), "12-hour times: " + due())
+                Ink.control.setClock24(true, false)
+                t.check(has("21:15") && due().endsWith(" 17:00"), "24-hour times: " + due())
+                Ink.control.setClock24(false, false)
+                t.check(has("9:15 PM") && due().endsWith(" 5:00 PM"), "and back")
+                t.check(t.backend.parseTime("9:15 pm") === "21:15" && t.backend.parseTime("nope") === "", "typed times are read")
+                Ink.control.setTextScale(1.5, false)
                 break
             }
             case 52:
+                t.shot("22-journal-big")
+                Ink.control.setTextScale(1, false)
                 // Sync to a folder target (no server needed): setup uploads everything.
                 app.showSection("settings")
                 t.lastSync = null
@@ -825,6 +876,7 @@ QtObject {
                 t.check(info.pending === 0 && /^Sent \d+ changes/.test(info.lastMessage), "everything sent: " + info.lastMessage)
                 t.check(!t.backend.syncHasPending(), "nothing waiting after setup")
                 t.shot("23-settings-sync")
+                Ink.control.setTextScale(1.5, false)
                 t.backend.quickAddTask("Synced task", "view:inbox")
                 t.check(t.backend.syncHasPending(), "a new to-do waits to be sent")
                 t.lastSync = null
@@ -832,6 +884,7 @@ QtObject {
                 break
             }
             case 54: {
+                if (Ink.scale > 1) { t.shot("23-settings-big"); Ink.control.setTextScale(1, false) }
                 if (t.backend.syncBusy || t.lastSync === null) { if (++t.waits < 50) t.step--; break }
                 t.waits = 0
                 t.check(t.lastSync.ok && t.lastSync.message === "Sent 1 change", "second round sends just the change: " + t.lastSync.message)

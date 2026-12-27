@@ -457,7 +457,7 @@ ColumnLayout {
                 visible: linkBox.isFile
                 wrapMode: Text.Wrap
                 color: Ink.textBody
-                font: Kirigami.Theme.smallFont
+                font.pointSize: Ink.sizeSmall
                 text: !linkBox.info.here ? qsTr("This file isn't on this device yet. Sync, then try again.")
                     : linkBox.info.program ? qsTr("%1. This is a program or script, so it can only be saved.").arg(Qt.locale().formattedDataSize(linkBox.info.size))
                     : Qt.locale().formattedDataSize(linkBox.info.size)

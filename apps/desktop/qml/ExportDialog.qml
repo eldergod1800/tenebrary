@@ -73,7 +73,7 @@ Kirigami.Dialog {
                     text: modelData.hint
                     wrapMode: Text.Wrap
                     opacity: 0.7
-                    font: Kirigami.Theme.smallFont
+                    font.pointSize: Ink.sizeSmall
                 }
             }
         }
@@ -102,7 +102,7 @@ Kirigami.Dialog {
                 text: qsTr("Saved as an age file (.age): Tenebrary imports it with this password, and any age tool can open it too (for example “age -d file.zip.age > file.zip”). The password can't be recovered: without it, the backup can't be opened.")
                 wrapMode: Text.Wrap
                 opacity: 0.7
-                font: Kirigami.Theme.smallFont
+                font.pointSize: Ink.sizeSmall
             }
         }
         Kirigami.InlineMessage {

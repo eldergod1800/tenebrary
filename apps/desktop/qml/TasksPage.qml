@@ -49,9 +49,12 @@ Kirigami.Page {
     padding: 0
     readonly property bool calendarMode: scope === "view:calendar"
     // the month needs room: wider while the calendar is showing
-    Kirigami.ColumnView.minimumWidth: calendarMode ? 640 : 380
+    // … as far as the to-do open beside it leaves any
+    readonly property bool pane: currentId !== "" && window.pageStack.depth > 1
+    readonly property int monthWidth: pane ? Math.max(480, Math.min(820, window.pageStack.width - Ink.px(400))) : 820
+    Kirigami.ColumnView.minimumWidth: calendarMode ? Math.min(640, monthWidth) : 380
     Kirigami.ColumnView.maximumWidth: calendarMode ? 1100 : 600
-    Kirigami.ColumnView.preferredWidth: calendarMode ? 820 : 460
+    Kirigami.ColumnView.preferredWidth: calendarMode ? monthWidth : 460
 
     // a shopping list keeps its ticked items at the bottom until cleared
     readonly property bool shopping: scope.startsWith("list:") && isShopping(scope.slice(5))
@@ -231,6 +234,7 @@ Kirigami.Page {
             ListView {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
+                Layout.minimumHeight: Math.min(contentHeight, Ink.px(34) * 5)
                 clip: true
                 spacing: 2
                 interactive: contentHeight > height
@@ -539,8 +543,8 @@ Kirigami.Page {
             icon.color: Ink.textFaint
             icon.width: 12
             icon.height: 12
-            implicitWidth: 18
-            implicitHeight: 18
+            implicitWidth: Ink.px(18)
+            implicitHeight: Ink.px(18)
             padding: 0
             flat: true
             display: Controls.AbstractButton.IconOnly

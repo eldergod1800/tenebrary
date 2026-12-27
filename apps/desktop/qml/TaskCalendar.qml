@@ -18,7 +18,7 @@ ColumnLayout {
     signal menuRequested(var task)
 
     spacing: 0
-    readonly property int firstDay: Qt.locale().firstDayOfWeek % 7   // 0 = Sunday
+    readonly property int firstDay: Ink.firstDay
     readonly property date gridStart: {
         const d = new Date(month.getFullYear(), month.getMonth(), 1)
         d.setDate(d.getDate() - ((d.getDay() - firstDay + 7) % 7))
@@ -51,7 +51,7 @@ ColumnLayout {
         Controls.Label {
             text: cal.month.toLocaleDateString(Qt.locale(), "MMMM yyyy")
             color: Ink.textStrong
-            font.pointSize: 11.5
+            font.pointSize: Ink.pt(11.5)
             font.weight: Font.DemiBold
             Layout.preferredWidth: Kirigami.Units.gridUnit * 9
             horizontalAlignment: Text.AlignHCenter
@@ -140,7 +140,7 @@ ColumnLayout {
                             id: chip
                             required property var modelData
                             Layout.fillWidth: true
-                            implicitHeight: 20
+                            implicitHeight: Ink.px(20)
                             radius: 6
                             color: modelData.id === cal.currentId ? Ink.selectedNav
                                  : Qt.alpha(Ink.priority[modelData.priority || 0], modelData.repeat ? 0.12 : 0.22)
@@ -165,7 +165,7 @@ ColumnLayout {
                             TapHandler { acceptedButtons: Qt.RightButton; onTapped: cal.menuRequested(chip.modelData) }
                             HoverHandler { id: chipHover; cursorShape: Qt.PointingHandCursor }
                             TapHandler { onTapped: { cal.selected = cell.key; cal.openTask(chip.modelData.id) } }
-                            Controls.ToolTip.text: (chip.modelData.time ? chip.modelData.time + "  " : "") + chip.modelData.title
+                            Controls.ToolTip.text: (chip.modelData.time ? Ink.time(chip.modelData.time) + "  " : "") + chip.modelData.title
                                                    + (chip.modelData.repeat ? "\n" + qsTr("(repeats)") : "")
                             Controls.ToolTip.visible: chipHover.hovered
                             Controls.ToolTip.delay: 500

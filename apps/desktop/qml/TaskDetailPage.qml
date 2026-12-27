@@ -57,7 +57,7 @@ Kirigami.Page {
         duePicker.open()
     }
     // "Today 5:00 PM" shows as a day and a time, each in its own field.
-    readonly property string timeText: (/ (\d{1,2}:\d\d [AP]M)$/i.exec(t.dueText || "") || ["", ""])[1]
+    readonly property string timeText: t.due ? Ink.time(t.due.time) : ""
     readonly property string dayText: (t.dueText || "").slice(0, (t.dueText || "").length - (timeText ? timeText.length + 1 : 0))
     readonly property alias timePicker: timePicker
     // "HH:MM" or null. Without a day yet: today, or tomorrow if that's past.
@@ -158,7 +158,7 @@ Kirigami.Page {
             placeholderText: qsTr("What needs doing?")
             color: page.t.done ? Ink.textFaint : Ink.textStrong
             placeholderTextColor: Ink.textFaint
-            font.pointSize: 16
+            font.pointSize: Ink.pt(16)
             font.weight: Font.Bold
             font.letterSpacing: -0.3
             font.strikeout: !!page.t.done
@@ -339,7 +339,7 @@ Kirigami.Page {
                             text: modelData.label
                             hoverEnabled: true
                             implicitWidth: prioRow.implicitWidth + 14
-                            implicitHeight: 26
+                            implicitHeight: Ink.px(26)
                             onClicked: page.patch({ priority: modelData.n })
                             Accessible.checked: on
                             background: Rectangle {
@@ -387,7 +387,7 @@ Kirigami.Page {
                     enabled: !!page.t.due
                     currentIndex: page.t.reminders && page.t.reminders.length ? Math.max(0, minutes.indexOf(page.t.reminders[0])) : 0
                     onActivated: index => page.patch({ reminders: index === 0 ? [] : [minutes[index]] })
-                    Controls.ToolTip.text: page.t.due ? qsTr("All-day tasks remind at 9:00 AM.") : qsTr("Give the task a due date first.")
+                    Controls.ToolTip.text: page.t.due ? qsTr("All-day tasks remind at %1.").arg(Ink.time("09:00")) : qsTr("Give the task a due date first.")
                     Controls.ToolTip.visible: hovered
                 }
             }
@@ -592,8 +592,8 @@ Kirigami.Page {
         icon.color: Ink.textMuted
         icon.width: 15
         icon.height: 15
-        implicitWidth: 26
-        implicitHeight: 26
+        implicitWidth: Ink.px(26)
+        implicitHeight: Ink.px(26)
         padding: 0
         Controls.ToolTip.text: text
         Controls.ToolTip.visible: hovered

@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -48,9 +49,11 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import app.pim.mobile.Display
 import app.pim.mobile.Pim
 import app.pim.mobile.io
 import app.pim.mobile.obj
@@ -61,7 +64,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 private val colors = listOf("" to "Default", "red" to "Red", "orange" to "Orange", "yellow" to "Yellow", "green" to "Green", "blue" to "Blue", "purple" to "Purple")
-private val weekdays = listOf("M", "T", "W", "T", "F", "S", "S")
+/** As shown, Sunday first; the numbers are the saved ones (1 = Monday). */
+private val weekdays = listOf(7 to "S", 1 to "M", 2 to "T", 3 to "W", 4 to "T", 5 to "F", 6 to "S")
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -162,21 +166,22 @@ fun HabitSheet(id: String, onDismiss: () -> Unit) {
                 Stat("Times", "${st.optInt("total")}", Modifier.weight(1f))
             }
 
-            // History: columns are weeks (Mon–Sun), newest on the right.
+            // History: columns are weeks (Sun–Sat), newest on the right.
             Text("History", style = MaterialTheme.typography.titleSmall)
             val days = hb.optJSONArray("history")
             if (days != null) {
                 val weeks = days.length() / 7
+                val dot = (16 * LocalDensity.current.fontScale.coerceIn(1f, 1.7f)).toInt() // as tall as the letters
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        for (d in weekdays) Text(d, style = MaterialTheme.typography.labelSmall, modifier = Modifier.size(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        for ((_, d) in weekdays) Text(d, style = MaterialTheme.typography.labelSmall, modifier = Modifier.size(dot.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     Row(Modifier.horizontalScroll(rememberScrollState(Int.MAX_VALUE)), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     for (w in 0 until weeks) Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         for (r in 0 until 7) {
                             val day = days.getJSONObject(w * 7 + r)
                             val state = day.str("state")
-                            DayDot(state, color, 16, Modifier.clickable(enabled = state != "out") { pickDay = day })
+                            DayDot(state, color, dot, Modifier.clickable(enabled = state != "out") { pickDay = day })
                         }
                     }
                     }
@@ -231,7 +236,7 @@ fun HabitSheet(id: String, onDismiss: () -> Unit) {
                 "weekdays" -> {
                     val on = sched.optJSONArray("days")?.let { a -> List(a.length()) { a.optInt(it) } } ?: emptyList()
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        for (d in 1..7) {
+                        for ((d, letter) in weekdays) {
                             val sel = d in on
                             Surface(
                                 shape = CircleShape,
@@ -241,7 +246,7 @@ fun HabitSheet(id: String, onDismiss: () -> Unit) {
                                     if (next.isNotEmpty()) patch(JSONObject().put("schedule", JSONObject().put("kind", "weekdays").put("days", JSONArray(next))))
                                 },
                             ) {
-                                Text(weekdays[d - 1], Modifier.padding(top = 9.dp).fillMaxWidth(), textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                Text(letter, Modifier.fillMaxWidth().wrapContentHeight(), textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                                     color = if (sel) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
@@ -262,21 +267,21 @@ fun HabitSheet(id: String, onDismiss: () -> Unit) {
             Text("Reminders", style = MaterialTheme.typography.titleSmall)
             val times = hb.optJSONArray("reminders")?.let { a -> List(a.length()) { a.optString(it) } } ?: emptyList()
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                for (t in times) FilterChip(true, { patch(JSONObject().put("reminders", JSONArray(times - t))) }, { Text("$t  ✕") })
+                for (t in times) FilterChip(true, { patch(JSONObject().put("reminders", JSONArray(times - t))) }, { Text("${Display.time(t)}  ✕") })
                 OutlinedTextField(
-                    reminder, { reminder = it }, Modifier.width(150.dp), placeholder = { Text("08:30") }, singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
+                    reminder, { reminder = it }, Modifier.width(150.dp), placeholder = { Text(Display.time("08:30")) }, singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                     keyboardActions = KeyboardActions(onDone = {
-                        val t = reminder.trim().let { if (it.length == 4 && !it.contains(':')) it.substring(0, 2) + ":" + it.substring(2) else it }
-                        if (Regex("^\\d{1,2}:\\d{2}$").matches(t)) {
+                        val t = Pim.core.parseTime(reminder.trim().let { if (Regex("^\\d{4}$").matches(it)) it.substring(0, 2) + ":" + it.substring(2) else it })
+                        if (t.isNotEmpty()) {
                             patch(JSONObject().put("reminders", JSONArray(times + t)))
                             reminder = ""
-                        } else Pim.notices.value = "Use a 24-hour time like 08:30 or 21:15."
+                        } else Pim.notices.value = "Use a time like 8:30 AM or 21:15."
                     }),
                 )
             }
 
-            Text("Colour", style = MaterialTheme.typography.titleSmall)
+            Text("Color", style = MaterialTheme.typography.titleSmall)
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 for ((c, label) in colors) {
                     Surface(

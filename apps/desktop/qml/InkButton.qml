@@ -9,7 +9,7 @@ Controls.AbstractButton {
     id: b
     property bool accent: false
     hoverEnabled: true
-    implicitHeight: 32
+    implicitHeight: Ink.px(32)
     implicitWidth: row.implicitWidth + leftPadding + rightPadding
     leftPadding: icon.name ? 10 : 14
     rightPadding: 14

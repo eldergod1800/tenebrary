@@ -44,8 +44,8 @@ Controls.ItemDelegate {
         Item {
             Layout.alignment: Qt.AlignTop
             Layout.rightMargin: -8
-            implicitWidth: 20
-            implicitHeight: 23
+            implicitWidth: Ink.px(20)
+            implicitHeight: Ink.px(23)
             Controls.AbstractButton {
                 id: arrow
                 anchors.fill: parent
@@ -75,7 +75,7 @@ Controls.ItemDelegate {
             id: box
             Layout.alignment: Qt.AlignTop
             Layout.topMargin: 2
-            implicitWidth: 19
+            implicitWidth: Ink.px(19)
             implicitHeight: implicitWidth
             radius: width / 2
             color: row.task.done ? row.priorityColor : (hover.hovered ? Qt.alpha(row.priorityColor, 0.15) : "transparent")

@@ -19,6 +19,7 @@ import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
@@ -35,6 +36,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarResult
@@ -55,10 +57,10 @@ import kotlinx.coroutines.launch
 enum class Tab(val label: String) { Todos("To-dos"), Notes("Notes"), Memos("Memos"), Habits("Habits"), Journal("Journal"), Dates("Dates") }
 
 @Composable
-fun MainScreen() {
+fun MainScreen(startInSettings: Boolean = false) {
     var tab by rememberSaveable { mutableStateOf(Tab.Todos) }
     var editing by rememberSaveable { mutableStateOf<String?>(null) }
-    var settings by rememberSaveable { mutableStateOf(false) }
+    var settings by rememberSaveable { mutableStateOf(startInSettings) }
     var about by rememberSaveable { mutableStateOf(false) }
     var trash by rememberSaveable { mutableStateOf(false) }
     // opened from a link: what was open before it, and a to-do, habit or date
@@ -174,12 +176,14 @@ fun MainScreen() {
             }
         },
         bottomBar = {
+            // six names side by side: past a point bigger text wouldn't fit
+            val label = MaterialTheme.typography.labelMedium.let { it.copy(fontSize = it.fontSize * minOf(1f, 1.2f / LocalDensity.current.fontScale)) }
             NavigationBar {
                 for (t in Tab.entries) {
                     NavigationBarItem(
                         selected = tab == t,
                         onClick = { tab = t },
-                        label = { Text(t.label) },
+                        label = { Text(t.label, style = label, maxLines = 1, softWrap = false) },
                         icon = {
                             Icon(
                                 when (t) {
