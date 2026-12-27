@@ -40,7 +40,6 @@ import app.pim.mobile.Privacy
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
-import app.pim.mobile.BuildConfigInfo
 import app.pim.mobile.Locked
 import app.pim.mobile.Pim
 import app.pim.mobile.io
@@ -142,7 +141,7 @@ fun SettingsScreen(modifier: Modifier, onAbout: () -> Unit) {
         Card(onClick = onAbout, Modifier.fillMaxWidth()) {
             Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("About Tenebrary", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                Text(BuildConfigInfo.VERSION, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(remember { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName.orEmpty() }, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
         Text("Rich formatting, tables and pictures are edited on the desktop.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
