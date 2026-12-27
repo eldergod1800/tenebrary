@@ -50,7 +50,7 @@ import kotlinx.coroutines.launch
 import org.json.JSONObject
 
 @Composable
-fun SettingsScreen(modifier: Modifier, onAbout: () -> Unit) {
+fun SettingsScreen(modifier: Modifier, onAbout: () -> Unit, onTrash: () -> Unit) {
     val rev by Pim.revision.collectAsState()
     val busy by Pim.syncBusy.collectAsState()
     val info by produceState(JSONObject(), rev, busy) { value = io { Pim.core.syncInfo() }.obj() }
@@ -136,6 +136,12 @@ fun SettingsScreen(modifier: Modifier, onAbout: () -> Unit) {
                 ScreenshotSetting()
                 if (info.str("kind") == "server") LockedRemindersSetting()
                 OutlinedButton(onClick = { co.launch { Pim.saveDrafts(); Pim.lock() } }) { Text("Lock now") }
+            }
+        }
+        Card(onClick = onTrash, Modifier.fillMaxWidth()) {
+            Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Trash", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                Text("Restore deleted items", color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
         Card(onClick = onAbout, Modifier.fillMaxWidth()) {

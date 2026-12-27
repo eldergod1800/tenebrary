@@ -293,9 +293,8 @@ fun HabitSheet(id: String, onDismiss: () -> Unit) {
                 OutlinedButton(onClick = { patch(JSONObject().put("archived", !archived)) }) { Text(if (archived) "Unarchive" else "Archive") }
                 OutlinedButton(onClick = {
                     co.launch {
-                        io { Pim.core.deleteItem(id) }
-                        Pim.changed()
-                        Pim.notices.value = "Moved to the trash."
+                        Pim.saveDrafts()
+                        trash(hb)
                         onDismiss()
                     }
                 }) { Text("Delete", color = MaterialTheme.colorScheme.error) }

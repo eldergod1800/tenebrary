@@ -309,6 +309,13 @@ impl PimApp {
     pub fn trash_items(&self) -> String {
         self.a().trash_items()
     }
+    /// Deletes one item in the trash for good.
+    pub fn purge_item(&self, id: String) -> R<()> {
+        self.a().purge_item(&id).map_err(fail)
+    }
+    pub fn empty_trash(&self) -> R<()> {
+        self.a().empty_trash().map_err(fail)
+    }
 
     // ── sync (blocking: call off the main thread) ──
 

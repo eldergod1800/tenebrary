@@ -23,6 +23,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -69,7 +70,20 @@ fun TaskSheet(id: String, onDismiss: () -> Unit) {
         value = io { Pim.core.taskOverview() }.obj().optJSONArray("lists")?.let { a -> List(a.length()) { a.getJSONObject(it).str("name") } } ?: emptyList()
     }
     val co = rememberCoroutineScope()
+    val opener = LocalOpener.current
+    val notes by produceState("", rev, id) {
+        value = io { Pim.core.noteBlocks(id) }.obj().optJSONArray("blocks")?.toString()?.objects().orEmpty().joinToString("\n") { b ->
+            val t = b.str("text")
+            when (b.str("kind")) {
+                "bullet", "numbered" -> "• $t"
+                "check" -> (if (b.optBoolean("checked")) "☑ " else "☐ ") + t
+                "table" -> "(table)"; "image" -> "(picture)"; "file" -> "📎 $t"
+                else -> t
+            }
+        }.trim()
+    }
     var title by remember(id) { mutableStateOf<String?>(null) }
+    var tags by remember(id) { mutableStateOf<String?>(null) }
     var dueText by remember { mutableStateOf("") }
     var repeatText by remember { mutableStateOf("") }
     var subtask by remember { mutableStateOf("") }
@@ -93,8 +107,17 @@ fun TaskSheet(id: String, onDismiss: () -> Unit) {
         if (new.isNotEmpty() && new != cur.str("title")) patch(JSONObject().put("title", new))
     }
 
+    fun tagText(task: JSONObject?) = task?.optJSONArray("tags")?.let { a -> List(a.length()) { "#" + a.getString(it) } }.orEmpty().joinToString(" ")
+    // what's typed, if it's something else than what's saved
+    fun newTags(): JSONObject? {
+        val list = (tags ?: return null).split(Regex("[\\s,]+")).map { it.trimStart('#') }.filter { it.isNotEmpty() }
+        return if (list.joinToString(" ") { "#$it" } == tagText(t)) null else JSONObject().put("tags", org.json.JSONArray(list))
+    }
+    fun saveTags() { newTags()?.let { patch(it) } }
+
     DisposableEffect(id) {
         val draft: suspend () -> Unit = {
+            newTags()?.let { io { Pim.core.updateTask(id, it.toString()) }; Pim.changed() }
             val new = title?.trim().orEmpty()
             if (new.isNotEmpty() && new != t?.str("title")) {
                 io { Pim.core.updateTask(id, JSONObject().put("title", new).toString()) }
@@ -106,13 +129,13 @@ fun TaskSheet(id: String, onDismiss: () -> Unit) {
     }
 
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ModalBottomSheet(onDismissRequest = { saveTitle(); onDismiss() }, sheetState = sheet) {
+    ModalBottomSheet(onDismissRequest = { co.launch { Pim.saveDrafts(); onDismiss() } }, sheetState = sheet) {
         val task = t
         if (task == null || !task.has("id")) {
             Text("Loading…", Modifier.padding(24.dp))
             return@ModalBottomSheet
         }
-        LaunchedEffect(task.str("id")) { if (title == null) title = task.str("title") }
+        LaunchedEffect(task.str("id")) { if (title == null) title = task.str("title"); if (tags == null) tags = tagText(task) }
         Column(
             Modifier.fillMaxWidth().imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -268,6 +291,21 @@ fun TaskSheet(id: String, onDismiss: () -> Unit) {
                 setOf(task.str("list")), { patch(JSONObject().put("list", it)) }, none = task.str("list"),
             )
 
+            Text("Tags", style = MaterialTheme.typography.titleSmall)
+            OutlinedTextField(
+                tags ?: "", { tags = it }, Modifier.fillMaxWidth(), placeholder = { Text("#errands #truck") }, singleLine = true,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { saveTags() }),
+            )
+
+            Text("Notes", style = MaterialTheme.typography.titleSmall)
+            OutlinedCard(onClick = { co.launch { Pim.saveDrafts(); opener.edit(id) } }, Modifier.fillMaxWidth()) {
+                Text(
+                    notes.ifEmpty { "Add notes…" }, Modifier.padding(16.dp),
+                    color = if (notes.isEmpty()) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+                )
+            }
+
             // Subtasks
             if (task.str("parent").isEmpty()) {
                 Text("Subtasks", style = MaterialTheme.typography.titleSmall)
@@ -311,9 +349,8 @@ fun TaskSheet(id: String, onDismiss: () -> Unit) {
                 }
                 OutlinedButton(onClick = {
                     co.launch {
-                        io { Pim.core.deleteItem(id) }
-                        Pim.changed()
-                        Pim.notices.value = "Moved to the trash."
+                        Pim.saveDrafts()
+                        trash(task)
                         onDismiss()
                     }
                 }) { Text("Delete", color = MaterialTheme.colorScheme.error) }

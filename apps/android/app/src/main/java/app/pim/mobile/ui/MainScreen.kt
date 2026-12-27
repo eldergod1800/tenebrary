@@ -44,6 +44,9 @@ import app.pim.mobile.Pim
 import app.pim.mobile.io
 import app.pim.mobile.obj
 import app.pim.mobile.reason
+import app.pim.mobile.str
+import androidx.compose.runtime.key
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.produceState
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
@@ -57,6 +60,30 @@ fun MainScreen() {
     var editing by rememberSaveable { mutableStateOf<String?>(null) }
     var settings by rememberSaveable { mutableStateOf(false) }
     var about by rememberSaveable { mutableStateOf(false) }
+    var trash by rememberSaveable { mutableStateOf(false) }
+    // opened from a link: what was open before it, and a to-do, habit or date
+    var before by rememberSaveable { mutableStateOf(listOf<String>()) }
+    var peek by remember { mutableStateOf<Pair<String, String>?>(null) }
+    val co = rememberCoroutineScope()
+    val opener = remember {
+        fun edit(id: String) {
+            peek = null
+            editing?.takeIf { it != id }?.let { before = before + it }
+            editing = id
+        }
+        Opener(::edit) { id ->
+            co.launch {
+                val it = io { Pim.core.noteBlocks(id) }.obj()
+                val section = it.str("section")
+                when {
+                    section.isEmpty() -> Pim.notices.value = "That item isn't here any more."
+                    it.optBoolean("deleted") -> Pim.notices.value = "That item is in the trash."
+                    section in setOf("note", "memo", "journal") -> edit(id)
+                    else -> peek = section to id
+                }
+            }
+        }
+    }
     val snackbar = remember { SnackbarHostState() }
     val syncing by Pim.syncBusy.collectAsState()
 
@@ -105,8 +132,18 @@ fun MainScreen() {
     val tabs = rememberSaveableStateHolder()
 
     editing?.let { id ->
-        BackHandler { editing = null }
-        EditorScreen(id, onClose = { editing = null }, onSignIn = { editing = null; settings = true }, messages = { SnackbarHost(snackbar) })
+        fun back() { editing = before.lastOrNull(); before = before.dropLast(1) }
+        BackHandler { back() }
+        CompositionLocalProvider(LocalOpener provides opener) {
+            key(id) { EditorScreen(id, onClose = ::back, onSignIn = { editing = null; before = emptyList(); settings = true }, messages = { SnackbarHost(snackbar) }) }
+            peek?.let { (section, at) ->
+                when (section) {
+                    "task" -> TaskSheet(at) { peek = null }
+                    "habit" -> HabitSheet(at) { peek = null }
+                    "date" -> DateSheet(at) { peek = null }
+                }
+            }
+        }
         return
     }
     if (about) {
@@ -114,9 +151,14 @@ fun MainScreen() {
         Scaffold(snackbarHost = { SnackbarHost(snackbar) }, topBar = { BandBar("About", onBack = { about = false }) }) { pad -> AboutScreen(Modifier.padding(pad)) }
         return
     }
+    if (trash) {
+        BackHandler { trash = false }
+        Scaffold(snackbarHost = { SnackbarHost(snackbar) }, topBar = { BandBar("Trash", onBack = { trash = false }) }) { pad -> TrashScreen(Modifier.padding(pad)) }
+        return
+    }
     if (settings) {
         BackHandler { settings = false }
-        Scaffold(snackbarHost = { SnackbarHost(snackbar) }, topBar = { BandBar("Settings", onBack = { settings = false }) }) { pad -> SettingsScreen(Modifier.padding(pad), onAbout = { about = true }) }
+        Scaffold(snackbarHost = { SnackbarHost(snackbar) }, topBar = { BandBar("Settings", onBack = { settings = false }) }) { pad -> SettingsScreen(Modifier.padding(pad), onAbout = { about = true }, onTrash = { trash = true }) }
         return
     }
 
@@ -157,7 +199,7 @@ fun MainScreen() {
         },
     ) { pad ->
         val m = Modifier.focusProperties { if (!canFocus) this.canFocus = false }.padding(pad)
-        CompositionLocalProvider(LocalMove provides { moving = it }, LocalFolderColors provides folderColors) { tabs.SaveableStateProvider(tab.name) { when (tab) {
+        CompositionLocalProvider(LocalMove provides { moving = it }, LocalFolderColors provides folderColors, LocalOpener provides opener) { tabs.SaveableStateProvider(tab.name) { when (tab) {
             Tab.Todos -> TodosScreen(m)
             Tab.Notes -> NotesScreen("note", m, open = { editing = it })
             Tab.Memos -> NotesScreen("memo", m, open = { editing = it })

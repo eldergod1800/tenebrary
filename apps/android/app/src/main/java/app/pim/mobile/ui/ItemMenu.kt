@@ -73,7 +73,13 @@ class Moving(val item: JSONObject, val section: String)
 /** Opens the "Move to" sheet; the main screen has it. */
 val LocalMove = compositionLocalOf<(Moving) -> Unit> { {} }
 
-private fun nameOf(item: JSONObject): String {
+/** Moves it to the trash; the message has an Undo. */
+fun trash(item: JSONObject) {
+    val id = item.str("id")
+    Pim.undoable("Moved “${nameOf(item)}” to the trash", { Pim.core.deleteItem(id) }, { Pim.core.restoreItem(id) })
+}
+
+internal fun nameOf(item: JSONObject): String {
     val t = item.str("title").ifBlank { item.optJSONArray("preview")?.optString(0).orEmpty() }.ifBlank { "Untitled" }
     return if (t.length > 40) t.take(39) + "…" else t
 }
@@ -97,8 +103,7 @@ fun HoldMenu(item: JSONObject, section: String, onOpen: () -> Unit, modifier: Mo
             DropdownMenuItem(text = { Text("Move to…") }, leadingIcon = { Icon(Icons.AutoMirrored.Outlined.DriveFileMove, null) }, onClick = { menu = false; move(Moving(item, section)) })
             DropdownMenuItem(text = { Text("Move to trash") }, leadingIcon = { Icon(Icons.Outlined.Delete, null) }, onClick = {
                 menu = false
-                val id = item.str("id")
-                Pim.undoable("Moved “${nameOf(item)}” to the trash", { Pim.core.deleteItem(id) }, { Pim.core.restoreItem(id) })
+                trash(item)
             })
         }
     }

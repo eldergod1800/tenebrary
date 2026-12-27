@@ -24,6 +24,14 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.automirrored.outlined.OpenInNew
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.FormatIndentDecrease
@@ -109,6 +117,9 @@ private class B(
     val html: String,
     val image: String,
     val blob: String = "",
+    looks: List<Look> = emptyList(),
+    /** Split off this one with Enter: the core takes its formatting along. */
+    val from: B? = null,
 ) {
     val key = nextKey++
     var kind by mutableStateOf(kind)
@@ -116,16 +127,20 @@ private class B(
     var checked by mutableStateOf(checked)
     var level by mutableIntStateOf(level)
     var indent by mutableIntStateOf(indent)
+    var looks by mutableStateOf(looks)
     val focus = FocusRequester()
+
+    private fun saved(): Int = if (i >= 0) i else from?.saved() ?: -1
 
     fun toJson(): JSONObject = JSONObject().put("i", i).put("kind", kind).put("text", value.text)
         .put("checked", checked).put("level", level).put("indent", indent).put("blob", blob)
+        .apply { if (i < 0 && saved() >= 0) put("from", saved()) }
 
     companion object {
         var nextKey = 0L
         fun from(j: JSONObject) = B(
             j.optInt("i", -1), j.str("kind"), j.str("text"), j.optBoolean("checked"),
-            j.optInt("level", 2), j.optInt("indent", 0), j.optBoolean("editable"), j.str("html"), j.str("image"), j.str("blob"),
+            j.optInt("level", 2), j.optInt("indent", 0), j.optBoolean("editable"), j.str("html"), j.str("image"), j.str("blob"), looks(j.optJSONArray("spans")),
         )
         fun file(j: JSONObject) = B(-1, "file", j.str("name"), false, 2, 0, false, "", "", j.str("blob"))
         fun blank(kind: String = "paragraph", indent: Int = 0) = B(-1, kind, "", false, 2, indent, true, "", "")
@@ -145,6 +160,8 @@ fun EditorScreen(id: String, onClose: () -> Unit, onSignIn: () -> Unit, messages
     val co = rememberCoroutineScope()
     val memo = meta.str("section") == "memo"
     val journal = meta.str("section") == "journal"
+    val task = meta.str("section") == "task" // its notes
+    val opener = LocalOpener.current
 
     LaunchedEffect(id) {
         val j = io { Pim.core.noteBlocks(id) }.obj()
@@ -197,7 +214,7 @@ fun EditorScreen(id: String, onClose: () -> Unit, onSignIn: () -> Unit, messages
             val p = payload()
             // Nothing written (no title, no text, no picture or table): drop it
             // rather than leave a blank item behind, e.g. "Write today" then Back.
-            val blank = t.isBlank() && blocks.all { it.editable && it.value.text.isBlank() }
+            val blank = !task && t.isBlank() && blocks.all { it.editable && it.value.text.isBlank() }
             if (loaded) Pim.scope.launch {
                 val empty = blank && (!journal || runCatching {
                     val e = JSONObject(Pim.core.journalEntry(id))
@@ -282,7 +299,7 @@ fun EditorScreen(id: String, onClose: () -> Unit, onSignIn: () -> Unit, messages
                                 Icon(if (starred) Icons.Filled.Star else Icons.Outlined.StarOutline, if (starred) "Unstar" else "Star")
                             }
                         }
-                        if (!journal) {
+                        if (!journal && !task) {
                         val pinned = meta.optBoolean("pinned")
                         IconButton(onClick = { setFlag("pinned", !pinned) }) {
                             Icon(if (pinned) Icons.Filled.PushPin else Icons.Outlined.PushPin, if (pinned) "Unpin" else "Pin")
@@ -299,12 +316,10 @@ fun EditorScreen(id: String, onClose: () -> Unit, onSignIn: () -> Unit, messages
                             }
                         }
                         }
-                        IconButton(onClick = {
+                        if (!task) IconButton(onClick = {
                             co.launch {
                                 save()
-                                io { Pim.core.deleteItem(id) }
-                                Pim.changed()
-                                Pim.notices.value = "Moved to the trash."
+                                trash(io { Pim.core.noteBlocks(id) }.obj())
                                 onClose()
                             }
                         }) { Icon(Icons.Outlined.DeleteOutline, "Delete") }
@@ -316,6 +331,14 @@ fun EditorScreen(id: String, onClose: () -> Unit, onSignIn: () -> Unit, messages
         bottomBar = {
             focused?.takeIf { it.editable }?.let { b ->
                 Surface(tonalElevation = 3.dp, modifier = Modifier.windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))) {
+                    Column {
+                    val sel = b.value.selection
+                    if (sel.collapsed && b.kind != "code") linkAt(b.value.text, b.looks, sel.start)?.let { (link, text) ->
+                        TextButton(onClick = { co.launch { save(); openLink(ctx, opener, link, text) } }, Modifier.padding(horizontal = 8.dp)) {
+                            Icon(Icons.AutoMirrored.Outlined.OpenInNew, null)
+                            Text("Open ${linkLabel(link, text)}", Modifier.padding(start = 8.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
                     Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
                         fun kind(k: String) { b.kind = if (b.kind == k) "paragraph" else k; edited() }
                         IconButton(onClick = { kind("heading") }) { Icon(Icons.Filled.Title, "Heading") }
@@ -335,6 +358,7 @@ fun EditorScreen(id: String, onClose: () -> Unit, onSignIn: () -> Unit, messages
                             }
                         }) { Icon(Icons.Filled.Delete, "Delete block") }
                     }
+                    }
                 }
             }
         },
@@ -342,8 +366,16 @@ fun EditorScreen(id: String, onClose: () -> Unit, onSignIn: () -> Unit, messages
         // the toolbar's padding already includes the keyboard: don't leave room for it twice
         LazyColumn(Modifier.fillMaxSize().padding(pad).consumeWindowInsets(pad).imePadding().padding(horizontal = 20.dp), state = listState) {
             item(key = "title") {
-                BasicTextField(
-                    title, { title = it; edited() },
+                // The title is one line: Enter goes on to the text.
+                fun toText() { focusNext = blocks.firstOrNull { it.editable } }
+                if (task) Text(title, Modifier.padding(vertical = 8.dp), style = MaterialTheme.typography.headlineSmall)
+                else BasicTextField(
+                    title, { v ->
+                        val typed = v.length == title.length + 1 && v.count { it == '\n' } > title.count { it == '\n' }
+                        if (typed) toText() else { title = v.replace('\n', ' '); edited() }
+                    },
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Next),
+                    keyboardActions = KeyboardActions(onNext = { toText() }),
                     textStyle = MaterialTheme.typography.headlineSmall.copy(color = MaterialTheme.colorScheme.onSurface),
                     cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                     modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
@@ -368,12 +400,14 @@ fun EditorScreen(id: String, onClose: () -> Unit, onSignIn: () -> Unit, messages
                     TextBlock(
                         b, number,
                         onChange = { v ->
+                            b.looks = b.looks.moved(b.value.text, v.text)
                             val nl = v.text.indexOf('\n')
                             if (nl >= 0 && b.kind != "code") {
                                 // Enter: split into a new block of the same kind.
                                 b.value = TextFieldValue(v.text.substring(0, nl), TextRange(nl))
                                 val nextKind = when (b.kind) { "heading", "quote", "callout" -> "paragraph"; else -> b.kind }
-                                val nb = B.blank(nextKind, b.indent)
+                                val nb = B(-1, nextKind, "", false, 2, b.indent, true, "", "", looks = b.looks.from(nl + 1), from = b)
+                                b.looks = b.looks.filter { it.start < nl }.map { it.copy(end = it.end.coerceAtMost(nl)) }
                                 nb.value = TextFieldValue(v.text.substring(nl + 1), TextRange(0))
                                 blocks.add(k + 1, nb)
                                 focusNext = nb
@@ -443,6 +477,7 @@ private fun TextBlock(
             b.value, onChange,
             textStyle = style,
             cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+            visualTransformation = if (b.kind == "code") VisualTransformation.None else LineLook(b.looks, MaterialTheme.colorScheme.primary),
             modifier = Modifier
                 .weight(1f)
                 .padding(vertical = 4.dp)

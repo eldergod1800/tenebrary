@@ -236,7 +236,7 @@ private val ahead = listOf(0 to "On the day", 1 to "1 day before", 3 to "3 days"
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun DateSheet(id: String, onDismiss: () -> Unit) {
+internal fun DateSheet(id: String, onDismiss: () -> Unit) {
     val rev by Pim.revision.collectAsState()
     val loaded by produceState<JSONObject?>(null, rev, id) { value = io { Pim.core.dateDetail(id) }.obj() }
     val co = rememberCoroutineScope()
@@ -351,14 +351,9 @@ private fun DateSheet(id: String, onDismiss: () -> Unit) {
                 OutlinedButton(onClick = { saveTyped(); onDismiss() }) { Text("Done") }
                 OutlinedButton(onClick = {
                     co.launch {
-                        try {
-                            io { Pim.core.deleteItem(id) }
-                            Pim.changed()
-                            Pim.notices.value = "Moved to the trash."
-                            onDismiss()
-                        } catch (e: Exception) {
-                            Pim.notices.value = e.reason()
-                        }
+                        Pim.saveDrafts()
+                        trash(io { Pim.core.dateDetail(id) }.obj())
+                        onDismiss()
                     }
                 }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
             }
