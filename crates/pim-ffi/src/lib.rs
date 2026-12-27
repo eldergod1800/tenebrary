@@ -102,6 +102,10 @@ impl PimApp {
     pub fn folder_colors(&self, palette: u32) -> String {
         self.a().folder_colors(palette as usize)
     }
+    /// `name`: a main folder.
+    pub fn set_folder_color(&self, name: String, color: u32) -> R<()> {
+        self.a().set_folder_color(&name, color as usize).map_err(fail)
+    }
     pub fn set_folder(&self, id: String, path: String) -> R<()> {
         self.a().set_folder(&id, &path).map_err(fail)
     }

@@ -82,16 +82,16 @@ fun PickButton(
     }
 }
 
-/** A line in a list to choose from. `fold`: null, or whether what's under it is hidden. */
+/** A line in a list to choose from. `fold`: null, or whether what's under it is hidden. `onHold`: when it's pressed and held. */
 @Composable
 fun PickRow(
     label: String, current: Boolean, onClick: () -> Unit, icon: ImageVector? = null, tint: Color? = null, count: Int = 0, depth: Int = 0, check: Boolean = false,
-    fold: Boolean? = null, onFold: () -> Unit = {},
+    fold: Boolean? = null, onFold: () -> Unit = {}, onHold: (() -> Unit)? = null,
 ) {
     val c = MaterialTheme.colorScheme
     Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp), color = if (current) c.secondaryContainer else Color.Transparent) {
         Row(
-            Modifier.clickable(role = if (check) Role.Checkbox else Role.Button, onClick = onClick).semantics { selected = current }
+            (if (onHold != null) Modifier.tapOrHold(onClick, onHold) else Modifier.clickable(role = if (check) Role.Checkbox else Role.Button, onClick = onClick)).semantics { selected = current }
                 .heightIn(min = 52.dp).padding(start = 12.dp + 22.dp * depth.coerceAtMost(6), end = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {

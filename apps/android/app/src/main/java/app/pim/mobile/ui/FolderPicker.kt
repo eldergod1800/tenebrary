@@ -1,25 +1,34 @@
 package app.pim.mobile.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.FolderOff
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -28,15 +37,22 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.pim.mobile.Pim
 import app.pim.mobile.io
 import app.pim.mobile.objects
+import app.pim.mobile.reason
 import app.pim.mobile.str
 import kotlinx.coroutines.launch
 import org.json.JSONObject
@@ -67,6 +83,7 @@ fun FolderSheet(folders: List<JSONObject>, current: String, onPick: (String) -> 
     val totals by produceState<Pair<Int, Int>?>(null, folders) {
         value = io { Pim.core.listNotes("*", "").objects().size to Pim.core.listNotes("", "").objects().size }
     }
+    var coloring by remember { mutableStateOf<String?>(null) } // a main folder
     val keyboard = LocalSoftwareKeyboardController.current
     val focus = LocalFocusManager.current
     fun pick(path: String) {
@@ -83,6 +100,10 @@ fun FolderSheet(folders: List<JSONObject>, current: String, onPick: (String) -> 
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheet) {
         BackHandler(enabled = find.isNotEmpty()) { find = "" }
         Text("Folders", Modifier.padding(horizontal = 20.dp), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        if (folders.isNotEmpty()) Text(
+            "Press and hold a folder to change its color", Modifier.padding(start = 20.dp, end = 20.dp, top = 2.dp),
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
         if (folders.size > 8) OutlinedTextField(
             find, { find = it }, Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 10.dp),
             placeholder = { Text("Find a folder") }, leadingIcon = { Icon(Icons.Filled.Search, null) }, singleLine = true, shape = RoundedCornerShape(16.dp),
@@ -100,9 +121,50 @@ fun FolderSheet(folders: List<JSONObject>, current: String, onPick: (String) -> 
                     count = f.optInt("count"), depth = if (q.isEmpty()) f.optInt("depth") else 0,
                     fold = if (q.isEmpty() && f.optBoolean("hasChildren")) isFolded else null,
                     onFold = { folded = if (isFolded) folded - path else folded + path },
+                    onHold = { keyboard?.hide(); coloring = path.substringBefore('/') },
                 )
             }
             if (q.isNotEmpty() && shown.isEmpty()) item("nothing") { Text("No folder matches.", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
         }
     }
+    coloring?.let { ColorDialog(it, hasSubfolders = folders.any { f -> f.str("path").startsWith("$it/") }) { coloring = null } }
+}
+
+/** Picks a main folder's color; it syncs to the other devices. */
+@Composable
+private fun ColorDialog(name: String, hasSubfolders: Boolean, onDismiss: () -> Unit) {
+    val now = LocalFolderColors.current[name]?.let { it % FOLDER_COLORS }
+    val c = MaterialTheme.colorScheme
+    fun pick(i: Int) {
+        onDismiss()
+        if (i != now) Pim.scope.launch {
+            try {
+                Pim.core.setFolderColor(name, i.toUInt())
+                Pim.changed()
+            } catch (e: Exception) {
+                Pim.notices.value = e.reason()
+            }
+        }
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Color for “$name”", maxLines = 2, overflow = TextOverflow.Ellipsis) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (hasSubfolders) Text("Its subfolders get the same color.", Modifier.padding(bottom = 8.dp))
+                LocalInk.current.folders.withIndex().chunked(4).forEach { row ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                        for ((i, color) in row) Box(
+                            Modifier.size(52.dp).clip(CircleShape)
+                                .selectable(i == now, role = Role.RadioButton, onClick = { pick(i) })
+                                .semantics { contentDescription = "Color ${i + 1}" }
+                                .then(if (i == now) Modifier.border(2.dp, c.onSurface, CircleShape) else Modifier),
+                            contentAlignment = Alignment.Center,
+                        ) { Box(Modifier.size(38.dp).background(color, CircleShape)) }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
 }
