@@ -262,3 +262,79 @@ fn tidying_through_the_server() {
     assert_eq!(sync(&mut a, &ta).unwrap().sent, 0);
     assert_eq!(a.get(n.id).unwrap().title, "v21");
 }
+
+#[test]
+fn unused_pictures_leave_the_server() {
+    let (url, store, dir) = start_server();
+    let ta = HttpTarget::new(&url, "me").unwrap();
+    ta.register(&store.invite("me").unwrap(), PW).unwrap();
+    let mut a = Vault::create_with_kdf(tmp("a"), PW, KdfParams::insecure_for_tests()).unwrap();
+    connect(&mut a, &ta).unwrap();
+    let mut n = Item::new(Section::Note, "Trip");
+    let (x, y) = (a.put_blob(b"one").unwrap(), a.put_blob(b"two").unwrap());
+    let with = |pics: &[&pim_core::model::BlobRef]| RichDoc { blocks: pics.iter().map(|b| Block::Image { blob: (*b).clone(), alt: String::new(), width: None }).collect() };
+    n.body = with(&[&x, &y]);
+    a.put(&mut n).unwrap();
+    sync(&mut a, &ta).unwrap();
+    n.body = with(&[&y]);
+    a.put(&mut n).unwrap();
+    sync(&mut a, &ta).unwrap();
+    let count = || (ta.blobs().unwrap().unwrap().len(), store.accounts().unwrap()[0].blobs, blob_files(&dir).len());
+    let clean = || pim_sync::clean(&a, &ta, pim_core::Hlc::now_millis(), 0).unwrap().unwrap();
+    let age = || {
+        let db = rusqlite::Connection::open(dir.join("pim-server.db")).unwrap();
+        db.execute("UPDATE blobs SET used_ms = used_ms - 86401000", []).unwrap();
+    };
+    assert_eq!((clean().removed, count()), (0, (2, 2, 2)), "used today: the server keeps it");
+    age();
+    assert!(ta.has_blob(&a.blob_remote_name(&x)).unwrap());
+    assert_eq!((clean().removed, count()), (0, (2, 2, 2)), "asked for just now");
+    age();
+    assert_eq!((clean().removed, count()), (1, (1, 1, 1)));
+    assert!(!ta.has_blob(&a.blob_remote_name(&x)).unwrap());
+    assert_eq!(ta.get_blob(&a.blob_remote_name(&x)).unwrap(), None);
+
+    // Needs a sign-in and the current key; names are checked; other accounts
+    // have their own.
+    let name = a.blob_remote_name(&y);
+    age();
+    let id = store.session(&ta.token().unwrap()).unwrap().unwrap();
+    assert_eq!(store.remove_blobs(id, std::slice::from_ref(&name), 7, u64::MAX >> 1).unwrap(), None, "for another key");
+    let stranger = HttpTarget::with_token(&url, "me", &"0".repeat(64)).unwrap();
+    assert!(stranger.blobs().is_err() && stranger.remove_blobs(std::slice::from_ref(&name)).is_err());
+    assert!(ta.remove_blobs(&["../../pim-server.db".into()]).is_err());
+    let other = HttpTarget::new(&url, "other").unwrap();
+    other.register(&store.invite("other").unwrap(), PW).unwrap();
+    assert_eq!((other.blobs().unwrap().unwrap().len(), other.remove_blobs(&[name]).unwrap()), (0, 0));
+    assert_eq!(count(), (1, 1, 1));
+
+    // Used again, and a file lost on the server's disk: both come back.
+    n.body = with(&[&x, &y]);
+    a.put(&mut n).unwrap();
+    assert_eq!(sync(&mut a, &ta).unwrap().blobs_up, 1);
+    std::fs::remove_file(&blob_files(&dir)[0]).unwrap();
+    assert_eq!(pim_sync::clean(&a, &ta, pim_core::Hlc::now_millis(), 0).unwrap().unwrap().put_back, 1);
+    assert_eq!(count(), (2, 2, 2));
+}
+
+/// A server's data from before attachments could be removed.
+#[test]
+fn an_older_servers_pictures_count_as_just_used() {
+    let dir = tmp("old-server");
+    std::fs::create_dir_all(&dir).unwrap();
+    let db = rusqlite::Connection::open(dir.join("pim-server.db")).unwrap();
+    db.execute_batch("CREATE TABLE accounts (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, kdf TEXT NOT NULL, verifier BLOB NOT NULL, created_ms INTEGER NOT NULL, last_seen_ms INTEGER NOT NULL DEFAULT 0);
+        CREATE TABLE blobs (account INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, name TEXT NOT NULL, size INTEGER NOT NULL, PRIMARY KEY (account, name));
+        INSERT INTO accounts VALUES (1, 'me', '{}', x'00', 0, 0); INSERT INTO blobs VALUES (1, '0123456789abcdef', 3);").unwrap();
+    drop(db);
+    let path = dir.join("blobs/1/01/0123456789abcdef");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, b"old").unwrap();
+    for _ in 0..2 {
+        let s = pim_server::db::Store::open(&dir).unwrap();
+        let name = "0123456789abcdef".to_string();
+        assert_eq!(s.blobs(1).unwrap(), std::slice::from_ref(&name));
+        assert_eq!(s.remove_blobs(1, &[name], 0, pim_server::db::now_ms() - 3_600_000).unwrap(), Some(0));
+        assert_eq!(s.get_blob(1, "0123456789abcdef").unwrap().unwrap(), b"old");
+    }
+}

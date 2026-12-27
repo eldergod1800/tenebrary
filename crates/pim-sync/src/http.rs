@@ -356,6 +356,29 @@ impl Target for HttpTarget {
         self.get_bytes(&format!("/v1/blobs/{name}"))
     }
 
+    fn blobs(&self) -> Result<Option<Vec<String>>> {
+        // An older server knows no such request.
+        let Some(bytes) = self.get_bytes("/v1/blobs")? else { return Ok(None) };
+        serde_json::from_slice(&bytes).map(Some).map_err(|e| Error::Target(format!("bad attachment list: {e}")))
+    }
+
+    fn remove_blobs(&self, names: &[String]) -> Result<usize> {
+        let mut n = 0;
+        for part in names.chunks(1000) {
+            let mut res = self
+                .agent
+                .post(&self.url("/v1/blobs/remove"))
+                .header("Authorization", &self.bearer()?)
+                .header(EPOCH, &self.epoch())
+                .send_json(json!({ "names": part }))
+                .map_err(net)?;
+            self.expect_ok(&mut res)?;
+            let v: serde_json::Value = res.body_mut().read_json().map_err(net)?;
+            n += v["removed"].as_u64().unwrap_or(0) as usize;
+        }
+        Ok(n)
+    }
+
     fn put_plan(&self, bytes: &[u8]) -> Result<bool> {
         let mut res = self
             .agent

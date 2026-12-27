@@ -301,7 +301,15 @@ Metadata hardening (later): pad blob sizes to buckets; batch uploads.
   one did. The last record always stays, a record that can't be read stays, and
   numbers aren't used again. So a log holds about one record per item its
   device ever changed. In a folder target, `removed` lists the removed numbers,
-  as any other gap means "still on its way". Attachments aren't removed yet.
+  as any other gap means "still on its way".
+- **Unused attachments** (since 0.2.25): the target can't tell which are still used, so once a day, after
+  a full round, each device compares what is there with its own items (the trash
+  included). One it has seen unused for 30 days is removed. Nothing is removed
+  while any record can't be read, and the target itself keeps whatever was put
+  there or asked for in the last day. Before sending a record, a device checks
+  that its attachments are there, and it puts back any that its items use and
+  the target lacks. Local copies stay. Older servers can't list attachments:
+  nothing is removed there.
 
 ### Web clips
 

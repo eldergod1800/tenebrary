@@ -12,7 +12,9 @@
 //! GET  /v1/log/{device}?after=N&limit=M {records: [{seq, data (base64)}], more?: true (cut short by size)}
 //! PUT  /v1/log/{device}/{seq}           201, or 409 if the number is taken
 //! POST /v1/log/{device}/remove          {seqs: [N, …]}, never the last one
+//! GET  /v1/blobs                        ["<name>", …]
 //! HEAD|GET|PUT /v1/blobs/{name}
+//! POST /v1/blobs/remove                 {names: […]} → {removed: N}, not those used in the last day
 //! PUT  /v1/reminders                    the sealed reminder plan (replaced)
 //! POST /v1/reminders/token              → {token}, a plan token: good only for
 //! GET  /v1/reminders                    … fetching the plan, and
@@ -30,7 +32,7 @@ use serde::Deserialize;
 use serde_json::json;
 use uuid::Uuid;
 
-use crate::db::{valid_blob_name, valid_name, DbError, Rekey, Store};
+use crate::db::{now_ms, valid_blob_name, valid_name, DbError, Rekey, Store};
 
 const MAX_BODY: usize = 64 << 20;
 const MAX_RECORD: usize = 16 << 20;
@@ -38,6 +40,8 @@ const MAX_RECORD: usize = 16 << 20;
 const MAX_PAGE: usize = 32 << 20;
 const MAX_HEADER: usize = 1 << 20;
 const MAX_PLAN: usize = 256 << 10;
+/// An attachment used within this time isn't removed.
+const BLOB_FRESH_MS: u64 = 86_400_000;
 
 pub fn router(store: Store) -> Router {
     Router::new()
@@ -57,6 +61,8 @@ pub fn router(store: Store) -> Router {
         .route("/v1/log/{device}", get(read_log))
         .route("/v1/log/{device}/{seq}", put(append))
         .route("/v1/log/{device}/remove", post(remove_records))
+        .route("/v1/blobs", get(blobs))
+        .route("/v1/blobs/remove", post(remove_blobs))
         .route("/v1/blobs/{name}", get(get_blob).head(head_blob).put(put_blob))
         .layer(DefaultBodyLimit::max(MAX_BODY))
         .with_state(store)
@@ -405,6 +411,25 @@ async fn put_blob(State(s): State<Store>, Current(a, _): Current, Path(name): Pa
     }
     s.put_blob(a.id, blob_name(&name)?, &body)?;
     Ok(StatusCode::CREATED)
+}
+
+async fn blobs(State(s): State<Store>, Current(a, _): Current) -> ApiResult<Json<Vec<String>>> {
+    Ok(Json(s.blobs(a.id)?))
+}
+
+#[derive(Deserialize)]
+struct RemoveBlobsBody {
+    names: Vec<String>,
+}
+
+async fn remove_blobs(State(s): State<Store>, Current(a, epoch): Current, Json(b): Json<RemoveBlobsBody>) -> ApiResult<Json<serde_json::Value>> {
+    for n in &b.names {
+        blob_name(n)?;
+    }
+    match s.remove_blobs(a.id, &b.names, epoch, now_ms().saturating_sub(BLOB_FRESH_MS))? {
+        Some(n) => Ok(Json(json!({ "removed": n }))),
+        None => Err(password_changed()),
+    }
 }
 
 #[cfg(test)]

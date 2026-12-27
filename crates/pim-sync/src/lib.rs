@@ -7,7 +7,8 @@
 //!                        so a new device can sign in with the password
 //! log/<device>/<seq>     each device's records, numbered 1, 2, …; the device
 //!                        itself removes superfluous ones (see [`tidy`])
-//! blobs/<name>           attachments, named by a keyed hash
+//! blobs/<name>           attachments, named by a keyed hash; removed a while
+//!                        after the last use (see [`clean`])
 //! ```
 //!
 //! One [`sync`] round: fetch the header (take a newer one that is genuine),
@@ -18,20 +19,21 @@
 mod folder;
 #[cfg(feature = "http")]
 mod http;
+mod leftover;
 mod tidy;
 
 pub use folder::FolderTarget;
 #[cfg(feature = "http")]
 pub use http::HttpTarget;
+pub use leftover::{clean, Cleaned, FRESH};
 pub use tidy::tidy;
 
-use pim_core::model::BlobRef;
 use pim_core::rotate::Rotation;
 use pim_core::store::{HeaderCheck, Vault};
 use pim_core::sync::{Envelope, Record, Version};
 use pim_core::Hlc;
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use uuid::Uuid;
 
 #[derive(Debug, thiserror::Error)]
@@ -84,9 +86,20 @@ pub trait Target {
     fn remove_records(&self, _device: Uuid, _seqs: &[u64]) -> Result<bool> {
         Ok(false)
     }
+    /// Whether it's there. Asking counts as using it: [`Target::remove_blobs`]
+    /// leaves it alone for a day ([`FRESH`]).
     fn has_blob(&self, name: &str) -> Result<bool>;
+    /// Does nothing if it's there already, but counts as using it, too.
     fn put_blob(&self, name: &str, bytes: &[u8]) -> Result<()>;
     fn get_blob(&self, name: &str) -> Result<Option<Vec<u8>>>;
+    /// The names of all attachments. `None`: can't tell (an older server).
+    fn blobs(&self) -> Result<Option<Vec<String>>> {
+        Ok(None)
+    }
+    /// Removes attachments, except those used in the last day. How many went.
+    fn remove_blobs(&self, _names: &[String]) -> Result<usize> {
+        Ok(0)
+    }
     /// Which of the vault's master keys this device uses. A target refuses
     /// (or hides) records of any other.
     fn set_epoch(&self, _epoch: u32) {}
@@ -146,6 +159,8 @@ pub struct Report {
     pub unreadable: usize,
     /// Superfluous records of this device removed from the target.
     pub tidied: usize,
+    /// Attachments nothing used any more, removed from the target.
+    pub blobs_removed: usize,
     /// How far this device has read each device's log, its own included.
     pub seen: Seen,
 }
@@ -274,7 +289,6 @@ fn recheck_blobs(vault: &Vault, target: &dyn Target, report: &mut Report) -> Res
             target.put_blob(&name, &vault.blob_sealed(&b)?)?;
             report.blobs_up += 1;
         }
-        vault.mark_blob_uploaded(&b)?;
     }
     Ok(vault.set_blobs_recheck(false)?)
 }
@@ -316,6 +330,7 @@ pub fn sync(vault: &mut Vault, target: &dyn Target) -> Result<Report> {
         vault.header_uploaded()?;
     }
     report.tidied = tidy::if_due(vault, target);
+    leftover::if_due(vault, target, &mut report);
     Ok(report)
 }
 
@@ -424,19 +439,10 @@ fn pull(vault: &mut Vault, target: &dyn Target, report: &mut Report) -> Result<(
 
     // Oldest first across all logs: versions then mostly build on each
     // other, which gives merges a common base.
-    let mut wanted: Vec<BlobRef> = state_json(vault, target, "blobs-wanted")?;
     while let Some(log) = logs.iter_mut().filter(|l| !l.is_empty()).min_by_key(|l| written(&l[0].record)) {
         let Some(mut env) = log.pop_front() else { break };
-        match &mut env.record {
-            Record::Item { item, .. } => {
-                for b in Vault::blobs_of(item) {
-                    if !vault.has_blob(&b) && !wanted.contains(&b) {
-                        wanted.push(b);
-                    }
-                }
-            }
-            Record::Purge { id, version: v @ None } => *v = Some(Version::floor(old.get(id).copied().unwrap_or_default())),
-            _ => {}
+        if let Record::Purge { id, version: v @ None } = &mut env.record {
+            *v = Some(Version::floor(old.get(id).copied().unwrap_or_default()));
         }
         let applied = vault.apply_remote(env)?;
         report.received += 1;
@@ -445,37 +451,32 @@ fn pull(vault: &mut Vault, target: &dyn Target, report: &mut Report) -> Result<(
     }
 
     // Only now: if this round is cut short, the next one reads them again.
-    set_state_json(vault, target, "blobs-wanted", &wanted)?;
     set_state_json(vault, target, "unread", &unread)?;
     for (device, cursor) in cursors {
         set_state_u64(vault, target, &format!("cursor/{device}"), cursor)?;
         report.seen.insert(device, cursor);
     }
     report.unreadable = unread.records.len();
-    fetch_blobs(vault, target, wanted, report)
+    fetch_blobs(vault, target, report)
 }
 
 /// Fetches attachments. Those the target doesn't have (or has damaged)
-/// stay wanted for the next round.
-fn fetch_blobs(vault: &mut Vault, target: &dyn Target, wanted: Vec<BlobRef>, report: &mut Report) -> Result<()> {
-    if wanted.is_empty() {
-        return Ok(());
-    }
-    let mut missing = Vec::new();
-    for b in wanted {
-        if vault.has_blob(&b) || !vault.uses_blob(&b)? {
+/// are tried again next round. Whatever the items here use and this device lacks, looked up anew each
+/// round: a list of what is still missing could get lost.
+fn fetch_blobs(vault: &mut Vault, target: &dyn Target, report: &mut Report) -> Result<()> {
+    report.blobs_missing = 0;
+    for b in vault.referenced_blobs()? {
+        if vault.has_blob(&b) {
             continue;
         }
         let got = target.get_blob(&vault.blob_remote_name(&b))?;
         if got.is_some_and(|bytes| vault.put_sealed_blob(&b, &bytes).is_ok()) {
-            vault.mark_blob_uploaded(&b)?;
             report.blobs_down += 1;
         } else {
-            missing.push(b);
+            report.blobs_missing += 1;
         }
     }
-    report.blobs_missing = missing.len();
-    set_state_json(vault, target, "blobs-wanted", &missing)
+    Ok(())
 }
 
 /// Remembered before a record is sent: if the answer gets lost, the next
@@ -514,16 +515,19 @@ fn push(vault: &mut Vault, target: &dyn Target, report: &mut Report) -> Result<b
         part_ways(vault, target, seq)?;
         return Ok(false);
     }
+    // Asked every round, even for one this device sent before: it may have
+    // been unused for a while, and removed.
+    let mut there: HashSet<String> = HashSet::new();
     for record in &vault.sync_pending()? {
         if let Record::Item { item, .. } = record {
             for b in Vault::blobs_of(item) {
-                if vault.has_blob(&b) && !vault.blob_uploaded(&b)? {
-                    let name = vault.blob_remote_name(&b);
+                let name = vault.blob_remote_name(&b);
+                if vault.has_blob(&b) && !there.contains(&name) {
                     if !target.has_blob(&name)? {
                         target.put_blob(&name, &vault.blob_sealed(&b)?)?;
                         report.blobs_up += 1;
                     }
-                    vault.mark_blob_uploaded(&b)?;
+                    there.insert(name);
                 }
             }
         }

@@ -1,6 +1,7 @@
+use super::leftover::WAIT;
 use super::*;
 use pim_core::crypto::KdfParams;
-use pim_core::model::{Block, Item, RichDoc, Section, Span};
+use pim_core::model::{BlobRef, Block, Item, RichDoc, Section, Span};
 use std::path::PathBuf;
 
 fn tmp(name: &str) -> PathBuf {
@@ -239,6 +240,14 @@ impl Target for Cut<'_> {
     fn get_blob(&self, n: &str) -> Result<Option<Vec<u8>>> {
         self.step()?;
         self.inner.get_blob(n)
+    }
+    fn blobs(&self) -> Result<Option<Vec<String>>> {
+        self.step()?;
+        self.inner.blobs()
+    }
+    fn remove_blobs(&self, n: &[String]) -> Result<usize> {
+        self.step()?;
+        self.inner.remove_blobs(n)
     }
     fn start_rekey(&self) -> Result<()> {
         self.step()?;
@@ -734,6 +743,16 @@ fn random_run(seed: u64) {
                 d.add_task_list(&format!("list {step}")).unwrap();
             }
             6 if rnd(4) == 0 => d.purge(id).unwrap(),
+            // Few pictures, so removed ones get used again.
+            6 | 9 if d.get(id).is_ok() => {
+                let mut i = d.get(id).unwrap();
+                let pic = d.put_blob(format!("picture {}", rnd(4)).as_bytes()).unwrap();
+                i.body.blocks.retain(|b| !matches!(b, Block::Image { .. }));
+                if rnd(3) > 0 {
+                    i.body.blocks.push(Block::Image { blob: pic, alt: String::new(), width: None });
+                }
+                d.put(&mut i).unwrap();
+            }
             7 => {
                 let _ = round(d, &Lossy(&target, true.into()), &pw);
             }
@@ -757,11 +776,29 @@ fn random_run(seed: u64) {
         if rnd(3) == 0 {
             tidy(&devs[rnd(devs.len())], &target).unwrap();
         }
+        // Without any of the waiting, and by a device that isn't up to date.
+        if rnd(3) == 0 {
+            age_blobs(&target);
+            clean(&devs[rnd(devs.len())], &target, Hlc::now_millis(), 0).unwrap();
+        }
     }
     for _ in 0..4 {
         for d in &mut devs {
             assert_eq!(round(d, &target, &pw).unwrap().unreadable, 0, "seed {seed}");
+            clean(d, &target, Hlc::now_millis(), WAIT).unwrap();
         }
+    }
+    // Every picture in use is everywhere, and no other is on the target.
+    age_blobs(&target);
+    clean(&devs[0], &target, Hlc::now_millis(), 0).unwrap();
+    for d in &devs {
+        let used = d.referenced_blobs().unwrap();
+        assert!(used.iter().all(|b| d.get_blob(b).is_ok()), "seed {seed}: a picture is missing");
+        let mut names: Vec<_> = used.iter().map(|b| d.blob_remote_name(b)).collect();
+        let mut there = target.blobs().unwrap().unwrap();
+        names.sort();
+        there.sort();
+        assert_eq!(names, there, "seed {seed}");
     }
     for d in &mut devs {
         assert_eq!(sync(d, &target).unwrap().sent, 0, "seed {seed}: settled");
@@ -788,6 +825,166 @@ fn random_run(seed: u64) {
     sync(&mut d, &target).unwrap();
     same(&contents(&d), &first);
     assert_eq!(d.task_lists().unwrap(), lists, "seed {seed}");
+}
+
+/// As if nobody had put there or asked for any attachment lately.
+fn age_blobs(t: &FolderTarget) {
+    let old = std::time::SystemTime::now() - std::time::Duration::from_millis(FRESH + 1000);
+    for name in t.blobs().unwrap().unwrap() {
+        let f = std::fs::File::options().append(true).open(t.blob_file(&name)).unwrap();
+        f.set_modified(old).unwrap();
+    }
+}
+
+fn with_picture(v: &mut Vault, title: &str, data: &[u8]) -> (Uuid, BlobRef) {
+    let mut n = Item::new(Section::Note, title);
+    let pic = v.put_blob(data).unwrap();
+    n.body = RichDoc { blocks: vec![Block::Image { blob: pic.clone(), alt: String::new(), width: None }] };
+    v.put(&mut n).unwrap();
+    (n.id, pic)
+}
+
+#[test]
+fn pictures_nobody_uses_go_after_a_month() {
+    let target = FolderTarget::new(tmp("target")).unwrap();
+    let mut a = first_device(&target);
+    let (dropped, x) = with_picture(&mut a, "Dropped", b"x");
+    let (trashed, y) = with_picture(&mut a, "In the trash", b"y");
+    let (purged, z) = with_picture(&mut a, "Gone for good", b"z");
+    sync(&mut a, &target).unwrap();
+    let mut b = join_device(&target);
+    sync(&mut b, &target).unwrap();
+    let before = b.get(dropped).unwrap();
+
+    edit(&mut a, dropped, "no picture now");
+    a.delete(trashed).unwrap();
+    a.delete(purged).unwrap();
+    a.purge(purged).unwrap();
+    sync(&mut a, &target).unwrap();
+    let there = |b: &BlobRef| target.blobs().unwrap().unwrap().contains(&a.blob_remote_name(b));
+    assert!(there(&x) && there(&y) && there(&z));
+
+    // Looks once a day from day `from` up to `to`; how many it removed.
+    let t0 = Hlc::now_millis();
+    let look = |v: &Vault, from: u64, to: u64| (from..=to).map(|d| clean(v, &target, t0 + d * 86_400_000, WAIT).unwrap().unwrap().removed).sum::<usize>();
+    age_blobs(&target);
+    assert_eq!(look(&a, 0, 29), 0, "not yet");
+    // One that was asked for a moment ago stays, even when it's due.
+    assert!(target.has_blob(&a.blob_remote_name(&z)).unwrap());
+    assert_eq!(look(&a, 30, 30), 1);
+    assert!(!there(&x) && there(&z));
+    age_blobs(&target);
+    assert_eq!(look(&a, 31, 31), 1);
+    assert!(there(&y) && !there(&z), "the trash still needs its pictures");
+
+    // B, which sent or fetched it long ago, uses the old version again.
+    sync(&mut b, &target).unwrap();
+    let mut n = b.get(dropped).unwrap();
+    n.body = before.body;
+    b.put(&mut n).unwrap();
+    assert_eq!(sync(&mut b, &target).unwrap().blobs_up, 1);
+    let mut c = join_device(&target);
+    assert_eq!(sync(&mut c, &target).unwrap().blobs_missing, 0);
+    assert_eq!(c.get_blob(&x).unwrap(), b"x");
+
+    // Unused again for 20 days, used, and unused: the wait starts over.
+    let change = |a: &mut Vault, pic: bool| {
+        let mut n = a.get(dropped).unwrap();
+        n.body = para("no picture");
+        if pic {
+            n.body.blocks.push(Block::Image { blob: x.clone(), alt: String::new(), width: None });
+        }
+        a.put(&mut n).unwrap();
+        clean(a, &target, 0, WAIT).unwrap(); // (its clock may be anywhere)
+    };
+    let look = |v: &Vault, days: u64| (0..days).map(|d| clean(v, &target, t0 + d * 86_400_000, WAIT).unwrap().unwrap().removed).sum::<usize>();
+    sync(&mut a, &target).unwrap();
+    change(&mut a, false);
+    age_blobs(&target);
+    assert_eq!(look(&a, 20), 0);
+    change(&mut a, true);
+    change(&mut a, false);
+    assert_eq!(look(&a, 28), 0);
+    // A clock that jumps by years, or a long absence, counts as two days.
+    assert_eq!(clean(&a, &target, t0 * 2, WAIT).unwrap().unwrap().removed, 1);
+}
+
+/// Changing the password starts the bookkeeping over; what's still to be
+/// downloaded isn't forgotten.
+#[test]
+fn a_picture_that_comes_late_survives_a_new_password() {
+    let target = FolderTarget::new(tmp("target")).unwrap();
+    let mut a = first_device(&target);
+    let (_, x) = with_picture(&mut a, "Note", b"x");
+    sync(&mut a, &target).unwrap();
+    let file = target.blob_file(&a.blob_remote_name(&x));
+    std::fs::remove_file(&file).unwrap();
+    let mut b = join_device(&target);
+    assert_eq!(sync(&mut b, &target).unwrap().blobs_missing, 1);
+    new_password(&mut b, &target, "another-password").unwrap().apply(&mut b).unwrap();
+    assert_eq!(sync(&mut b, &target).unwrap().blobs_missing, 1);
+    receive(&a, &target, "another-password").unwrap().unwrap().apply(&mut a).unwrap();
+    assert_eq!(sync(&mut a, &target).unwrap().blobs_up, 1);
+    assert_eq!(sync(&mut b, &target).unwrap().blobs_down, 1);
+    assert_eq!(b.get_blob(&x).unwrap(), b"x");
+}
+
+#[test]
+fn a_wrong_clock_does_not_use_up_the_wait() {
+    let target = FolderTarget::new(tmp("target")).unwrap();
+    let mut a = first_device(&target);
+    let (id, _) = with_picture(&mut a, "Note", b"x");
+    sync(&mut a, &target).unwrap();
+    edit(&mut a, id, "no picture");
+    age_blobs(&target);
+    let now = Hlc::now_millis();
+    for t in [now, 0, now, now * 3, 5, now * 2, now] {
+        assert_eq!(clean(&a, &target, t, WAIT).unwrap().unwrap().removed, 0);
+    }
+}
+
+#[test]
+fn a_picture_missing_from_the_target_is_put_back() {
+    let target = FolderTarget::new(tmp("target")).unwrap();
+    let mut a = first_device(&target);
+    let (_, x) = with_picture(&mut a, "Note", b"x");
+    sync(&mut a, &target).unwrap();
+    std::fs::remove_file(target.blob_file(&a.blob_remote_name(&x))).unwrap();
+    // The first round looked already; the next look is a day away.
+    assert_eq!(sync(&mut a, &target).unwrap().blobs_up, 0);
+    a.set_sync_state(&key(&target, "attachments"), "{\"looked\":0,\"tried\":0,\"leftover\":{}}").unwrap();
+    assert_eq!(sync(&mut a, &target).unwrap().blobs_up, 1);
+    let mut b = join_device(&target);
+    sync(&mut b, &target).unwrap();
+    assert_eq!(b.get_blob(&x).unwrap(), b"x");
+}
+
+#[test]
+fn no_picture_goes_while_something_cannot_be_read() {
+    let target = FolderTarget::new(tmp("target")).unwrap();
+    let mut a = first_device(&target);
+    let (id, x) = with_picture(&mut a, "Note", b"x");
+    sync(&mut a, &target).unwrap();
+    edit(&mut a, id, "no picture");
+    sync(&mut a, &target).unwrap();
+    // Unused for long enough, as far as this device noted.
+    age_blobs(&target);
+    let long_ago = format!("{{\"looked\":0,\"tried\":0,\"leftover\":{{\"{}\":{WAIT}}}}}", a.blob_remote_name(&x));
+    let due = || a.set_sync_state(&key(&target, "attachments"), &long_ago).unwrap();
+    for mut r in [Report { unreadable: 1, ..Default::default() }, Report { header_rejected: true, ..Default::default() }] {
+        due();
+        leftover::if_due(&a, &target, &mut r);
+        assert_eq!(r.blobs_removed, 0);
+    }
+    // Cut off at any point: an error stays inside, and it's still there or gone.
+    leftover::if_due(&a, &Cut { inner: &target, left: 1.into(), lose_answer: false }, &mut Report::default());
+    assert_eq!(target.blobs().unwrap().unwrap().len(), 1);
+    // An older server can't list them.
+    due();
+    assert_eq!(clean(&a, &Lossy(&target, false.into()), Hlc::now_millis(), 0).unwrap(), None);
+    let mut r = Report::default();
+    leftover::if_due(&a, &target, &mut r);
+    assert_eq!((r.blobs_removed, target.blobs().unwrap().unwrap().len()), (1, 0));
 }
 
 fn log_len(t: &FolderTarget, v: &Vault) -> usize {

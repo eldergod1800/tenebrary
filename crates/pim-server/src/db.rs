@@ -81,6 +81,7 @@ CREATE TABLE IF NOT EXISTS blobs (
     account INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
     name    TEXT NOT NULL,
     size    INTEGER NOT NULL,
+    used_ms INTEGER NOT NULL DEFAULT 0, -- last put there or asked for
     PRIMARY KEY (account, name)
 );
 -- The sealed reminder plan (replaced, not logged), and the tokens a locked
@@ -166,6 +167,11 @@ impl Store {
         let db = Connection::open(dir.join("pim-server.db"))?;
         db.execute_batch("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;")?;
         db.execute_batch(SCHEMA)?;
+        // A database from before 0.2.25. When its attachments were last asked
+        // for isn't known: now, to be safe.
+        if db.query_row("SELECT 1 FROM pragma_table_info('blobs') WHERE name = 'used_ms'", [], |_| Ok(())).optional()?.is_none() {
+            db.execute_batch(&format!("BEGIN; ALTER TABLE blobs ADD COLUMN used_ms INTEGER NOT NULL DEFAULT 0; UPDATE blobs SET used_ms = {}; COMMIT;", now_ms()))?;
+        }
         let secret: Option<Vec<u8>> = db.query_row("SELECT value FROM meta WHERE key = 'secret'", [], |r| r.get(0)).optional()?;
         let secret: [u8; 32] = match secret.and_then(|s| s.try_into().ok()) {
             Some(s) => s,
@@ -570,12 +576,17 @@ impl Store {
         self.dir.join("blobs").join(account.to_string()).join(&name[..2]).join(name)
     }
 
+    /// Also notes that it was asked for: see [`Store::remove_blobs`].
     pub fn has_blob(&self, account: i64, name: &str) -> DbResult<bool> {
-        Ok(self
-            .conn()
-            .query_row("SELECT 1 FROM blobs WHERE account = ?1 AND name = ?2", params![account, name], |_| Ok(()))
-            .optional()?
-            .is_some())
+        self.touch_blob(&self.conn(), account, name)
+    }
+
+    /// `false`: there's no such attachment, or its file is gone.
+    fn touch_blob(&self, c: &Connection, account: i64, name: &str) -> DbResult<bool> {
+        if !self.blob_path(account, name).exists() {
+            return Ok(false);
+        }
+        Ok(c.execute("UPDATE blobs SET used_ms = ?3 WHERE account = ?1 AND name = ?2", params![account, name, now_ms() as i64])? == 1)
     }
 
     pub fn put_blob(&self, account: i64, name: &str, data: &[u8]) -> DbResult<()> {
@@ -587,12 +598,45 @@ impl Store {
         std::fs::create_dir_all(dir)?;
         let tmp = dir.join(format!(".tmp-{}", Uuid::now_v7()));
         std::fs::write(&tmp, data)?;
+        // File and entry together, so a removal comes before or after both.
+        let c = self.conn();
         std::fs::rename(&tmp, &path)?;
-        self.conn().execute(
-            "INSERT OR IGNORE INTO blobs (account, name, size) VALUES (?1, ?2, ?3)",
-            params![account, name, data.len() as i64],
+        c.execute(
+            "INSERT INTO blobs (account, name, size, used_ms) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(account, name) DO UPDATE SET size = excluded.size, used_ms = excluded.used_ms",
+            params![account, name, data.len() as i64, now_ms() as i64],
         )?;
         Ok(())
+    }
+
+    pub fn blobs(&self, account: i64) -> DbResult<Vec<String>> {
+        let c = self.conn();
+        let mut stmt = c.prepare("SELECT name FROM blobs WHERE account = ?1 ORDER BY name")?;
+        let names = stmt.query_map([account], |r| r.get(0))?.collect::<Result<Vec<String>, _>>()?;
+        Ok(names.into_iter().filter(|n| self.blob_path(account, n).exists()).collect())
+    }
+
+    /// Removes attachments, except those put there or asked for since
+    /// `fresh_ms`: a device may be about to use them again. How many went.
+    /// `None`: `epoch` isn't the vault's current master key (any more).
+    pub fn remove_blobs(&self, account: i64, names: &[String], epoch: u32, fresh_ms: u64) -> DbResult<Option<usize>> {
+        let mut c = self.conn();
+        let tx = c.transaction()?;
+        if stored_epoch(&tx, account)?.unwrap_or(0) != epoch {
+            return Ok(None);
+        }
+        let mut gone = Vec::new();
+        for name in names {
+            if tx.execute("DELETE FROM blobs WHERE account = ?1 AND name = ?2 AND used_ms < ?3", params![account, name, fresh_ms as i64])? == 1 {
+                gone.push(name);
+            }
+        }
+        tx.commit()?;
+        // Still under the lock: nobody puts one there again meanwhile.
+        for name in &gone {
+            let _ = std::fs::remove_file(self.blob_path(account, name));
+        }
+        Ok(Some(gone.len()))
     }
 
     pub fn get_blob(&self, account: i64, name: &str) -> DbResult<Option<Vec<u8>>> {

@@ -2,6 +2,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::SystemTime;
 
 use uuid::Uuid;
 
@@ -38,6 +39,11 @@ impl FolderTarget {
             return Err(Error::Target(format!("bad blob name {name:?}")));
         }
         Ok(self.dir_of(epoch).join("blobs").join(&name[..2]).join(name))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn blob_file(&self, name: &str) -> PathBuf {
+        self.blob_path(name).unwrap()
     }
 
     fn blob_path(&self, name: &str) -> Result<PathBuf> {
@@ -192,18 +198,60 @@ impl Target for FolderTarget {
     }
 
     fn has_blob(&self, name: &str) -> Result<bool> {
-        Ok(self.blob_path(name)?.exists())
+        let path = self.blob_path(name)?;
+        // Used just now. Some network folders can't note that.
+        if let Ok(f) = std::fs::File::options().append(true).open(&path) {
+            let _ = f.set_modified(SystemTime::now());
+        }
+        Ok(path.exists())
     }
 
     fn put_blob(&self, name: &str, bytes: &[u8]) -> Result<()> {
         match write_atomic(&self.blob_path(name)?, bytes, true) {
-            Err(Error::Exists) => Ok(()),
+            Err(Error::Exists) => self.has_blob(name).map(|_| ()),
             r => r,
         }
     }
 
     fn get_blob(&self, name: &str) -> Result<Option<Vec<u8>>> {
         read_opt(&self.blob_path(name)?)
+    }
+
+    fn blobs(&self) -> Result<Option<Vec<String>>> {
+        let mut out = Vec::new();
+        let dirs = match std::fs::read_dir(self.dir_of(self.epoch()).join("blobs")) {
+            Ok(d) => d,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Some(out)),
+            Err(e) => return Err(e.into()),
+        };
+        for d in dirs {
+            let d = d?;
+            if d.file_type()?.is_dir() {
+                for f in std::fs::read_dir(d.path())? {
+                    // Not the temporary files, or what a sync program adds.
+                    out.extend(f?.file_name().to_str().filter(|n| self.blob_path(n).is_ok()).map(str::to_string));
+                }
+            }
+        }
+        Ok(Some(out))
+    }
+
+    fn remove_blobs(&self, names: &[String]) -> Result<usize> {
+        let mut n = 0;
+        for name in names {
+            let path = self.blob_path(name)?;
+            let used = match std::fs::metadata(&path).and_then(|m| m.modified()) {
+                Ok(t) => t,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(e) => return Err(e.into()),
+            };
+            // One from the future was used just now by a device whose clock is off.
+            if used.elapsed().is_ok_and(|t| t.as_millis() as u64 >= crate::FRESH) {
+                std::fs::remove_file(&path)?;
+                n += 1;
+            }
+        }
+        Ok(n)
     }
 
     fn set_epoch(&self, epoch: u32) {

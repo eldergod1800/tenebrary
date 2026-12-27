@@ -267,7 +267,6 @@ CREATE TABLE IF NOT EXISTS sync_purges (item_id TEXT PRIMARY KEY);
 -- an old copy doesn't bring it back.
 CREATE TABLE IF NOT EXISTS sync_tombs (item_id TEXT PRIMARY KEY, version TEXT NOT NULL);
 -- Attachments already on the sync target.
-CREATE TABLE IF NOT EXISTS sync_blobs (hash TEXT PRIMARY KEY);
 ";
 
 impl Vault {
@@ -1338,7 +1337,6 @@ impl Vault {
     pub fn mark_all_unsynced(&self) -> Result<()> {
         self.db.execute("INSERT OR IGNORE INTO sync_items (item_id, dirty) SELECT id, 1 FROM items", [])?;
         self.db.execute("UPDATE sync_items SET dirty = 1", [])?;
-        self.db.execute("DELETE FROM sync_blobs", [])?;
         for key in SYNCED_META {
             if self.meta_get(key)?.is_some() {
                 self.meta_set(&format!("sync/meta-dirty/{key}"), "1")?;
@@ -1675,11 +1673,6 @@ impl Vault {
         Ok(std::fs::read(self.blob_path(&blob.0))?)
     }
 
-    /// Whether any item still refers to this attachment.
-    pub fn uses_blob(&self, blob: &BlobRef) -> Result<bool> {
-        Ok(self.db.query_row("SELECT 1 FROM items WHERE instr(json, ?1) > 0 LIMIT 1", [&blob.0], |_| Ok(())).optional()?.is_some())
-    }
-
     /// Stores an attachment downloaded from the sync target after checking
     /// it decrypts to the expected content.
     pub fn put_sealed_blob(&mut self, blob: &BlobRef, sealed: &[u8]) -> Result<()> {
@@ -1693,6 +1686,17 @@ impl Vault {
         let path = self.blob_path(&blob.0);
         std::fs::create_dir_all(path.parent().expect("blob path has a parent"))?;
         write_private(&path, sealed)
+    }
+
+    /// Attachments any item refers to, in the trash as well, stored here or not.
+    pub fn referenced_blobs(&self) -> Result<Vec<BlobRef>> {
+        let mut out = std::collections::BTreeMap::new();
+        let mut stmt = self.db.prepare("SELECT json FROM items WHERE instr(json, '\"blob\"') > 0")?;
+        for json in stmt.query_map([], |r| r.get::<_, String>(0))? {
+            let item: Item = serde_json::from_str(&json?)?;
+            out.extend(Self::blobs_of(&item).into_iter().map(|b| (b.0.clone(), b)));
+        }
+        Ok(out.into_values().collect())
     }
 
     /// Attachments used by any item and stored here.
@@ -1716,14 +1720,6 @@ impl Vault {
         self.meta_set("sync/recheck-blobs", if on { "1" } else { "0" })
     }
 
-    pub fn blob_uploaded(&self, blob: &BlobRef) -> Result<bool> {
-        Ok(self.db.query_row("SELECT 1 FROM sync_blobs WHERE hash = ?1", [&blob.0], |_| Ok(true)).optional()?.unwrap_or(false))
-    }
-
-    pub fn mark_blob_uploaded(&self, blob: &BlobRef) -> Result<()> {
-        self.db.execute("INSERT OR IGNORE INTO sync_blobs (hash) VALUES (?1)", [&blob.0])?;
-        Ok(())
-    }
 }
 
 const RECORDS: &str = "sync/v1/records";
