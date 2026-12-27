@@ -57,11 +57,8 @@ Kirigami.ScrollablePage {
 
     // Straight from the capture bar, without opening the memo.
     function capture(text) {
-        const esc = s => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
-        const id = text.trim() === "" ? "" : backend.createItem("memo", "")
-        if (!id) return false
-        if (backend.saveItem(id, "", "<p>" + esc(text.trim()) + "</p>", "")) return true
-        backend.purgeItem(id)
+        if (text.trim() === "") return false
+        if (backend.captureMemo(text)) return true
         window.showPassiveNotification(backend.lastError || qsTr("Couldn't save that."), "long")
         return false
     }
@@ -142,7 +139,7 @@ Kirigami.ScrollablePage {
             Layout.topMargin: 14
             Layout.fillWidth: true
             spacing: 12
-            // Capture: Enter saves it as a memo
+            // Capture: Enter saves it as a memo with that title
             Controls.TextField {
                 id: captureField
                 visible: !page.showArchive

@@ -235,6 +235,9 @@ pub mod qobject {
         /// Creates an item; returns its id.
         #[qinvokable]
         fn create_item(self: Pin<&mut Backend>, section: &QString, title: &QString) -> QString;
+        /// Saves what was typed in the memo quick box; returns the memo's id.
+        #[qinvokable]
+        fn capture_memo(self: Pin<&mut Backend>, typed: &QString) -> QString;
         /// JSON with the item's fields and its body as editor HTML.
         #[qinvokable]
         fn load_item(self: &Backend, id: &QString) -> QString;
@@ -659,6 +662,10 @@ impl qobject::Backend {
     pub fn create_item(self: Pin<&mut Self>, section: &QString, title: &QString) -> QString {
         let (sec, t) = (s(section), s(title));
         self.act_s(move |a| a.create_item(&sec, &t))
+    }
+    pub fn capture_memo(self: Pin<&mut Self>, typed: &QString) -> QString {
+        let t = s(typed);
+        self.act_s(move |a| a.capture_memo(&t))
     }
     pub fn load_item(&self, id: &QString) -> QString {
         q(&self.app.load_item(&s(id)))

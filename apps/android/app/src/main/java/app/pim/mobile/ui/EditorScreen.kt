@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -198,6 +199,13 @@ fun EditorScreen(id: String, onClose: () -> Unit, onSignIn: () -> Unit) {
         focusNext?.let {
             // Next frame: the new block's field exists by then.
             withFrameNanos { }
+            // Below the keyboard it doesn't exist yet and can't take the cursor: scroll there first.
+            val at = blocks.indexOf(it) + (if (journal) 2 else 1) // after the title and the journal header
+            val view = listState.layoutInfo
+            if (it in blocks && view.visibleItemsInfo.none { v -> v.index == at }) {
+                listState.scrollToItem(at, -view.viewportSize.height / 2)
+                withFrameNanos { }
+            }
             runCatching { it.focus.requestFocus() }
             focusNext = null
         }
@@ -293,15 +301,16 @@ fun EditorScreen(id: String, onClose: () -> Unit, onSignIn: () -> Unit) {
             }
         },
     ) { pad ->
-        LazyColumn(Modifier.fillMaxSize().padding(pad).imePadding().padding(horizontal = 20.dp), state = listState) {
-            if (!memo) item(key = "title") {
+        // the toolbar's padding already includes the keyboard: don't leave room for it twice
+        LazyColumn(Modifier.fillMaxSize().padding(pad).consumeWindowInsets(pad).imePadding().padding(horizontal = 20.dp), state = listState) {
+            item(key = "title") {
                 BasicTextField(
                     title, { title = it; edited() },
                     textStyle = MaterialTheme.typography.headlineSmall.copy(color = MaterialTheme.colorScheme.onSurface),
                     cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                     modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
                     decorationBox = { inner ->
-                        if (title.isEmpty()) Text(if (journal) "Title (optional)" else "Title", style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.outline)
+                        if (title.isEmpty()) Text(if (journal || memo) "Title (optional)" else "Title", style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.outline)
                         inner()
                     },
                 )

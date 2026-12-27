@@ -115,6 +115,10 @@ impl PimApp {
     pub fn create_item(&self, section: String, title: String) -> R<String> {
         self.a().create_item(&section, &title).map_err(fail)
     }
+    /// Saves what was typed in the memo quick box; returns the memo's id.
+    pub fn capture_memo(&self, typed: String) -> R<String> {
+        self.a().capture_memo(&typed).map_err(fail)
+    }
     pub fn note_blocks(&self, id: String) -> String {
         self.a().note_blocks(&id)
     }

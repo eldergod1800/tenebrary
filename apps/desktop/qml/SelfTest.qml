@@ -572,7 +572,7 @@ QtObject {
                 const before = mp.memos.length
                 t.check(!mp.capture("   ") && mp.capture("a < b & c"), "capture bar saves a memo, not an empty one")
                 mp.refresh()
-                t.check(mp.memos.length === before + 1 && mp.memos.some(m => m.preview[0] === "a < b & c"), "captured text is kept as typed")
+                t.check(mp.memos.length === before + 1 && mp.memos.some(m => m.title === "a < b & c" && m.preview.length === 0), "captured text becomes the title, as typed")
                 t.shot("17-memos-read-more")
                 t.shotLight("17-memos-read-more-light")
                 const heights = () => t.memoCards(mp, []).map(c => Math.round(c.height))

@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use pim_core::export::{self, Format};
 use pim_core::html::{self, HtmlOptions};
 use pim_core::import;
-use pim_core::model::{Block, Fields};
+use pim_core::model::{Block, Fields, Span};
 use pim_core::{Hlc, Item, Section, Vault};
 use serde_json::{json, Value};
 use uuid::Uuid;
@@ -357,6 +357,23 @@ impl App {
     pub fn create_item(&mut self, section: &str, title: &str) -> Res<String> {
         let sec = Section::parse(section).ok_or("Unknown section.")?;
         let mut item = Item::new(sec, title);
+        self.change(|v| v.put(&mut item))?;
+        Ok(item.id.to_string())
+    }
+
+    /// A memo typed into the quick box, saved without opening it. The first
+    /// line is its title and the rest its text. A first line too long for a
+    /// title (cards show two lines of it) stays in the text with the rest.
+    pub fn capture_memo(&mut self, typed: &str) -> Res<String> {
+        const TITLE_MAX: usize = 80;
+        let typed = typed.trim();
+        if typed.is_empty() {
+            return Err("Nothing to save.".into());
+        }
+        let (first, rest) = typed.split_once('\n').unwrap_or((typed, ""));
+        let (title, text) = if first.trim().chars().count() <= TITLE_MAX { (first.trim(), rest.trim()) } else { ("", typed) };
+        let mut item = Item::new(Section::Memo, title);
+        item.body.blocks = text.lines().map(|l| Block::Paragraph { content: vec![Span::plain(l.trim_end())] }).collect();
         self.change(|v| v.put(&mut item))?;
         Ok(item.id.to_string())
     }
@@ -1918,6 +1935,24 @@ mod tests {
         assert!(!a.is_unlocked());
         assert_eq!(a.list_items("note", "", false), "[]");
         assert!(a.create_item("note", "x").is_err());
+    }
+
+    #[test]
+    fn captured_memos_get_a_title() {
+        let mut a = app();
+        let mut capture = |typed: &str| {
+            let id = a.capture_memo(typed).unwrap();
+            let m = json(&a.list_items("memo", "", false)).as_array().unwrap().iter().find(|m| m["id"] == id.as_str()).unwrap().clone();
+            (m["title"].as_str().unwrap().to_string(), m["preview"].clone())
+        };
+        assert_eq!(capture("  a < b & c "), ("a < b & c".into(), serde_json::json!([])));
+        assert_eq!(capture("Shopping\nmilk\neggs"), ("Shopping".into(), serde_json::json!(["milk", "eggs"])));
+        let exact = "é".repeat(80);
+        assert_eq!(capture(&exact).0, exact);
+        let long = "é".repeat(81);
+        assert_eq!(capture(&long), (String::new(), serde_json::json!([long])));
+        assert!(a.capture_memo(" \n ").is_err());
+        assert_eq!(json(&a.list_items("memo", "", false)).as_array().unwrap().len(), 4, "no empty memo left behind");
     }
 
     #[test]

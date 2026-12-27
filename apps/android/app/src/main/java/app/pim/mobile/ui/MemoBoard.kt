@@ -77,7 +77,7 @@ private val memoPalette = mapOf(
 
 private fun memoColor(name: String, dark: Boolean): Color? = memoPalette[name]?.let { Color(if (dark) it.second else it.first) }
 
-/** Type a thought, press send: saved as a memo without opening it. */
+/** Type a thought, press send: saved as a memo without opening it. The first line is its title. */
 @Composable
 fun CaptureBar(modifier: Modifier = Modifier) {
     var text by rememberSaveable { mutableStateOf("") }
@@ -89,17 +89,7 @@ fun CaptureBar(modifier: Modifier = Modifier) {
         saving = true
         co.launch {
             try {
-                io {
-                    val id = Pim.core.createItem("memo", "")
-                    val blocks = JSONArray()
-                    for (line in typed.lines()) blocks.put(JSONObject().put("i", -1).put("kind", "paragraph").put("text", line))
-                    try {
-                        Pim.core.saveNoteBlocks(id, "", blocks.toString())
-                    } catch (e: Exception) {
-                        runCatching { Pim.core.deleteItem(id) } // no empty memo left behind
-                        throw e
-                    }
-                }
+                io { Pim.core.captureMemo(typed) }
                 text = ""
                 Pim.changed()
             } catch (e: Exception) {
