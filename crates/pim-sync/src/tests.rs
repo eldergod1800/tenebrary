@@ -16,6 +16,78 @@ fn para(s: &str) -> RichDoc {
 
 const PW: &str = "test-password";
 
+/// A folder, used directly or through WebDAV. All tests here can run either
+/// way, since both keep the same files:
+///
+/// - `PIM_TEST_DAV=own`: through the small server in `dav_tests`
+/// - `PIM_TEST_DAV=<address> PIM_TEST_DAV_DIR=<folder it shows>`: a real one
+///   (user "me", password "storage-pw")
+struct FolderTarget {
+    folder: super::FolderTarget,
+    #[cfg(feature = "webdav")]
+    dav: Option<WebDavTarget>,
+}
+
+impl FolderTarget {
+    fn new(path: PathBuf) -> Result<FolderTarget> {
+        #[cfg(feature = "webdav")]
+        match (std::env::var("PIM_TEST_DAV"), std::env::var("PIM_TEST_DAV_DIR")) {
+            (Ok(url), Ok(dir)) => {
+                let name = path.file_name().unwrap().to_str().unwrap();
+                let root = std::path::Path::new(&dir).join(name);
+                // Not behind the server's back: it may remember what is there.
+                WebDavTarget::new(&url, "me", "storage-pw", Ways { to_path: false, put_new: false })?.make_dir(name)?;
+                let dav = WebDavTarget::find(&format!("{}/{name}", url.trim_end_matches('/')), "me", "storage-pw")?;
+                return Ok(FolderTarget { folder: super::FolderTarget::new(root.join("Tenebrary"))?, dav: Some(dav) });
+            }
+            (Ok(_), _) => return Ok(Self::dav(path, Default::default())),
+            _ => {}
+        }
+        Ok(FolderTarget { folder: super::FolderTarget::new(path)?, #[cfg(feature = "webdav")] dav: None })
+    }
+
+    #[cfg(feature = "webdav")]
+    fn dav(path: PathBuf, faults: std::sync::Arc<dav_tests::Faults>) -> FolderTarget {
+        let url = dav_tests::serve(path.clone(), faults);
+        let dav = WebDavTarget::find(&url, "me", "storage-pw").unwrap();
+        FolderTarget { folder: super::FolderTarget::new(path.join("Tenebrary")).unwrap(), dav: Some(dav) }
+    }
+
+    fn blob_file(&self, name: &str) -> PathBuf {
+        self.folder.blob_file(name)
+    }
+
+    fn t(&self) -> &dyn Target {
+        #[cfg(feature = "webdav")]
+        if let Some(d) = &self.dav {
+            return d;
+        }
+        &self.folder
+    }
+}
+
+impl Target for FolderTarget {
+    fn id(&self) -> String { self.t().id() }
+    fn get_header(&self) -> Result<Option<Vec<u8>>> { self.t().get_header() }
+    fn put_header(&self, b: &[u8]) -> Result<()> { self.t().put_header(b) }
+    fn devices(&self) -> Result<Vec<Uuid>> { self.t().devices() }
+    fn read_log(&self, d: Uuid, a: u64, l: usize) -> Result<Vec<(u64, Vec<u8>)>> { self.t().read_log(d, a, l) }
+    fn append(&self, d: Uuid, s: u64, b: &[u8]) -> Result<()> { self.t().append(d, s, b) }
+    fn remove_records(&self, d: Uuid, s: &[u64]) -> Result<bool> { self.t().remove_records(d, s) }
+    fn has_blob(&self, n: &str) -> Result<bool> { self.t().has_blob(n) }
+    fn put_blob(&self, n: &str, b: &[u8]) -> Result<()> { self.t().put_blob(n, b) }
+    fn get_blob(&self, n: &str) -> Result<Option<Vec<u8>>> { self.t().get_blob(n) }
+    fn blobs(&self) -> Result<Option<Vec<String>>> { self.t().blobs() }
+    fn remove_blobs(&self, n: &[String]) -> Result<usize> { self.t().remove_blobs(n) }
+    fn set_epoch(&self, e: u32) {
+        self.folder.set_epoch(e);
+        self.t().set_epoch(e)
+    }
+    fn start_rekey(&self) -> Result<()> { self.t().start_rekey() }
+    fn stage(&self, d: Uuid, s: u64, b: &[u8]) -> Result<()> { self.t().stage(d, s, b) }
+    fn commit_rekey(&self, r: &Rekey) -> Result<bool> { self.t().commit_rekey(r) }
+}
+
 fn first_device(target: &FolderTarget) -> Vault {
     let mut v = Vault::create_with_kdf(tmp("dev1"), PW, KdfParams::insecure_for_tests()).unwrap();
     connect(&mut v, target).unwrap();
@@ -269,8 +341,9 @@ impl Target for Cut<'_> {
 
 #[test]
 fn a_new_password_cut_off_anywhere_loses_nothing() {
-    let mut finished = false;
-    for cut in 0..60 {
+    let finished = std::sync::atomic::AtomicBool::new(false);
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let one = |cut: usize| {
         let target = FolderTarget::new(tmp("target")).unwrap();
         let mut a = first_device(&target);
         sync(&mut a, &target).unwrap();
@@ -286,7 +359,7 @@ fn a_new_password_cut_off_anywhere_loses_nothing() {
             if let Ok(s) = switched {
                 assert!(now);
                 s.apply(&mut a).unwrap();
-                finished = true;
+                finished.store(true, std::sync::atomic::Ordering::Relaxed);
             } else if now {
                 // This device follows like any other.
                 receive(&a, &target, NEW).unwrap().unwrap().apply(&mut a).unwrap();
@@ -306,8 +379,19 @@ fn a_new_password_cut_off_anywhere_loses_nothing() {
             }
         }
         let _ = std::fs::remove_dir_all(target_root(&target));
-    }
-    assert!(finished);
+    };
+    std::thread::scope(|s| {
+        for _ in 0..4 {
+            s.spawn(|| loop {
+                let cut = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                if cut >= 60 {
+                    break;
+                }
+                one(cut);
+            });
+        }
+    });
+    assert!(finished.into_inner());
 }
 
 #[test]
@@ -349,7 +433,7 @@ fn other_vault_refused_and_restored_copy_gets_new_id() {
 }
 
 fn target_root(t: &FolderTarget) -> PathBuf {
-    PathBuf::from(t.id().trim_start_matches("folder:"))
+    PathBuf::from(t.folder.id().trim_start_matches("folder:"))
 }
 
 fn walk(dir: &std::path::Path) -> Vec<PathBuf> {
@@ -688,13 +772,13 @@ fn any_order_of_edits_and_syncs_converges() {
                 if seed > seeds {
                     break;
                 }
-                random_run(seed);
+                random_run(seed, FolderTarget::new(tmp("target")).unwrap());
             });
         }
     });
 }
 
-fn random_run(seed: u64) {
+fn random_run(seed: u64, target: FolderTarget) {
     let mut x = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15);
     let mut rnd = |n: usize| {
         x ^= x << 13;
@@ -702,7 +786,6 @@ fn random_run(seed: u64) {
         x ^= x << 17;
         (x >> 20) as usize % n
     };
-    let target = FolderTarget::new(tmp("target")).unwrap();
     let mut devs = vec![first_device(&target)];
     let ids: Vec<Uuid> = (0..3).map(|i| new_note(&mut devs[0], &format!("note {i}"))).collect();
     sync(&mut devs[0], &target).unwrap();
@@ -833,6 +916,10 @@ fn age_blobs(t: &FolderTarget) {
     for name in t.blobs().unwrap().unwrap() {
         let f = std::fs::File::options().append(true).open(t.blob_file(&name)).unwrap();
         f.set_modified(old).unwrap();
+        let used = t.blob_file(&name).ancestors().nth(3).unwrap().join("used").join(&name);
+        if let Ok(f) = std::fs::File::options().append(true).open(used) {
+            f.set_modified(old).unwrap();
+        }
     }
 }
 
@@ -1217,3 +1304,7 @@ fn server_addresses() {
         assert!(!ok(u), "{u}");
     }
 }
+
+#[cfg(feature = "webdav")]
+#[path = "dav_tests.rs"]
+mod dav_tests;

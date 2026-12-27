@@ -58,6 +58,8 @@ fun UnlockScreen() {
     var server by remember { mutableStateOf("https://") }
     var account by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
+    var storage by remember { mutableStateOf(false) }
+    var storagePassword by remember { mutableStateOf("") }
     var confirm by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
@@ -116,7 +118,10 @@ fun UnlockScreen() {
     val submit: () -> Unit = {
         when (mode) {
             Mode.Unlock -> run { Pim.core.unlock(password) }
-            Mode.Join -> run { Pim.notices.value = Pim.core.joinFromServer(server.trim(), account.trim(), password) }
+            Mode.Join -> run {
+                Pim.notices.value = if (storage) Pim.core.joinFromStorage(server.trim(), account.trim(), storagePassword, password)
+                else Pim.core.joinFromServer(server.trim(), account.trim(), password)
+            }
             Mode.Create -> if (password != confirm) error = "The passwords don't match." else run { Pim.core.createVault(password) }
         }
     }
@@ -138,11 +143,17 @@ fun UnlockScreen() {
                 style = MaterialTheme.typography.bodyMedium,
             )
             if (mode == Mode.Join) {
+                Choice("Sync through", syncWays[if (storage) 1 else 0], syncWays) { storage = it == 1 }
                 OutlinedTextField(
-                    server, { server = it }, Modifier.fillMaxWidth(), label = { Text("Server") }, singleLine = true,
+                    server, { server = it }, Modifier.fillMaxWidth(), label = { Text(if (storage) "Address" else "Server") }, singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next),
                 )
-                OutlinedTextField(account, { account = it }, Modifier.fillMaxWidth(), label = { Text("Account") }, singleLine = true)
+                OutlinedTextField(account, { account = it }, Modifier.fillMaxWidth(), label = { Text(if (storage) "User name" else "Account") }, singleLine = true)
+                if (storage) OutlinedTextField(
+                    storagePassword, { storagePassword = it }, Modifier.fillMaxWidth(), label = { Text("Storage password (or app password)") }, singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Next),
+                )
             }
             OutlinedTextField(
                 password, { password = it }, Modifier.fillMaxWidth(),

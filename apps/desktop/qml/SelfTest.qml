@@ -142,10 +142,112 @@ QtObject {
         }
     }
 
+    // `--dav <address>`: set up WebDAV storage in Settings (a new vault), or
+    // with `--dav-join` too: sign in to it from the first screen.
+    readonly property int davArg: Qt.application.arguments.indexOf("--dav")
+    readonly property string davUrl: davArg >= 0 ? Qt.application.arguments[davArg + 1] : ""
+    readonly property bool davJoin: Qt.application.arguments.indexOf("--dav-join") >= 0
+    // the visible control whose text or placeholder is `label`
+    function control(item, label) {
+        for (const c of item.children || []) {
+            if (!c.visible) continue
+            if (c.placeholderText === label || (c.text === label && c.clicked !== undefined)) return c
+            const f = control(c, label)
+            if (f) return f
+        }
+        return null
+    }
+    function choice(item) {
+        for (const c of item.children || []) {
+            if (c.visible && c.currentIndex !== undefined && c.model && String(c.model[1]).indexOf("WebDAV") === 0) return c
+            const f = c.visible ? choice(c) : null
+            if (f) return f
+        }
+        return null
+    }
+    function fill(label, text) {
+        const c = control(page(), label)
+        check(c !== null, "field shown: " + label)
+        if (c) c.text = text
+    }
+    property Timer davDriver: Timer {
+        interval: 600
+        repeat: true
+        running: t.davUrl !== ""
+        onTriggered: {
+            t.step++
+            if (t.davJoin) switch (t.step) {
+            case 1:
+                t.page().joining = true
+                t.choice(t.page()).currentIndex = 1
+                break
+            case 2:
+                t.fill("Address (https://…)", t.davUrl)
+                t.fill("User name", "me")
+                t.fill("Storage password (or app password)", "storage-pw")
+                t.fill("Vault password", "vault password 1")
+                t.shot("d4-join")
+                t.lastSync = null
+                t.control(t.page(), "Sign in and download").clicked()
+                break
+            case 3:
+                if (t.backend.syncBusy || t.lastSync === null) { if (++t.waits < 80) t.step--; break }
+                t.check(t.lastSync.ok && t.backend.unlocked, "joined from storage: " + t.lastSync.message)
+                t.check(JSON.parse(t.backend.listTasks("view:all", "Over WebDAV")).length === 1, "the to-do arrived")
+                break
+            case 4:
+                t.log("DONE failures=" + t.failures)
+                Qt.exit(t.failures === 0 ? 0 : 1)
+            } else switch (t.step) {
+            case 1:
+                t.check(t.backend.createVault("vault password 1"), "new vault")
+                t.backend.quickAddTask("Over WebDAV", "view:inbox")
+                break
+            case 2:
+                app.showSection("settings")
+                break
+            case 3:
+                t.choice(t.page()).currentIndex = 1
+                break
+            case 4:
+                t.check(t.control(t.page(), "First device only (from the server admin)") === null, "no invite code for storage")
+                t.fill("https://cloud.example.com", t.davUrl)
+                t.fill("Your user name there", "me")
+                t.fill("App password, not your vault password", "wrong")
+                t.lastSync = null
+                t.control(t.page(), "Start syncing").clicked()
+                break
+            case 5:
+                if (t.backend.syncBusy || t.lastSync === null) { if (++t.waits < 80) t.step--; break }
+                t.waits = 0
+                t.check(!t.lastSync.ok && !JSON.parse(t.backend.syncInfo()).configured, "wrong storage password: " + t.lastSync.message)
+                t.page().flickable.contentY = 420
+                t.shot("d1-refused")
+                t.fill("App password, not your vault password", "storage-pw")
+                t.page().flickable.contentY = 420
+                t.shot("d2-form")
+                t.lastSync = null
+                t.control(t.page(), "Start syncing").clicked()
+                break
+            case 6: {
+                if (t.backend.syncBusy || t.lastSync === null) { if (++t.waits < 80) t.step--; break }
+                const info = JSON.parse(t.backend.syncInfo())
+                t.check(t.lastSync.ok && info.kind === "webdav" && info.pending === 0, "storage set up: " + JSON.stringify(info))
+                t.page().flickable.contentY = 420
+                t.shot("d3-set-up")
+                break
+            }
+            case 7:
+                t.log("DONE failures=" + t.failures)
+                Qt.exit(t.failures === 0 ? 0 : 1)
+            }
+        }
+    }
+
     property Timer driver: Timer {
         interval: 600
         repeat: true
-        running: t.joinFolder === ""
+        running: t.joinFolder === "" && t.davUrl === ""
         onTriggered: {
             t.step++
             switch (t.step) {

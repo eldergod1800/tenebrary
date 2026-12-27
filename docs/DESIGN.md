@@ -313,6 +313,17 @@ Metadata hardening (later): pad blob sizes to buckets; batch uploads.
   numbers aren't used again. So a log holds about one record per item its
   device ever changed. In a folder target, `removed` lists the removed numbers,
   as any other gap means "still on its way".
+- **WebDAV** keeps the same files as a folder target, in `Tenebrary/` at the
+  address given, so one device may use the place as a folder and another over
+  WebDAV. Setup tries out whether the storage refuses to overwrite a file when
+  asked to (`Overwrite: F`, `If-None-Match: *`); without that two devices could
+  lose each other's changes, so such storage is refused. Bigger files go up as
+  `tmp/…` and are renamed, so nobody reads half a file. A small file
+  `used/<attachment>` notes that an attachment is still wanted. https only.
+- An attachment the target finds too big stays on the device, is named in the
+  sync status and tried again once a day; everything else syncs.
+- A target whose header has disappeared (deleted, or a drive not mounted) is
+  never started over by itself: that would leave only the newest changes there.
 - **Unused attachments** (since 0.2.25): the target can't tell which are still used, so once a day, after
   a full round, each device compares what is there with its own items (the trash
   included). One it has seen unused for 30 days is removed. Nothing is removed

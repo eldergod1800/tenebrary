@@ -17,7 +17,8 @@ Kirigami.ScrollablePage {
     function refreshKeys() { keySlots = JSON.parse(backend.keySlots()) }
     property var sync: ({ configured: false })
     function refreshSync() { sync = JSON.parse(backend.syncInfo()) }
-    readonly property bool syncToFolder: /^(\/|~\/)/.test(syncUrl.text.trim())
+    readonly property bool syncToStorage: syncWay.currentIndex === 1
+    readonly property bool syncToFolder: !syncToStorage && /^(\/|~\/)/.test(syncUrl.text.trim())
     property var clipper: ({ enabled: false })
     property string clipCode: "" // shown once, right after it's made
     function refreshClipper() { clipper = JSON.parse(backend.clipperInfo()) }
@@ -250,34 +251,45 @@ Kirigami.ScrollablePage {
             wrapMode: Text.Wrap
             text: page.sync.configured
                   ? qsTr("Everything is encrypted on this device before it leaves; the server only stores ciphertext.")
+                  : page.syncToStorage
+                  ? qsTr("Keep this vault the same on all your devices through storage you already have, if it offers WebDAV: Nextcloud, ownCloud, a NAS and many online services. Everything is encrypted here first; the storage can't read it. If your storage offers app passwords, make one for Tenebrary.")
                   : qsTr("Keep this vault the same on all your devices through your own sync server, or through a folder (a mounted share or USB drive). Everything is encrypted here first; the server can't read it.")
         }
         // ── not set up ──
+        Controls.ComboBox {
+            id: syncWay
+            visible: !page.sync.configured
+            Kirigami.FormData.label: qsTr("Sync through:")
+            Layout.minimumWidth: Kirigami.Units.gridUnit * 18
+            model: [qsTr("Tenebrary server or folder"), qsTr("WebDAV storage (Nextcloud, NAS…)")]
+            enabled: !page.backend.syncBusy
+            onActivated: { syncPw.text = ""; syncMsg.text = "" }
+        }
         Controls.TextField {
             id: syncUrl
             visible: !page.sync.configured
-            Kirigami.FormData.label: qsTr("Server or folder:")
+            Kirigami.FormData.label: page.syncToStorage ? qsTr("Address:") : qsTr("Server or folder:")
             Layout.minimumWidth: Kirigami.Units.gridUnit * 18
-            placeholderText: qsTr("https://… or /path/to/folder")
+            placeholderText: page.syncToStorage ? qsTr("https://cloud.example.com") : qsTr("https://… or /path/to/folder")
             enabled: !page.backend.syncBusy
         }
         Controls.TextField {
             id: syncAccount
             visible: !page.sync.configured && !page.syncToFolder
-            Kirigami.FormData.label: qsTr("Account:")
-            placeholderText: qsTr("Account name on the server")
+            Kirigami.FormData.label: page.syncToStorage ? qsTr("User name:") : qsTr("Account:")
+            placeholderText: page.syncToStorage ? qsTr("Your user name there") : qsTr("Account name on the server")
             enabled: !page.backend.syncBusy
         }
         Kirigami.PasswordField {
             id: syncPw
             visible: !page.sync.configured && !page.syncToFolder
-            Kirigami.FormData.label: qsTr("Vault password:")
-            placeholderText: qsTr("The password of this vault")
+            Kirigami.FormData.label: page.syncToStorage ? qsTr("Storage password:") : qsTr("Vault password:")
+            placeholderText: page.syncToStorage ? qsTr("App password, not your vault password") : qsTr("The password of this vault")
             enabled: !page.backend.syncBusy
         }
         Controls.TextField {
             id: syncInvite
-            visible: !page.sync.configured && !page.syncToFolder
+            visible: !page.sync.configured && !page.syncToFolder && !page.syncToStorage
             Kirigami.FormData.label: qsTr("Invite code:")
             placeholderText: qsTr("First device only (from the server admin)")
             enabled: !page.backend.syncBusy
@@ -292,7 +304,8 @@ Kirigami.ScrollablePage {
                          && (page.syncToFolder || (syncAccount.text.trim().length > 0 && syncPw.text.length > 0))
                 onClicked: {
                     syncMsg.text = ""
-                    page.backend.syncSetup(syncUrl.text, syncAccount.text, syncPw.text, syncInvite.text)
+                    if (page.syncToStorage) page.backend.syncSetupStorage(syncUrl.text, syncAccount.text, syncPw.text)
+                    else page.backend.syncSetup(syncUrl.text, syncAccount.text, syncPw.text, syncInvite.text)
                 }
             }
             Controls.BusyIndicator { visible: page.backend.syncBusy && !page.sync.configured; running: visible; implicitHeight: startSync.height }
@@ -300,7 +313,7 @@ Kirigami.ScrollablePage {
         // ── set up ──
         Controls.Label {
             visible: !!page.sync.configured
-            Kirigami.FormData.label: page.sync.kind === "folder" ? qsTr("Folder:") : qsTr("Server:")
+            Kirigami.FormData.label: page.sync.kind === "folder" ? qsTr("Folder:") : page.sync.kind === "webdav" ? qsTr("Storage:") : qsTr("Server:")
             text: page.sync.kind === "folder" ? (page.sync.url || "") : (page.sync.account || "") + "  @  " + (page.sync.url || "")
             elide: Text.ElideMiddle
             Layout.maximumWidth: Kirigami.Units.gridUnit * 26
@@ -328,7 +341,7 @@ Kirigami.ScrollablePage {
             id: reauthPw
             visible: !!page.sync.needsSignIn
             Kirigami.FormData.label: qsTr("Sign in again:")
-            placeholderText: qsTr("Vault password")
+            placeholderText: page.sync.signInWith === "storage" ? qsTr("Storage password") : qsTr("Vault password")
             onAccepted: if (text.length > 0) page.backend.syncSignIn(text)
         }
         RowLayout {

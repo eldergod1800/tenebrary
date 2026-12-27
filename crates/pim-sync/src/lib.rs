@@ -21,13 +21,18 @@ mod folder;
 mod http;
 mod leftover;
 mod tidy;
+#[cfg(feature = "webdav")]
+mod webdav;
 
 pub use folder::FolderTarget;
 #[cfg(feature = "http")]
 pub use http::HttpTarget;
 pub use leftover::{clean, Cleaned, FRESH};
 pub use tidy::tidy;
+#[cfg(feature = "webdav")]
+pub use webdav::{Ways, WebDavTarget};
 
+use pim_core::model::BlobRef;
 use pim_core::rotate::Rotation;
 use pim_core::store::{HeaderCheck, Vault};
 use pim_core::sync::{Envelope, Record, Version};
@@ -60,13 +65,21 @@ pub enum Error {
     /// No answer: offline, a VPN is off, or the server is down.
     #[error("can't reach the server: {0}")]
     Unreachable(String),
+    /// The target takes no file this big.
+    #[error("the file is too big for the sync target")]
+    TooBig,
+    #[error("the sync target has no space left")]
+    Full,
+    /// Everything this vault put there has disappeared.
+    #[error("the synced copy of your vault is gone (was its folder deleted or moved, or a drive not mounted?). Nothing on this device is lost. If it's gone for good, stop syncing and set it up again")]
+    Gone,
     #[error("sync target: {0}")]
     Target(String),
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
 
-/// A place records are kept: a folder, pim-server, (later) WebDAV or S3.
+/// A place records are kept: a folder, pim-server or WebDAV storage.
 /// Every byte passed in or out is already encrypted.
 pub trait Target {
     /// Identifies the target, so cursors from one aren't used on another.
@@ -151,6 +164,8 @@ pub struct Report {
     pub blobs_down: usize,
     /// Attachments an item refers to that the target doesn't have (yet).
     pub blobs_missing: usize,
+    /// Attachments that are too big for the target: they stay on this device.
+    pub too_big: Vec<BlobRef>,
     /// The password or security keys were updated from another device.
     pub header_updated: bool,
     /// The target's vault header didn't pass the check and was ignored.
@@ -206,13 +221,19 @@ pub fn join(dir: &std::path::Path, target: &dyn Target) -> Result<Uuid> {
 pub struct Switch {
     rotation: Rotation,
     uploaded: Option<(String, u64)>,
+    /// Attachments were too big: look at them again under the new key.
+    too_big: bool,
 }
 
 impl Switch {
     /// Needs the only open handle on the vault. If it fails, unlocking with
     /// the new password finishes it.
     pub fn apply(&self, vault: &mut Vault) -> Result<()> {
-        Ok(vault.rotate(&self.rotation, self.uploaded.as_ref().map(|(t, n)| (t.as_str(), *n)))?)
+        vault.rotate(&self.rotation, self.uploaded.as_ref().map(|(t, n)| (t.as_str(), *n)))?;
+        if self.too_big {
+            vault.set_blobs_recheck(true)?;
+        }
+        Ok(())
     }
 }
 
@@ -235,12 +256,16 @@ fn rekey(vault: &mut Vault, target: &dyn Target, make: &dyn Fn(&Vault) -> Result
         let rotation = make(vault)?;
         target.start_rekey()?;
         let mut blobs = Vec::new();
+        let mut too_big = false;
         for b in vault.used_blobs()? {
             // A damaged one can't be saved by this device; another may have it.
             let Ok(data) = vault.get_blob(&b) else { continue };
             let name = rotation.blob_remote_name(&b);
-            target.put_blob(&name, &rotation.seal_blob(&b, &data))?;
-            blobs.push(name);
+            match target.put_blob(&name, &rotation.seal_blob(&b, &data)) {
+                Ok(()) => blobs.push(name),
+                Err(Error::TooBig) => too_big = true,
+                Err(e) => return Err(e),
+            }
         }
         let mut records = 0;
         for r in vault.sync_snapshot()? {
@@ -258,7 +283,7 @@ fn rekey(vault: &mut Vault, target: &dyn Target, make: &dyn Fn(&Vault) -> Result
             r => r?,
         };
         if done {
-            return Ok(Switch { rotation, uploaded: Some((target.id(), records)) });
+            return Ok(Switch { rotation, uploaded: Some((target.id(), records)), too_big });
         }
         // Another device wrote something meanwhile: take that in first.
     }
@@ -275,7 +300,52 @@ pub fn receive(vault: &Vault, target: &dyn Target, new_password: &str) -> Result
     if vault.check_remote_header(&h)? != HeaderCheck::Rotated {
         return Ok(None);
     }
-    Ok(Some(Switch { rotation: vault.receive_rotation(&h, new_password)?, uploaded: None }))
+    Ok(Some(Switch { rotation: vault.receive_rotation(&h, new_password)?, uploaded: None, too_big: false }))
+}
+
+/// Attachments the target refused for their size, and the day of the last
+/// try: it's worth another one a day later (the limit may have changed).
+#[derive(Default, Serialize, Deserialize)]
+struct TooBig {
+    day: u64,
+    blobs: Vec<String>,
+}
+
+impl TooBig {
+    fn load(vault: &Vault, target: &dyn Target) -> Result<TooBig> {
+        state_json(vault, target, "too-big")
+    }
+
+    fn still_used(&self, vault: &Vault) -> Result<Vec<BlobRef>> {
+        if self.blobs.is_empty() {
+            return Ok(Vec::new());
+        }
+        Ok(vault.referenced_blobs()?.into_iter().filter(|b| self.blobs.contains(&b.0)).collect())
+    }
+}
+
+/// `false`: too big for the target. That is noted, and the rest goes on.
+pub(crate) fn send_blob(vault: &Vault, target: &dyn Target, b: &BlobRef, name: &str) -> Result<bool> {
+    let mut known = TooBig::load(vault, target)?;
+    let today = Hlc::now_millis() / 86_400_000;
+    let refused = known.blobs.contains(&b.0);
+    if refused && known.day == today {
+        return Ok(false);
+    }
+    let sent = match target.put_blob(name, &vault.blob_sealed(b)?) {
+        Ok(()) => true,
+        Err(Error::TooBig) => false,
+        Err(e) => return Err(e),
+    };
+    if refused || !sent {
+        known.blobs.retain(|x| *x != b.0);
+        if !sent {
+            known.blobs.push(b.0.clone());
+            known.day = today;
+        }
+        set_state_json(vault, target, "too-big", &known)?;
+    }
+    Ok(sent)
 }
 
 /// Puts back attachments that only this device has.
@@ -285,8 +355,7 @@ fn recheck_blobs(vault: &Vault, target: &dyn Target, report: &mut Report) -> Res
     }
     for b in vault.used_blobs()? {
         let name = vault.blob_remote_name(&b);
-        if !target.has_blob(&name)? {
-            target.put_blob(&name, &vault.blob_sealed(&b)?)?;
+        if !target.has_blob(&name)? && send_blob(vault, target, &b, &name)? {
             report.blobs_up += 1;
         }
     }
@@ -299,7 +368,15 @@ pub fn sync(vault: &mut Vault, target: &dyn Target) -> Result<Report> {
     target.set_epoch(vault.epoch());
 
     // Header first: refuse another vault; take a newer password/keys.
-    if let Some(h) = target.get_header()? {
+    let had_header = key(target, "header");
+    let header = target.get_header()?;
+    match &header {
+        // Going on would start over with only what is new.
+        None if vault.sync_state(&had_header)?.is_some() => return Err(Error::Gone),
+        None => {}
+        Some(_) => vault.set_sync_state(&had_header, "1")?,
+    }
+    if let Some(h) = header {
         // One that can't be read at all is rejected below.
         if Vault::header_vault_id(&h).is_ok_and(|id| id != vault.vault_id()) {
             return Err(Error::WrongVault);
@@ -324,10 +401,12 @@ pub fn sync(vault: &mut Vault, target: &dyn Target) -> Result<Report> {
     }
     report.seen.insert(vault.device_id(), state_u64(vault, target, "seq")?);
     recheck_blobs(vault, target, &mut report)?;
+    report.too_big = TooBig::load(vault, target)?.still_used(vault)?;
 
     if vault.header_dirty()? {
         target.put_header(&vault.header_bytes()?)?;
         vault.header_uploaded()?;
+        vault.set_sync_state(&had_header, "1")?;
     }
     report.tidied = tidy::if_due(vault, target);
     leftover::if_due(vault, target, &mut report);
@@ -523,8 +602,7 @@ fn push(vault: &mut Vault, target: &dyn Target, report: &mut Report) -> Result<b
             for b in Vault::blobs_of(item) {
                 let name = vault.blob_remote_name(&b);
                 if vault.has_blob(&b) && !there.contains(&name) {
-                    if !target.has_blob(&name)? {
-                        target.put_blob(&name, &vault.blob_sealed(&b)?)?;
+                    if !target.has_blob(&name)? && send_blob(vault, target, &b, &name)? {
                         report.blobs_up += 1;
                     }
                     there.insert(name);

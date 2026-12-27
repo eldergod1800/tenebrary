@@ -12,6 +12,7 @@ Kirigami.Page {
     required property var backend
     // joining: no vault here yet, fetch it from a sync server instead.
     property bool joining: false
+    readonly property bool fromStorage: joining && joinWay.currentIndex === 1
     title: backend.vaultExists ? qsTr("Unlock") : joining ? qsTr("Sign in to sync") : qsTr("Create your vault")
     globalToolBarStyle: Kirigami.ApplicationHeaderStyle.None
 
@@ -41,14 +42,15 @@ Kirigami.Page {
         function onSyncFinished(ok, message, conflicts) {
             if (!page.visible || !page.joining) return
             if (!ok) page.backend.lastError = message
-            else joinPw.text = ""
+            else { joinPw.text = ""; joinStoragePw.text = "" }
         }
     }
 
     function submitJoin() {
         if (backend.syncBusy || joinUrl.text.trim().length === 0) return
         backend.lastError = ""
-        backend.joinFromServer(joinUrl.text, joinAccount.text, joinPw.text)
+        if (fromStorage) backend.joinFromStorage(joinUrl.text, joinAccount.text, joinStoragePw.text, joinPw.text)
+        else backend.joinFromServer(joinUrl.text, joinAccount.text, joinPw.text)
     }
 
     function submit() {
@@ -110,24 +112,39 @@ Kirigami.Page {
             horizontalAlignment: Text.AlignHCenter
             color: Ink.textMuted
             text: page.joining
-                  ? qsTr("Already using Tenebrary on another device? Sign in to your sync server with your vault password to bring the vault here.")
+                  ? qsTr("Already using Tenebrary on another device? Sign in where it syncs to bring the vault here.")
                   : qsTr("Everything you write is encrypted with this password. There is no way to recover it if you forget it, so store it in your password manager.")
         }
-        // --- join from a sync server ---
+        // --- join from a sync server or storage ---
+        Controls.ComboBox {
+            id: joinWay
+            Layout.fillWidth: true
+            visible: page.joining
+            enabled: !page.backend.syncBusy
+            model: [qsTr("Tenebrary server or folder"), qsTr("WebDAV storage (Nextcloud, NAS…)")]
+        }
         Controls.TextField {
             id: joinUrl
             Layout.fillWidth: true
             visible: page.joining
             enabled: !page.backend.syncBusy
-            placeholderText: qsTr("Server (https://…) or folder")
+            placeholderText: page.fromStorage ? qsTr("Address (https://…)") : qsTr("Server (https://…) or folder")
             onAccepted: joinAccount.visible ? joinAccount.forceActiveFocus() : joinPw.forceActiveFocus()
         }
         Controls.TextField {
             id: joinAccount
             Layout.fillWidth: true
-            visible: page.joining && !/^(\/|~\/)/.test(joinUrl.text.trim())
+            visible: page.joining && (page.fromStorage || !/^(\/|~\/)/.test(joinUrl.text.trim()))
             enabled: !page.backend.syncBusy
-            placeholderText: qsTr("Account")
+            placeholderText: page.fromStorage ? qsTr("User name") : qsTr("Account")
+            onAccepted: (page.fromStorage ? joinStoragePw : joinPw).forceActiveFocus()
+        }
+        Kirigami.PasswordField {
+            id: joinStoragePw
+            Layout.fillWidth: true
+            visible: page.fromStorage
+            enabled: !page.backend.syncBusy
+            placeholderText: qsTr("Storage password (or app password)")
             onAccepted: joinPw.forceActiveFocus()
         }
         Kirigami.PasswordField {

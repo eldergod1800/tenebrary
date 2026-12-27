@@ -31,7 +31,7 @@ fn hex(bytes: &[u8]) -> String {
 /// https:// to anywhere, http:// only to this machine. Nothing that makes
 /// an address look like another one: `http://localhost:80@example.com` goes
 /// to example.com.
-fn check_address(base: &str) -> Result<()> {
+pub(crate) fn check_address(base: &str) -> Result<()> {
     let odd = || Error::Target("that isn't a server address (like https://sync.example.com)".into());
     let https = || Error::Target("the server address must start with https://".into());
     if base.contains(|c: char| c.is_whitespace() || c.is_control() || "@\\?#%".contains(c)) {
@@ -223,7 +223,7 @@ impl HttpTarget {
     }
 }
 
-fn net(e: ureq::Error) -> Error {
+pub(crate) fn net(e: ureq::Error) -> Error {
     Error::Unreachable(e.to_string())
 }
 

@@ -367,6 +367,12 @@ impl PimApp {
         };
         outcome(sync::setup(&mut h, &dir, &url, &account, &pw, &invite))
     }
+    /// Through WebDAV storage; `password` is the storage's.
+    pub fn sync_setup_storage(&self, url: String, user: String, password: String) -> R<SyncResult> {
+        let pw = Zeroizing::new(password);
+        let mut h = self.a().background_handle().map_err(fail)?;
+        outcome(sync::setup_storage(&mut h, &url, &user, &pw))
+    }
     pub fn sync_sign_in(&self, password: String) -> R<SyncResult> {
         let pw = Zeroizing::new(password);
         let mut h = self.a().background_handle().map_err(fail)?;
@@ -394,6 +400,17 @@ impl PimApp {
     /// Returns the message to show.
     pub fn join_from_server(&self, url: String, account: String, password: String) -> R<String> {
         let pw = Zeroizing::new(password);
+        self.join(|dir| sync::join(dir, &url, &account, &pw))
+    }
+    /// The same from WebDAV storage. `password` is the vault's.
+    pub fn join_from_storage(&self, url: String, user: String, storage_password: String, password: String) -> R<String> {
+        let (storage, pw) = (Zeroizing::new(storage_password), Zeroizing::new(password));
+        self.join(|dir| sync::join_storage(dir, &url, &user, &storage, &pw))
+    }
+}
+
+impl PimApp {
+    fn join(&self, fetch: impl FnOnce(&std::path::Path) -> Result<(pim_core::Vault, String), String>) -> R<String> {
         let dir = {
             let a = self.a();
             if a.is_unlocked() || a.vault_exists() {
@@ -401,7 +418,7 @@ impl PimApp {
             }
             a.dir().to_path_buf()
         };
-        let (vault, msg) = sync::join(&dir, &url, &account, &pw).map_err(fail)?;
+        let (vault, msg) = fetch(&dir).map_err(fail)?;
         self.a().set_vault(vault);
         Ok(msg)
     }

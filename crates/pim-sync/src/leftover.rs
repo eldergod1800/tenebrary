@@ -19,7 +19,7 @@ use pim_core::store::Vault;
 use pim_core::Hlc;
 use serde::{Deserialize, Serialize};
 
-use crate::{set_state_json, state_json, Report, Result, Target};
+use crate::{send_blob, set_state_json, state_json, Report, Result, Target};
 
 const HOUR_MS: u64 = 3_600_000;
 const DAY_MS: u64 = 24 * HOUR_MS;
@@ -57,8 +57,7 @@ pub fn clean(vault: &Vault, target: &dyn Target, now: u64, wait: u64) -> Result<
     let mut done = Cleaned::default();
     for (name, b) in &used {
         if !there.contains(name) && vault.has_blob(b) {
-            target.put_blob(name, &vault.blob_sealed(b)?)?;
-            done.put_back += 1;
+            done.put_back += send_blob(vault, target, b, name)? as usize;
         }
     }
     let before: Seen = state_json(vault, target, "attachments")?;

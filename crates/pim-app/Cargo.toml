@@ -23,4 +23,5 @@ uuid = "1"
 zeroize = "1"
 
 [dev-dependencies]
+httpdate = "1"
 pim-core = { path = "../pim-core", features = ["insecure-test-kdf"] }

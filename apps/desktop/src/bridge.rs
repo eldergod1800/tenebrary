@@ -80,6 +80,8 @@ pub mod qobject {
         /// Result arrives as syncFinished.
         #[qinvokable]
         fn sync_setup(self: Pin<&mut Backend>, url: &QString, account: &QString, password: &QString, invite: &QString);
+        #[qinvokable]
+        fn sync_setup_storage(self: Pin<&mut Backend>, url: &QString, user: &QString, password: &QString);
         /// One sync round in the background (no-op if busy or not set up).
         #[qinvokable]
         fn sync_now(self: Pin<&mut Backend>);
@@ -96,6 +98,8 @@ pub mod qobject {
         /// with the vault password. Result as syncFinished; unlocked on success.
         #[qinvokable]
         fn join_from_server(self: Pin<&mut Backend>, url: &QString, account: &QString, password: &QString);
+        #[qinvokable]
+        fn join_from_storage(self: Pin<&mut Backend>, url: &QString, user: &QString, storage_password: &QString, password: &QString);
 
         /// The vault is about to lock: save what is being typed.
         #[qsignal]

@@ -51,6 +51,8 @@ import app.pim.mobile.str
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
+internal val syncWays = listOf("Tenebrary server", "WebDAV storage")
+
 @Composable
 fun SettingsScreen(modifier: Modifier, onAbout: () -> Unit, onTrash: () -> Unit) {
     val rev by Pim.revision.collectAsState()
@@ -62,6 +64,7 @@ fun SettingsScreen(modifier: Modifier, onAbout: () -> Unit, onTrash: () -> Unit)
     var account by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var invite by remember { mutableStateOf("") }
+    var storage by remember { mutableStateOf(false) }
     var working by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
 
@@ -98,7 +101,7 @@ fun SettingsScreen(modifier: Modifier, onAbout: () -> Unit, onTrash: () -> Unit)
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("Sync", style = MaterialTheme.typography.titleMedium)
                 if (info.optBoolean("configured")) {
-                    val where = if (info.str("kind") == "server") "${info.str("account")} on ${info.str("url")}" else info.str("url")
+                    val where = if (info.str("kind") != "folder") "${info.str("account")} on ${info.str("url")}" else info.str("url")
                     Text(where, style = MaterialTheme.typography.bodyMedium)
                     val last = info.optLong("lastOk", 0)
                     val status = when {
@@ -112,9 +115,10 @@ fun SettingsScreen(modifier: Modifier, onAbout: () -> Unit, onTrash: () -> Unit)
                     if (pending > 0) Text("$pending change${if (pending == 1) "" else "s"} waiting to upload", style = MaterialTheme.typography.bodySmall)
                     if (info.str("lastError").isNotEmpty()) Text(info.str("lastError"), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                     if (info.optBoolean("needsSignIn")) {
-                        Text("Sign in again with your vault password. If you changed it on another device, use the new one.")
+                        val theirs = info.str("signInWith") == "storage"
+                        Text(if (theirs) "Enter the new password (or app password) of your storage." else "Sign in again with your vault password. If you changed it on another device, use the new one.")
                         OutlinedTextField(
-                            password, { password = it }, Modifier.fillMaxWidth(), label = { Text("Vault password") }, singleLine = true,
+                            password, { password = it }, Modifier.fillMaxWidth(), label = { Text(if (theirs) "Storage password" else "Vault password") }, singleLine = true,
                             visualTransformation = PasswordVisualTransformation(),
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                         )
@@ -125,19 +129,25 @@ fun SettingsScreen(modifier: Modifier, onAbout: () -> Unit, onTrash: () -> Unit)
                         TextButton(onClick = { co.launch { io { Locked.disable(ctx); Pim.core.syncDisable() }; Pim.changed() } }) { Text("Stop syncing") }
                     }
                 } else {
-                    Text("Keep this phone and your other devices in step through your own server. Everything is encrypted before it leaves the phone.", style = MaterialTheme.typography.bodySmall)
-                    OutlinedTextField(server, { server = it }, Modifier.fillMaxWidth(), label = { Text("Server") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri))
-                    OutlinedTextField(account, { account = it }, Modifier.fillMaxWidth(), label = { Text("Account") }, singleLine = true)
+                    Text(
+                        if (storage) "Keep this phone and your other devices in step through storage you already have, if it offers WebDAV: Nextcloud, ownCloud, a NAS and many online services. Everything is encrypted before it leaves the phone."
+                        else "Keep this phone and your other devices in step through your own server. Everything is encrypted before it leaves the phone.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    Choice("Sync through", syncWays[if (storage) 1 else 0], syncWays) { storage = it == 1; password = "" }
+                    OutlinedTextField(server, { server = it }, Modifier.fillMaxWidth(), label = { Text(if (storage) "Address" else "Server") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri))
+                    OutlinedTextField(account, { account = it }, Modifier.fillMaxWidth(), label = { Text(if (storage) "User name" else "Account") }, singleLine = true)
                     OutlinedTextField(
-                        password, { password = it }, Modifier.fillMaxWidth(), label = { Text("Vault password") }, singleLine = true,
+                        password, { password = it }, Modifier.fillMaxWidth(), label = { Text(if (storage) "Storage password (or app password)" else "Vault password") }, singleLine = true,
                         visualTransformation = PasswordVisualTransformation(),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                     )
-                    OutlinedTextField(invite, { invite = it }, Modifier.fillMaxWidth(), label = { Text("Invite code (new account only)") }, singleLine = true)
+                    if (!storage) OutlinedTextField(invite, { invite = it }, Modifier.fillMaxWidth(), label = { Text("Invite code (new account only)") }, singleLine = true)
                     Button(
                         onClick = {
                             val (s, a, p, i) = listOf(server.trim(), account.trim(), password, invite.trim())
-                            run { Pim.core.syncSetup(s, a, p, i).message }
+                            val through = storage
+                            run { (if (through) Pim.core.syncSetupStorage(s, a, p) else Pim.core.syncSetup(s, a, p, i)).message }
                         },
                         enabled = password.isNotEmpty() && account.isNotBlank() && !working,
                     ) { Text("Start syncing") }
@@ -174,7 +184,7 @@ fun SettingsScreen(modifier: Modifier, onAbout: () -> Unit, onTrash: () -> Unit)
 
 /** A setting with a few choices. */
 @Composable
-private fun Choice(label: String, now: String, choices: List<String>, onPick: (Int) -> Unit) {
+internal fun Choice(label: String, now: String, choices: List<String>, onPick: (Int) -> Unit) {
     var open by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(label, Modifier.weight(1f))

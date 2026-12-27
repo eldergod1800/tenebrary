@@ -127,6 +127,12 @@ impl qobject::Backend {
         self.spawn_with_handle(move |v| sync::setup(v, &dir, &url, &account, &pw, &invite));
     }
 
+    pub fn sync_setup_storage(self: Pin<&mut Self>, url: &QString, user: &QString, password: &QString) {
+        let (url, user) = (url.to_string(), user.to_string());
+        let pw = Zeroizing::new(password.to_string());
+        self.spawn_with_handle(move |v| sync::setup_storage(v, &url, &user, &pw));
+    }
+
     pub fn sync_sign_in(mut self: Pin<&mut Self>, password: &QString) {
         let pw = Zeroizing::new(password.to_string());
         let started = self.as_mut().spawn_switch(move |v| sync::sign_in(v, &pw), |this, out| this.sync_done(out));
@@ -140,17 +146,27 @@ impl qobject::Backend {
         self.as_mut().bump();
     }
 
-    pub fn join_from_server(mut self: Pin<&mut Self>, url: &QString, account: &QString, password: &QString) {
+    pub fn join_from_server(self: Pin<&mut Self>, url: &QString, account: &QString, password: &QString) {
+        let (url, account) = (url.to_string(), account.to_string());
+        let pw = Zeroizing::new(password.to_string());
+        self.join_with(move |dir| sync::join(dir, &url, &account, &pw));
+    }
+
+    pub fn join_from_storage(self: Pin<&mut Self>, url: &QString, user: &QString, storage_password: &QString, password: &QString) {
+        let (url, user) = (url.to_string(), user.to_string());
+        let (storage, pw) = (Zeroizing::new(storage_password.to_string()), Zeroizing::new(password.to_string()));
+        self.join_with(move |dir| sync::join_storage(dir, &url, &user, &storage, &pw));
+    }
+
+    fn join_with(mut self: Pin<&mut Self>, fetch: impl FnOnce(&std::path::Path) -> Result<(Vault, String), String> + Send + 'static) {
         if *self.sync_busy() || self.app.is_unlocked() {
             return;
         }
-        let (url, account) = (url.to_string(), account.to_string());
-        let pw = Zeroizing::new(password.to_string());
         let dir = self.app.dir().to_path_buf();
         self.as_mut().set_sync_busy(true);
         let thread = self.qt_thread();
         std::thread::spawn(move || {
-            let res = sync::join(&dir, &url, &account, &pw);
+            let res = fetch(&dir);
             let _ = thread.queue(move |mut this: Pin<&mut qobject::Backend>| {
                 this.as_mut().set_sync_busy(false);
                 match res {

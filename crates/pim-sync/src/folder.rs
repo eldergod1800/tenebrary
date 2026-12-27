@@ -75,6 +75,20 @@ impl FolderTarget {
     }
 }
 
+/// The text of a `removed` file: what it held, and `seqs`.
+pub(crate) fn ranges(removed: Vec<(u64, u64)>, seqs: &[u64]) -> String {
+    let mut all: Vec<(u64, u64)> = removed.into_iter().chain(seqs.iter().map(|s| (*s, *s))).collect();
+    all.sort_unstable();
+    let mut ranges: Vec<(u64, u64)> = Vec::new();
+    for (a, b) in all {
+        match ranges.last_mut() {
+            Some(r) if a <= r.1 + 1 => r.1 = r.1.max(b),
+            _ => ranges.push((a, b)),
+        }
+    }
+    ranges.iter().map(|(a, b)| format!("{a}-{b}\n")).collect()
+}
+
 /// Writes via a temporary file so a reader never sees half a file.
 /// `exclusive`: fail with [`Error::Exists`] instead of replacing.
 fn write_atomic(path: &Path, bytes: &[u8], exclusive: bool) -> Result<()> {
@@ -172,16 +186,7 @@ impl Target for FolderTarget {
         if self.heads()?.get(&device).is_none_or(|last| top >= last) {
             return Err(Error::Target("the last record can't be removed".into()));
         }
-        let mut all: Vec<(u64, u64)> = self.removed(device)?.into_iter().chain(seqs.iter().map(|s| (*s, *s))).collect();
-        all.sort_unstable();
-        let mut ranges: Vec<(u64, u64)> = Vec::new();
-        for (a, b) in all {
-            match ranges.last_mut() {
-                Some(r) if a <= r.1 + 1 => r.1 = r.1.max(b),
-                _ => ranges.push((a, b)),
-            }
-        }
-        let text: String = ranges.iter().map(|(a, b)| format!("{a}-{b}\n")).collect();
+        let text = ranges(self.removed(device)?, seqs);
         write_atomic(&dir.join("removed"), text.as_bytes(), false)?;
         for s in seqs {
             match std::fs::remove_file(dir.join(format!("{s:020}"))) {
@@ -245,6 +250,9 @@ impl Target for FolderTarget {
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
                 Err(e) => return Err(e.into()),
             };
+            // A device that syncs here over WebDAV notes a use in a file.
+            let noted = std::fs::metadata(self.dir_of(self.epoch()).join("used").join(name)).and_then(|m| m.modified()).ok();
+            let used = noted.map_or(used, |n| n.max(used));
             // One from the future was used just now by a device whose clock is off.
             if used.elapsed().is_ok_and(|t| t.as_millis() as u64 >= crate::FRESH) {
                 std::fs::remove_file(&path)?;
@@ -286,7 +294,7 @@ impl Target for FolderTarget {
         self.put_header(r.header)?;
         // The old ones. A leftover does no harm: nobody reads it any more.
         let old = self.dir_of(self.epoch());
-        for d in ["log", "blobs"] {
+        for d in ["log", "blobs", "used"] {
             let _ = std::fs::remove_dir_all(old.join(d));
         }
         let _ = std::fs::remove_file(self.root.join("reminders"));
