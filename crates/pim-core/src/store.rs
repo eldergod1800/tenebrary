@@ -1652,6 +1652,11 @@ impl Vault {
                 }
             }
         }
+        for (blob, _) in item.body.files() {
+            if is_hash(&blob.0) && !out.contains(&blob) {
+                out.push(blob);
+            }
+        }
         out
     }
 
@@ -1663,6 +1668,14 @@ impl Vault {
 
     pub fn has_blob(&self, blob: &BlobRef) -> bool {
         is_hash(&blob.0) && self.blob_path(&blob.0).exists()
+    }
+
+    /// The attachment's size in bytes, without opening it.
+    pub fn blob_size(&self, blob: &BlobRef) -> Option<u64> {
+        if !is_hash(&blob.0) {
+            return None;
+        }
+        std::fs::metadata(self.blob_path(&blob.0)).ok().map(|m| m.len().saturating_sub(crypto::SEAL_OVERHEAD as u64))
     }
 
     /// The attachment exactly as stored (already encrypted).

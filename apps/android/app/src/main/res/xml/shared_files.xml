@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Readable copies of attached files, handed to other apps one at a time and
+     only when the user opens one. The folder is wiped on lock. -->
+<paths>
+    <cache-path name="files" path="pim/" />
+</paths>

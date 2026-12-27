@@ -126,6 +126,23 @@ impl PimApp {
     pub fn save_note_blocks(&self, id: String, title: String, blocks: String) -> R<bool> {
         self.a().save_note_blocks(&id, &title, &blocks).map_err(fail)
     }
+    /// Stores the file at `path` encrypted; JSON {blob, name, size}.
+    pub fn add_file(&self, path: String, name: String) -> R<String> {
+        self.a().add_file(&path, &name).map_err(fail)
+    }
+    /// JSON {here, size, program}.
+    pub fn file_info(&self, blob: String, name: String) -> String {
+        self.a().file_info(&blob, &name)
+    }
+    /// Path of a readable copy in the cache folder, gone on lock. Not for
+    /// programs.
+    pub fn open_file(&self, blob: String, name: String) -> R<String> {
+        self.a().open_file(&blob, &name).map_err(fail)
+    }
+    /// The same for any file, to save it somewhere.
+    pub fn file_copy(&self, blob: String, name: String) -> R<String> {
+        self.a().file_copy(&blob, &name).map_err(fail)
+    }
     pub fn set_flag(&self, id: String, key: String, value: String) -> R<()> {
         self.a().set_flag(&id, &key, &value).map_err(fail)
     }

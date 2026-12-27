@@ -2,6 +2,7 @@
 //
 // The rich-text editor shared by Notes (full toolbar) and Memos (compact).
 // Loads/saves through Backend; formatting goes through DocumentHandler.
+import QtCore
 import QtQuick
 import QtQuick.Layouts
 import QtQuick.Controls as Controls
@@ -116,6 +117,10 @@ ColumnLayout {
                 onTriggered: imageDialog.open()
             },
             Kirigami.Action {
+                icon.name: "mail-attachment"; text: qsTr("Attach a file…")
+                onTriggered: attachDialog.open()
+            },
+            Kirigami.Action {
                 icon.name: "insert-link"; text: qsTr("Link to an item…")
                 onTriggered: linkPicker.openAt(false)
             }
@@ -197,6 +202,10 @@ ColumnLayout {
             Kirigami.Action {
                 icon.name: "insert-image"; text: qsTr("Insert image…")
                 onTriggered: imageDialog.open()
+            },
+            Kirigami.Action {
+                icon.name: "mail-attachment"; text: qsTr("Attach a file…")
+                onTriggered: attachDialog.open()
             },
             Kirigami.Action {
                 icon.name: "insert-table"; text: qsTr("Table")
@@ -288,13 +297,20 @@ ColumnLayout {
             placeholderText: editor.compact ? qsTr("Take a note…") : qsTr("Start writing. Type [[ to link to anything, - for a list, [] for a checklist, # for a heading.")
             background: Rectangle { color: editor.paperColor }
             property int lastLength: 0
+            property bool endingLink: false
 
             onTextChanged: {
                 if (editor.loading) {
                     lastLength = length
                     return
                 }
-                const grew = length > lastLength
+                const added = length - lastLength
+                const grew = added > 0
+                if (grew && !endingLink) {
+                    endingLink = true
+                    handler.endFileLink(added)
+                    endingLink = false
+                }
                 lastLength = length
                 editor.markDirty()
                 if (!grew || cursorPosition < 1)
@@ -307,7 +323,8 @@ ColumnLayout {
                 }
             }
 
-            onLinkHovered: link => tip.text = link
+            onLinkHovered: link => tip.text = !link ? "" : link.startsWith("pim-blob:") ? qsTr("Click to open or save this file")
+                                            : link.startsWith("pim:") ? qsTr("Click to open this item") : link + "\n" + qsTr("Click to open")
             hoverEnabled: true
 
             Keys.onTabPressed: event => {
@@ -333,10 +350,17 @@ ColumnLayout {
                             return
                         }
                     }
-                    if (tapper.point.modifiers & Qt.ControlModifier) {
-                        const href = handler.linkAt(pos)
-                        if (href && editor.window)
-                            editor.window.openLink(href)
+                    // the letter under the pointer (positionAt gives the nearest
+                    // gap); TextArea.linkAt finds nothing with our margins
+                    const gap = area.positionToRectangle(pos)
+                    const at = p.x >= gap.x ? pos : pos - 1
+                    const href = at >= 0 && p.y >= gap.y && p.y <= gap.y + gap.height ? handler.linkAt(at) : ""
+                    if (href) {
+                        // Qt selects a clicked link: typing would replace it
+                        let end = at
+                        while (handler.linkAt(end) === href) end++
+                        Qt.callLater(() => { area.cursorPosition = end })
+                        editor.linkClicked(href, handler.linkText(at), p.x, p.y, tapper.point.modifiers & Qt.ControlModifier)
                     }
                 }
             }
@@ -348,7 +372,130 @@ ColumnLayout {
         visible: text.length > 0 && area.hoveredLink.length > 0
         text: ""
         delay: 400
-        contentItem: Controls.Label { text: tip.text + "\n" + qsTr("Ctrl+click to open") }
+        contentItem: Controls.Label { text: tip.text }
+    }
+
+    // ───────────── links and attached files ─────────────
+    readonly property alias linkBox: linkBox
+    // what the last click opened; the self-test looks here instead
+    property string opened: ""
+
+    function fileUrl(path) { return "file://" + path.split("/").map(encodeURIComponent).join("/") }
+    function linkClicked(href, name, x, y, direct) {
+        linkBox.href = href
+        linkBox.isFile = href.startsWith("pim-blob:")
+        linkBox.name = name.replace(/^📎 ?/, "").trim()
+        linkBox.info = linkBox.isFile ? JSON.parse(backend.fileInfo(linkBox.blob, linkBox.name)) : ({})
+        if (direct && !(linkBox.isFile && linkBox.info.program)) {
+            openClicked()
+            return
+        }
+        const at = area.mapToItem(editor, x, y)
+        linkBox.x = Math.max(0, Math.min(at.x - 20, editor.width - linkBox.width))
+        linkBox.y = at.y + 14 + linkBox.implicitHeight > editor.height ? at.y - linkBox.implicitHeight - 14 : at.y + 14
+        linkBox.open()
+    }
+    function openClicked() {
+        linkBox.close()
+        if (!linkBox.isFile) {
+            opened = linkBox.href
+            if (editor.window) editor.window.openLink(linkBox.href)
+            return
+        }
+        const path = backend.openFile(linkBox.blob, linkBox.name)
+        if (!path) {
+            tell(backend.lastError)
+            return
+        }
+        opened = path
+        if (editor.window && editor.window.selfTesting) return
+        if (!Qt.openUrlExternally(fileUrl(path)))
+            tell(qsTr("No app on this computer opens this kind of file. You can save a copy instead."))
+    }
+    function saveClicked(path) {
+        if (backend.saveFile(linkBox.blob, path)) tell(qsTr("Saved a copy of “%1”.").arg(linkBox.name))
+        else tell(backend.lastError)
+    }
+    function attach(path) {
+        const added = backend.addFile(path)
+        if (!added) {
+            tell(backend.lastError)
+            return false
+        }
+        const f = JSON.parse(added)
+        handler.insertFile(f.blob, f.name)
+        markDirty()
+        area.forceActiveFocus()
+        return true
+    }
+    function tell(message) { if (editor.window) editor.window.showPassiveNotification(message, "long") }
+
+    Controls.Popup {
+        id: linkBox
+        objectName: "linkBox"
+        parent: editor
+        property string href
+        property string name
+        property bool isFile
+        property var info: ({})
+        readonly property string blob: isFile ? href.slice(9) : ""
+        padding: 12
+        width: Math.min(Math.max(240, linkCol.implicitWidth + 2 * padding), Math.max(240, editor.width - 16), 460)
+        background: Rectangle { color: Ink.raised; radius: 10; border.color: Ink.line }
+        contentItem: ColumnLayout {
+            id: linkCol
+            spacing: 8
+            Controls.Label {
+                Layout.fillWidth: true
+                text: linkBox.isFile || linkBox.href.startsWith("pim:") ? linkBox.name : linkBox.href
+                textFormat: Text.PlainText
+                elide: Text.ElideMiddle
+                color: Ink.textStrong
+            }
+            Controls.Label {
+                Layout.fillWidth: true
+                visible: linkBox.isFile
+                wrapMode: Text.Wrap
+                color: Ink.textBody
+                font: Kirigami.Theme.smallFont
+                text: !linkBox.info.here ? qsTr("This file isn't on this device yet. Sync, then try again.")
+                    : linkBox.info.program ? qsTr("%1. This is a program or script, so it can only be saved.").arg(Qt.locale().formattedDataSize(linkBox.info.size))
+                    : Qt.locale().formattedDataSize(linkBox.info.size)
+            }
+            RowLayout {
+                spacing: 8
+                Controls.Button {
+                    objectName: "linkOpen"
+                    icon.name: "document-open"
+                    text: qsTr("Open")
+                    visible: !linkBox.isFile || (!!linkBox.info.here && !linkBox.info.program)
+                    onClicked: editor.openClicked()
+                }
+                Controls.Button {
+                    objectName: "linkSave"
+                    icon.name: "document-save-as"
+                    text: qsTr("Save a copy…")
+                    visible: linkBox.isFile && !!linkBox.info.here
+                    onClicked: {
+                        linkBox.close()
+                        copyDialog.selectedFile = copyDialog.currentFolder + "/" + encodeURIComponent(editor.backend.fileSaveName(linkBox.name))
+                        copyDialog.open()
+                    }
+                }
+            }
+        }
+    }
+    Dialogs.FileDialog {
+        id: copyDialog
+        fileMode: Dialogs.FileDialog.SaveFile
+        title: qsTr("Save a copy")
+        currentFolder: StandardPaths.writableLocation(StandardPaths.DocumentsLocation)
+        onAccepted: editor.saveClicked(decodeURIComponent(selectedFile.toString().replace(/^file:\/\//, "")))
+    }
+    Dialogs.FileDialog {
+        id: attachDialog
+        title: qsTr("Attach a file")
+        onAccepted: editor.attach(decodeURIComponent(selectedFile.toString().replace(/^file:\/\//, "")))
     }
 
     // ───────────── pickers ─────────────
@@ -381,6 +528,8 @@ ColumnLayout {
             const url = editor.backend.addImage(path)
             if (url) {
                 probe.source = url
+            } else {
+                editor.tell(editor.backend.lastError)
             }
         }
     }

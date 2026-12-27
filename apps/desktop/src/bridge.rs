@@ -262,6 +262,19 @@ pub mod qobject {
         /// Encrypts an image file into the vault; returns the URL the editor shows it with.
         #[qinvokable]
         fn add_image(self: Pin<&mut Backend>, file_url: &QString) -> QString;
+        /// Encrypts any file into the vault; JSON {blob, name, size}, or "".
+        #[qinvokable]
+        fn add_file(self: Pin<&mut Backend>, path: &QString) -> QString;
+        /// JSON {here, size, program} of an attached file.
+        #[qinvokable]
+        fn file_info(self: &Backend, blob: &QString, name: &QString) -> QString;
+        /// Path of a readable copy, gone on lock and exit; "" on failure.
+        #[qinvokable]
+        fn open_file(self: Pin<&mut Backend>, blob: &QString, name: &QString) -> QString;
+        #[qinvokable]
+        fn save_file(self: Pin<&mut Backend>, blob: &QString, path: &QString) -> bool;
+        #[qinvokable]
+        fn file_save_name(self: &Backend, name: &QString) -> QString;
         /// Suggested export file name. section: "note" | "memo" | "" (all);
         /// format: "markdown" | "html" | "backup".
         #[qinvokable]
@@ -689,6 +702,35 @@ impl qobject::Backend {
         // Not a change to any item yet: no revision bump.
         match self.as_mut().rust_mut().app.add_image(&s(file_url)) {
             Ok(src) => q(&src),
+            Err(e) => {
+                self.fail(e);
+                QString::default()
+            }
+        }
+    }
+    pub fn add_file(mut self: Pin<&mut Self>, path: &QString) -> QString {
+        let r = self.as_mut().rust_mut().app.add_file(&s(path), "");
+        self.text_or_error(r)
+    }
+    pub fn file_info(&self, blob: &QString, name: &QString) -> QString {
+        q(&self.app.file_info(&s(blob), &s(name)))
+    }
+    pub fn open_file(self: Pin<&mut Self>, blob: &QString, name: &QString) -> QString {
+        let r = self.app.open_file(&s(blob), &s(name));
+        self.text_or_error(r)
+    }
+    pub fn save_file(self: Pin<&mut Self>, blob: &QString, path: &QString) -> bool {
+        match self.app.save_file(&s(blob), &s(path)) {
+            Ok(()) => true,
+            Err(e) => self.fail(e),
+        }
+    }
+    pub fn file_save_name(&self, name: &QString) -> QString {
+        q(&self.app.file_save_name(&s(name)))
+    }
+    fn text_or_error(self: Pin<&mut Self>, r: Result<String, String>) -> QString {
+        match r {
+            Ok(t) => q(&t),
             Err(e) => {
                 self.fail(e);
                 QString::default()

@@ -8,7 +8,7 @@
 //! carry those marks.
 
 use pim_core::html::{self, HtmlOptions};
-use pim_core::model::{Block, Inline, RichDoc, Span};
+use pim_core::model::{BlobRef, Block, Inline, RichDoc, Span};
 use serde_json::{json, Value};
 
 use crate::{err, parse_id, summary, App, Res};
@@ -96,8 +96,9 @@ fn from_edit(k: &str, text: &str, e: &Value) -> Block {
 
 impl App {
     /// JSON {id, section, title, tags, updated, pinned …, blocks:[{i, kind,
-    /// text, level, indent, checked, editable, marked, html, image}]}.
-    /// `image`: a cached file:// path for image blocks.
+    /// text, level, indent, checked, editable, marked, html, image, blob}]}.
+    /// `image`: a cached file:// path for image blocks; `blob`: which file,
+    /// for file blocks.
     pub fn note_blocks(&self, id: &str) -> String {
         let (Some(v), Some(id)) = (&self.vault, parse_id(id)) else { return "{}".into() };
         let Ok(item) = v.get(id) else { return "{}".into() };
@@ -129,7 +130,10 @@ impl App {
                         j["image"] = json!(format!("{prefix}{}", blob.0));
                         j["text"] = json!(alt);
                     }
-                    Block::File { name, .. } => j["text"] = json!(name),
+                    Block::File { blob, name } => {
+                        j["text"] = json!(name);
+                        j["blob"] = json!(blob.0);
+                    }
                     _ => {}
                 }
                 j
@@ -141,7 +145,7 @@ impl App {
     }
 
     /// Saves a block edit. `blocks`: JSON [{i (index from note_blocks, or -1
-    /// for a new block), kind, text, checked, level, indent}] in the new
+    /// for a new block), kind, text, checked, level, indent, blob}] in the new
     /// order; blocks left out are removed. Ok(false): nothing changed.
     pub fn save_note_blocks(&mut self, id: &str, title: &str, blocks: &str) -> Res<bool> {
         let id = parse_id(id).ok_or("Bad id.")?;
@@ -155,6 +159,14 @@ impl App {
                 let k = e.get("kind").and_then(Value::as_str).unwrap_or("paragraph");
                 let text = e.get("text").and_then(Value::as_str).unwrap_or("");
                 let block = match orig {
+                    // A file just attached (`blob`: from add_file).
+                    None if k == "file" => {
+                        let blob = BlobRef(e.get("blob").and_then(Value::as_str).unwrap_or_default().to_string());
+                        if !v.has_blob(&blob) {
+                            continue;
+                        }
+                        Block::File { blob, name: text.to_string() }
+                    }
                     // Not editable here: kept exactly.
                     Some(o) if text_of(o).is_none() => o.clone(),
                     // Same kind and text: keep its formatting; only the

@@ -20,6 +20,7 @@ mod blocks;
 #[cfg(feature = "clipper")]
 pub mod clipper;
 mod dates;
+pub mod files;
 pub mod reminders;
 pub mod sync;
 mod move_to;
@@ -242,7 +243,7 @@ impl App {
     /// Stores an image file encrypted; returns its source for item HTML.
     pub fn add_image(&mut self, path: &str) -> Res<String> {
         let path = PathBuf::from(path.strip_prefix("file://").unwrap_or(path));
-        let bytes = std::fs::read(&path).map_err(|e| format!("Could not read {}: {e}", path.display()))?;
+        let bytes = files::read_to_add(&path)?;
         let blob = self.change(|v| v.put_blob(&bytes))?;
         if let Some(cache) = self.image_cache() {
             if ensure_private_dir(&cache).is_ok() {
@@ -384,7 +385,7 @@ impl App {
         let Ok(item) = v.get(id) else { return "{}".into() };
         self.cache_images(&item);
         let prefix = self.image_prefix();
-        let opts = HtmlOptions { image_prefix: &prefix, ..Default::default() };
+        let opts = HtmlOptions { image_prefix: &prefix, file_mark: true, ..Default::default() };
         let mut s = summary(&item);
         s["html"] = Value::String(html::to_html(&item.body, &opts));
         s.to_string()

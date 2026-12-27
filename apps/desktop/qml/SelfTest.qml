@@ -344,11 +344,16 @@ QtObject {
                 t.backend.addKey("Test key", "000000")
                 break
             case 23:
+                if (t.lastKey.ok === null && ++t.waits < 20) { t.step--; break } // a busy computer takes longer
+                t.waits = 0
                 t.check(t.lastKey.ok === false && t.lastKey.message === "Wrong security-key PIN.",
                         "wrong key PIN on enrol rejected: " + t.lastKey.message)
+                t.lastKey = { ok: null, message: "" }
                 t.backend.addKey("Test key", "123456")
                 break
             case 24: {
+                if (t.lastKey.ok === null && ++t.waits < 20) { t.step--; break } // a busy computer takes longer
+                t.waits = 0
                 t.check(t.lastKey.ok === true, "key enrolled: " + t.lastKey.message)
                 const slots = JSON.parse(t.backend.keySlots())
                 t.check(slots.length === 1 && slots[0].label === "Test key", "key listed")
@@ -365,11 +370,15 @@ QtObject {
                 t.backend.unlockWithKey("999999")
                 break
             case 27:
+                if (t.backend.lastError !== "Wrong security-key PIN." && ++t.waits < 20) { t.step--; break } // a busy computer takes longer
+                t.waits = 0
                 t.check(!t.backend.unlocked && t.backend.lastError === "Wrong security-key PIN.",
                         "wrong PIN at unlock: " + t.backend.lastError)
                 t.backend.unlockWithKey("123456")
                 break
             case 28: {
+                if (!t.backend.unlocked && ++t.waits < 20) { t.step--; break } // a busy computer takes longer
+                t.waits = 0
                 t.check(t.backend.unlocked, "unlocked with security key")
                 const notes = JSON.parse(t.backend.listItems("note", "", false))
                 t.check(notes.length === 2, "data readable after key unlock (" + notes.length + ")")
@@ -1193,6 +1202,9 @@ QtObject {
             case 84: {
                 const tp = t.app.pageStack.get(0)
                 const row = l => tp.sidebarLists.find(x => x.path === l && !(x.name && tp.isShopping(x.name)))
+                // the page may still be loading the new lists
+                if (!row("Home/Garden/Beds") && ++t.waits < 10) { t.step--; break }
+                t.waits = 0
                 t.check(!!row("Tech") && row("Tech").hasChildren && row("Work").name === "" && row("Work").hasChildren && row("Tech/Computer").label === "Computer" && row("Tech/Computer").depth === 1,
                         "lists shown as folders: " + tp.sidebarLists.map(x => x.depth + x.label).join(", "))
                 t.check(row("Home").name === "Home" && row("Home").hasChildren && row("Home/Garden/Beds").depth === 2, "a list can hold lists")
@@ -1349,6 +1361,76 @@ QtObject {
             }
             case 115: {
                 t.checkTitleStart("the next note")
+                // ── attached files ──
+                t.fileNote = t.backend.createItem("note", "Recorder")
+                t.app.openLink("pim://note/" + t.fileNote)
+                t.app.requestActivate() // or typing goes nowhere
+                break
+            }
+            case 116: {
+                const e = t.findEditor(t.app.pageStack.get(1))
+                t.devtools.writeText(t.outDir + "/Trip plan (final).pdf", "%PDF-1.4 plan")
+                t.check(e.attach(t.outDir + "/Trip plan (final).pdf"), "a file is attached")
+                t.check(e.textArea.getText(0, e.textArea.length).indexOf("📎 Trip plan (final).pdf") === 0, "it shows with a paperclip")
+                t.check(e.handler.linkText(4) === "📎 Trip plan (final).pdf", "the whole name is the link")
+                t.devtools.type(t.app, "Next line")
+                // behind the name: typed text is not part of it
+                e.textArea.cursorPosition = e.handler.linkText(4).length
+                t.devtools.type(t.app, " see p. 4\nand 5")
+                e.save()
+                const b = JSON.parse(t.backend.loadItem(t.fileNote)).html
+                t.check(/">📎 Trip plan \(final\)\.pdf<\/a><\/p>/.test(b), "typing behind a file leaves its name alone: " + b)
+                t.check(b.indexOf("see p. 4") > 0 && b.indexOf("and 5") > 0 && b.indexOf("Next line") > 0, "and the typed text is kept")
+                e.load()
+                t.shot("116-attached-file")
+                break
+            }
+            case 117: {
+                const e = t.findEditor(t.app.pageStack.get(1)), r = e.textArea.positionToRectangle(6)
+                const p = e.textArea.mapToItem(null, r.x + 2, r.y + r.height / 2)
+                const end = e.textArea.positionToRectangle(e.handler.linkText(4).length)
+                const beside = e.textArea.mapToItem(null, end.x + 30, end.y + end.height / 2)
+                t.devtools.click(t.app, beside.x, beside.y)
+                t.check(!e.linkBox.visible, "a click beside a file does nothing")
+                t.devtools.click(t.app, p.x, p.y)
+                break
+            }
+            case 118: {
+                const e = t.findEditor(t.app.pageStack.get(1))
+                t.check(e.linkBox.visible && e.linkBox.isFile && e.linkBox.name === "Trip plan (final).pdf", "a click on the file offers what to do")
+                t.check(e.linkBox.info.here && e.linkBox.info.size === 13 && !e.linkBox.info.program, "with its size")
+                t.check(e.textArea.selectedText === "" && e.textArea.cursorPosition === e.handler.linkText(4).length, "and selects nothing that typing could replace")
+                t.shot("118-file-box")
+                e.openClicked()
+                t.check(e.opened.endsWith("/Trip plan (final).pdf") && !e.linkBox.opened, "Open makes a readable copy: " + e.opened)
+                t.check(e.fileUrl("/a b/c#1%.pdf") === "file:///a%20b/c%231%25.pdf", "odd names make a good address")
+                e.saveClicked(t.outDir + "/copy.pdf")
+                e.textArea.select(0, e.textArea.length)
+                t.check(e.attach(t.outDir + "/copy.pdf"), "the saved copy is a file")
+                t.check(e.handler.linkText(e.handler.plainText().indexOf("copy.pdf")) === "📎 copy.pdf", "and can be attached")
+                t.devtools.writeText(t.outDir + "/setup.sh", "echo")
+                t.check(e.attach(t.outDir + "/setup.sh"), "a script can be attached")
+                e.linkClicked(e.handler.linkAt(e.handler.plainText().indexOf("setup.sh")), "📎 setup.sh", 40, 60, true)
+                t.check(e.linkBox.visible && e.linkBox.info.program, "but is never opened, not even with Ctrl")
+                e.linkBox.close()
+                t.check(["Trip plan (final).pdf", "copy.pdf", "setup.sh", "see p. 4", "and 5", "Next line"].every(x => e.handler.plainText().indexOf(x) >= 0),
+                        "nothing was replaced, not even selected text: " + JSON.stringify(e.handler.plainText()))
+                t.check(!e.attach(t.outDir), "a folder is refused: " + t.backend.lastError)
+                e.linkClicked("https://example.com/a", "a page", 40, 60, false)
+                t.check(e.linkBox.visible && !e.linkBox.isFile, "a web link shows its address")
+                break
+            }
+            case 119: {
+                const e = t.findEditor(t.app.pageStack.get(1))
+                t.shot("119-web-box")
+                e.linkBox.close()
+                e.linkClicked(e.handler.linkAt(e.handler.plainText().indexOf("setup.sh")), "📎 setup.sh", 40, 60, true)
+                break
+            }
+            case 120: {
+                const e = t.findEditor(t.app.pageStack.get(1))
+                t.shotLight("120-script-box-light")
+                e.linkBox.close()
                 t.log("DONE failures=" + t.failures)
                 Qt.exit(t.failures === 0 ? 0 : 1)
             }
@@ -1438,6 +1520,7 @@ QtObject {
         function onPasswordFinished(ok, message) { t.pwDone = { ok: ok, message: message } }
     }
     property string lockNote: ""
+    property string fileNote: ""
     property string lockTask: ""
     property bool hadAutostart: false
     property int waits: 0

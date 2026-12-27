@@ -93,6 +93,11 @@ public:
     Q_INVOKABLE void toggleCodeBlock();
     Q_INVOKABLE void insertHorizontalRule();
     Q_INVOKABLE void insertImage(const QUrl &url, int width);
+    /// Puts an attached file on a line of its own.
+    Q_INVOKABLE void insertFile(const QString &blob, const QString &name);
+    /// Call after typing or pasting `count` characters: text added behind a
+    /// file's name is not part of the name.
+    Q_INVOKABLE void endFileLink(int count);
     Q_INVOKABLE void insertTable(int rows, int columns);
     Q_INVOKABLE void tableInsertRow(bool below);
     Q_INVOKABLE void tableInsertColumn(bool right);
@@ -105,6 +110,8 @@ public:
     Q_INVOKABLE bool isCheckItem(int position) const;
     Q_INVOKABLE int blockStart(int position) const;
     Q_INVOKABLE QString linkAt(int position) const;
+    /// The whole text of the link at `position` (or ending there).
+    Q_INVOKABLE QString linkText(int position) const;
     /// Markdown-style shortcuts at the start of a line, applied after a space:
     /// "# " … "###### ", "- " / "* ", "1. ", "[ ] " / "[] ", "[x] ", "> ", "```".
     /// Returns true if it changed the document.

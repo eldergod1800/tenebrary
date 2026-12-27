@@ -522,6 +522,7 @@ void DocumentHandler::insertImage(const QUrl &url, int width)
     if (c.isNull() || url.isEmpty())
         return;
     c.beginEditBlock();
+    c.setPosition(c.selectionEnd()); // added after selected text, not in its place
     if (!c.block().text().isEmpty()) {
         c.movePosition(QTextCursor::EndOfBlock);
         c.insertBlock(QTextBlockFormat(), QTextCharFormat());
@@ -536,6 +537,49 @@ void DocumentHandler::insertImage(const QUrl &url, int width)
     notify();
 }
 
+// Same as FILE_SCHEME and FILE_MARK in pim-core.
+static const QString fileScheme = QStringLiteral("pim-blob:");
+
+void DocumentHandler::insertFile(const QString &blob, const QString &name)
+{
+    QTextCursor c = textCursor();
+    if (c.isNull() || blob.isEmpty())
+        return;
+    c.beginEditBlock();
+    c.setPosition(c.selectionEnd()); // added after selected text, not in its place
+    if (!c.block().text().isEmpty()) {
+        c.movePosition(QTextCursor::EndOfBlock);
+        c.insertBlock(QTextBlockFormat(), QTextCharFormat());
+    }
+    c.insertText(QStringLiteral("📎 ") + name, linkFormat(fileScheme + blob, m_linkColor));
+    c.insertBlock(QTextBlockFormat(), QTextCharFormat());
+    c.endEditBlock();
+    notify();
+}
+
+void DocumentHandler::endFileLink(int count)
+{
+    QTextDocument *doc = textDocument();
+    const int end = m_cursorPosition, start = end - count;
+    if (!doc || count <= 0 || start < 0)
+        return;
+    const QString href = linkAt(end - 1);
+    // in the middle of the name: that's renaming it
+    if (!href.startsWith(fileScheme) || (doc->characterAt(end) != QChar::ParagraphSeparator && linkAt(end) == href))
+        return;
+    // pasted or put back as a whole, not typed behind a name
+    if (start == 0 || (doc->characterAt(start - 1) != QChar::ParagraphSeparator && linkAt(start - 1) != href))
+        return;
+    if (doc->characterAt(start - 1) == QChar::ParagraphSeparator && doc->findBlock(start).text().startsWith(QStringLiteral("📎")))
+        return;
+    QTextCursor c(doc);
+    c.setPosition(start);
+    c.setPosition(end, QTextCursor::KeepAnchor);
+    c.joinPreviousEditBlock();
+    c.setCharFormat(QTextCharFormat());
+    c.endEditBlock();
+}
+
 void DocumentHandler::insertTable(int rows, int columns)
 {
     QTextCursor c = textCursor();
@@ -548,6 +592,7 @@ void DocumentHandler::insertTable(int rows, int columns)
     tf.setCellSpacing(0);
     tf.setBorderCollapse(true);
     c.beginEditBlock();
+    c.setPosition(c.selectionEnd()); // added after selected text, not in its place
     if (!c.block().text().isEmpty()) {
         c.movePosition(QTextCursor::EndOfBlock);
         c.insertBlock(QTextBlockFormat(), QTextCharFormat());
@@ -627,6 +672,26 @@ QString DocumentHandler::linkAt(int position) const
     c.setPosition(position);
     c.movePosition(QTextCursor::NextCharacter, QTextCursor::KeepAnchor);
     return c.charFormat().anchorHref();
+}
+
+QString DocumentHandler::linkText(int position) const
+{
+    QTextDocument *doc = textDocument();
+    if (!doc)
+        return {};
+    int at = position;
+    QString href = linkAt(at);
+    if (href.isEmpty() && at > 0)
+        href = linkAt(--at);
+    if (href.isEmpty())
+        return {};
+    const QTextBlock b = doc->findBlock(at);
+    int from = at, to = at + 1;
+    while (from > b.position() && linkAt(from - 1) == href)
+        --from;
+    while (to < b.position() + b.length() - 1 && linkAt(to) == href)
+        ++to;
+    return b.text().mid(from - b.position(), to - from);
 }
 
 void DocumentHandler::deleteBefore(int count)

@@ -17,6 +17,14 @@ object AutoLock {
     private var job: Job? = null
     private var leftAt = 0L
 
+    /** Set before opening Android's file picker or an attached file: that
+     *  leaves the app, and locking right away would lose the choice, or wipe
+     *  the file before the other app has read it. */
+    @Volatile var picking = false
+    private const val PICKING_MINUTES = 2
+    private fun limit(ctx: Context): Int =
+        minutes(ctx).let { if (picking && it != NEVER) maxOf(it, PICKING_MINUTES) else it }
+
     fun minutes(ctx: Context): Int = prefs(ctx).getInt("minutes", DEFAULT)
     fun set(ctx: Context, minutes: Int) = prefs(ctx).edit().putInt("minutes", minutes).apply()
     private fun prefs(ctx: Context) = ctx.getSharedPreferences("autolock", Context.MODE_PRIVATE)
@@ -33,7 +41,7 @@ object AutoLock {
     fun left(ctx: Context) {
         if (!Pim.unlocked.value) return
         leftAt = SystemClock.elapsedRealtime()
-        val limit = minutes(ctx)
+        val limit = limit(ctx)
         job?.cancel()
         job = Pim.scope.launch {
             Pim.saveDrafts()
@@ -50,7 +58,8 @@ object AutoLock {
     fun back(ctx: Context) {
         job?.cancel()
         job = null
-        val limit = minutes(ctx)
+        val limit = limit(ctx)
+        picking = false
         if (leftAt > 0 && limit != NEVER && Pim.unlocked.value && SystemClock.elapsedRealtime() - leftAt >= limit * 60_000L) Pim.lock()
         leftAt = 0
     }

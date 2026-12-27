@@ -106,17 +106,17 @@ fun MainScreen() {
 
     editing?.let { id ->
         BackHandler { editing = null }
-        EditorScreen(id, onClose = { editing = null }, onSignIn = { editing = null; settings = true })
+        EditorScreen(id, onClose = { editing = null }, onSignIn = { editing = null; settings = true }, messages = { SnackbarHost(snackbar) })
         return
     }
     if (about) {
         BackHandler { about = false }
-        Scaffold(topBar = { BandBar("About", onBack = { about = false }) }) { pad -> AboutScreen(Modifier.padding(pad)) }
+        Scaffold(snackbarHost = { SnackbarHost(snackbar) }, topBar = { BandBar("About", onBack = { about = false }) }) { pad -> AboutScreen(Modifier.padding(pad)) }
         return
     }
     if (settings) {
         BackHandler { settings = false }
-        Scaffold(topBar = { BandBar("Settings", onBack = { settings = false }) }) { pad -> SettingsScreen(Modifier.padding(pad), onAbout = { about = true }) }
+        Scaffold(snackbarHost = { SnackbarHost(snackbar) }, topBar = { BandBar("Settings", onBack = { settings = false }) }) { pad -> SettingsScreen(Modifier.padding(pad), onAbout = { about = true }) }
         return
     }
 

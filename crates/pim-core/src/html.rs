@@ -13,7 +13,7 @@
 use ego_tree::NodeRef;
 use scraper::{Html, Node};
 
-use crate::model::{BlobRef, Block, Inline, Marks, RichDoc, Span};
+use crate::model::{BlobRef, Block, Inline, Marks, RichDoc, Span, FILE_MARK, FILE_SCHEME};
 use crate::store::is_hash;
 
 /// Pages nested deeper than this are read as plain text: the reader works
@@ -29,11 +29,14 @@ pub struct HtmlOptions<'a> {
     /// stored in the vault. When set, images not in the map are left out
     /// (the importer counts them) instead of becoming broken references.
     pub image_sources: Option<&'a std::collections::HashMap<String, String>>,
+    /// Editor: a paperclip before the names of attached files, so they don't
+    /// look like web links. Reading drops it again.
+    pub file_mark: bool,
 }
 
 impl Default for HtmlOptions<'_> {
     fn default() -> Self {
-        HtmlOptions { image_prefix: "image://pim/", image_sources: None }
+        HtmlOptions { image_prefix: "image://pim/", image_sources: None, file_mark: false }
     }
 }
 
@@ -51,8 +54,6 @@ fn highlight_color(name: Option<&str>) -> String {
     }
     .to_string()
 }
-
-const FILE_SCHEME: &str = "pim-blob:";
 
 // ───────────────────────────── writing ─────────────────────────────
 
@@ -259,8 +260,9 @@ pub fn to_html(doc: &RichDoc, opts: &HtmlOptions) -> String {
             }
             Block::File { blob, name } => {
                 out.push_str(&format!(
-                    "<p><a href=\"{FILE_SCHEME}{}\">{}</a></p>",
+                    "<p><a href=\"{FILE_SCHEME}{}\">{}{}</a></p>",
                     esc_attr(&blob.0),
+                    if opts.file_mark { FILE_MARK } else { "" },
                     esc(name)
                 ));
             }
@@ -644,19 +646,37 @@ impl Reader<'_> {
             if content.iter().all(|s| s.text.trim().is_empty()) && !out.is_empty() {
                 return;
             }
-            let solid: Vec<&Span> = content.iter().filter(|s| !s.text.trim().is_empty()).collect();
-            if let [s] = solid.as_slice() {
-                if let Some(link) = &s.marks.link {
-                    if let Some(hash) = link.strip_prefix(FILE_SCHEME) {
-                        out.push(Block::File { blob: BlobRef(hash.to_string()), name: s.text.clone() });
-                        return;
-                    }
-                }
-            }
             out.push(if quote { Block::Quote { content } } else { Block::Paragraph { content } });
         };
-        let had_image = pieces.iter().any(|p| matches!(p, Piece::Image(_)));
+        // Files and pictures are blocks of their own: text typed on the same
+        // line goes before or after them.
+        let mut had_image = pieces.iter().any(|p| matches!(p, Piece::Image(_)));
+        let mut file: Option<String> = None; // the file whose name is being read
         for p in pieces {
+            let hash = match &p {
+                Piece::Text(s) => s.marks.link.as_deref().and_then(|l| l.strip_prefix(FILE_SCHEME)).map(str::to_string),
+                _ => None,
+            };
+            if let (Some(hash), Piece::Text(s)) = (&hash, &p) {
+                if file.as_ref() == Some(hash) {
+                    // the same name goes on in another style
+                    if let Some(Block::File { name, .. }) = out.last_mut() {
+                        name.push_str(&s.text);
+                    }
+                    continue;
+                }
+                if s.text.trim().is_empty() {
+                    continue;
+                }
+                if cur.iter().any(|s| !s.text.trim().is_empty()) {
+                    flush(&mut cur, out);
+                }
+                cur.clear();
+                out.push(Block::File { blob: BlobRef(hash.clone()), name: s.text.trim_start_matches(FILE_MARK).to_string() });
+                (file, had_image) = (Some(hash.clone()), true);
+                continue;
+            }
+            file = None;
             match p {
                 Piece::Text(s) => cur.push(s),
                 Piece::Image(img) => {

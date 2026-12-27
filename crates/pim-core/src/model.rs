@@ -165,6 +165,11 @@ pub struct RichDoc {
     pub blocks: Vec<Block>,
 }
 
+/// Link target of an attached file inside item HTML: this, then its hash.
+pub const FILE_SCHEME: &str = "pim-blob:";
+/// Shown before a file's name in the desktop editor; never part of the name.
+pub const FILE_MARK: &str = "📎 ";
+
 impl RichDoc {
     /// Plain text of the whole document (for search, previews, link scanning).
     pub fn plain_text(&self) -> String {
@@ -201,6 +206,43 @@ impl RichDoc {
                 Block::Divider | Block::Chart { .. } => {}
             }
             out.push('\n');
+        }
+        out
+    }
+
+    /// Attached files with their names: file blocks, and file links that
+    /// ended up inside a list item, a heading or a table cell.
+    pub fn files(&self) -> Vec<(BlobRef, String)> {
+        let mut out: Vec<(BlobRef, String)> = Vec::new();
+        fn inline(out: &mut Vec<(BlobRef, String)>, i: &Inline) {
+            let mut before: Option<&str> = None;
+            for s in i {
+                let hash = s.marks.link.as_deref().and_then(|l| l.strip_prefix(FILE_SCHEME));
+                match (hash, out.last_mut()) {
+                    // one name, written in two styles
+                    (Some(h), Some((_, name))) if before == Some(h) => name.push_str(&s.text),
+                    (Some(h), _) => out.push((BlobRef(h.to_string()), s.text.clone())),
+                    _ => {}
+                }
+                before = hash;
+            }
+        }
+        for b in &self.blocks {
+            match b {
+                Block::File { blob, name } => out.push((blob.clone(), name.clone())),
+                Block::Paragraph { content }
+                | Block::Heading { content, .. }
+                | Block::Bullet { content, .. }
+                | Block::Numbered { content, .. }
+                | Block::Check { content, .. }
+                | Block::Quote { content }
+                | Block::Callout { content, .. } => inline(&mut out, content),
+                Block::Table { rows, .. } => rows.iter().flatten().for_each(|c| inline(&mut out, c)),
+                _ => {}
+            }
+        }
+        for (_, name) in &mut out {
+            *name = name.trim_start_matches(FILE_MARK).trim().to_string();
         }
         out
     }

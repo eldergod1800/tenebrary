@@ -1,6 +1,8 @@
 package app.pim.mobile.ui
 
 import android.text.Html
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
@@ -28,6 +30,7 @@ import androidx.compose.material.icons.automirrored.filled.FormatIndentDecrease
 import androidx.compose.material.icons.automirrored.filled.FormatIndentIncrease
 import androidx.compose.material.icons.automirrored.filled.FormatListBulleted
 import androidx.compose.material.icons.filled.Archive
+import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.CheckBox
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.FormatListNumbered
@@ -70,6 +73,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -78,6 +82,8 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.pim.mobile.Attachments
+import app.pim.mobile.AutoLock
 import app.pim.mobile.Pim
 import app.pim.mobile.io
 import app.pim.mobile.obj
@@ -102,6 +108,7 @@ private class B(
     val editable: Boolean,
     val html: String,
     val image: String,
+    val blob: String = "",
 ) {
     val key = nextKey++
     var kind by mutableStateOf(kind)
@@ -112,21 +119,22 @@ private class B(
     val focus = FocusRequester()
 
     fun toJson(): JSONObject = JSONObject().put("i", i).put("kind", kind).put("text", value.text)
-        .put("checked", checked).put("level", level).put("indent", indent)
+        .put("checked", checked).put("level", level).put("indent", indent).put("blob", blob)
 
     companion object {
         var nextKey = 0L
         fun from(j: JSONObject) = B(
             j.optInt("i", -1), j.str("kind"), j.str("text"), j.optBoolean("checked"),
-            j.optInt("level", 2), j.optInt("indent", 0), j.optBoolean("editable"), j.str("html"), j.str("image"),
+            j.optInt("level", 2), j.optInt("indent", 0), j.optBoolean("editable"), j.str("html"), j.str("image"), j.str("blob"),
         )
+        fun file(j: JSONObject) = B(-1, "file", j.str("name"), false, 2, 0, false, "", "", j.str("blob"))
         fun blank(kind: String = "paragraph", indent: Int = 0) = B(-1, kind, "", false, 2, indent, true, "", "")
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun EditorScreen(id: String, onClose: () -> Unit, onSignIn: () -> Unit) {
+fun EditorScreen(id: String, onClose: () -> Unit, onSignIn: () -> Unit, messages: @Composable () -> Unit) {
     val blocks = remember(id) { mutableStateListOf<B>() }
     var title by remember(id) { mutableStateOf("") }
     var meta by remember(id) { mutableStateOf(JSONObject()) }
@@ -144,21 +152,29 @@ fun EditorScreen(id: String, onClose: () -> Unit, onSignIn: () -> Unit) {
         title = j.str("title")
         blocks.clear()
         j.optJSONArray("blocks")?.let { a -> for (k in 0 until a.length()) blocks.add(B.from(a.getJSONObject(k))) }
-        if (blocks.isEmpty()) blocks.add(B.blank())
+        // a line to write on, also below a file or a picture
+        if (blocks.isEmpty() || !blocks.last().editable) blocks.add(B.blank())
         loaded = true
         if (blocks.size == 1 && blocks[0].value.text.isEmpty()) focusNext = blocks[0]
     }
 
-    fun payload() = JSONArray().apply { blocks.forEach { put(it.toJson()) } }.toString()
+    // Without the empty line offered below a file or a picture, until
+    // something is written on it: just looking at a note doesn't change it.
+    fun written(): List<B> {
+        val spare = blocks.size > 1 && !blocks[blocks.size - 2].editable && blocks.last().let { it.i < 0 && it.kind == "paragraph" && it.value.text.isEmpty() }
+        return if (spare) blocks.dropLast(1) else blocks.toList()
+    }
+    fun payload() = JSONArray().apply { written().forEach { put(it.toJson()) } }.toString()
 
     // Saves; afterwards every block is at its own position in the body.
     suspend fun save() {
         if (!loaded) return
         val t = title
         val p = payload()
+        val sent = written()
         try {
             val changed = io { Pim.core.saveNoteBlocks(id, t, p) }
-            blocks.forEachIndexed { k, b -> b.i = k }
+            sent.forEachIndexed { k, b -> b.i = k }
             if (changed) Pim.changed()
         } catch (e: Exception) {
             Pim.notices.value = e.reason()
@@ -192,6 +208,23 @@ fun EditorScreen(id: String, onClose: () -> Unit, onSignIn: () -> Unit) {
             }
         }
     }
+    val ctx = LocalContext.current
+    val attach = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) co.launch {
+            try {
+                val b = B.file(io { Attachments.add(ctx, uri) })
+                // where the cursor is; an empty line there stays below the file
+                val at = blocks.indexOf(focused).let { if (it < 0) blocks.lastIndex else it }
+                val line = blocks.getOrNull(at)
+                val empty = line != null && line.editable && line.value.text.isEmpty()
+                blocks.add(if (empty) at else at + 1, b)
+                if (!blocks.last().editable) blocks.add(B.blank())
+                edited()
+            } catch (e: Exception) {
+                Pim.notices.value = e.reason()
+            }
+        }
+    }
     val listState = rememberLazyListState()
     // Opening an entry focuses its text; keep the title and header in view.
     LaunchedEffect(loaded) { if (loaded) { withFrameNanos { }; listState.scrollToItem(0) } }
@@ -222,12 +255,17 @@ fun EditorScreen(id: String, onClose: () -> Unit, onSignIn: () -> Unit) {
     }
 
     Scaffold(
+        snackbarHost = messages,
         topBar = {
             Column {
                 TopAppBar(
                     title = {},
                     navigationIcon = { IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
                     actions = {
+                        IconButton(onClick = {
+                            AutoLock.picking = true
+                            attach.launch(arrayOf("*/*"))
+                        }) { Icon(Icons.Filled.AttachFile, "Attach a file") }
                         if (journal) {
                             val rev by Pim.revision.collectAsState()
                             val starred by produceState(false, rev, id) { value = io { JSONObject(Pim.core.journalEntry(id)).optBoolean("starred") } }
@@ -357,7 +395,11 @@ fun EditorScreen(id: String, onClose: () -> Unit, onSignIn: () -> Unit) {
                         onCheck = { b.checked = it; edited() },
                     )
                 } else {
-                    FixedBlock(b)
+                    if (b.kind == "file") FileBlock(b.blob, b.value.text) {
+                        blocks.remove(b)
+                        if (blocks.isEmpty()) blocks.add(B.blank())
+                        edited()
+                    } else FixedBlock(b)
                 }
             }
             item {
@@ -428,12 +470,12 @@ private fun FixedBlock(b: B) {
         ) {
             Column(Modifier.padding(10.dp)) {
                 val label = when (b.kind) {
-                    "table" -> "Table"; "file" -> "Attachment: ${b.value.text}"; "chart" -> "Chart"
+                    "table" -> "Table"; "chart" -> "Chart"
                     "diagram" -> "Diagram"; "math" -> "Math"; "embed" -> "Linked item"; else -> b.kind
                 }
                 Text("$label · edit on the desktop", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
                 val text = remember(b.html) { Html.fromHtml(b.html, Html.FROM_HTML_MODE_COMPACT).toString().trim() }
-                if (text.isNotEmpty() && b.kind != "file") Text(text, style = MaterialTheme.typography.bodySmall, maxLines = 8)
+                if (text.isNotEmpty()) Text(text, style = MaterialTheme.typography.bodySmall, maxLines = 8)
             }
         }
     }

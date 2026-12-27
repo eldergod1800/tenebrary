@@ -135,6 +135,17 @@ Content-addressed blobs: `BlobRef = BLAKE3(plaintext)`. Each blob is encrypted
 on its own and synced separately (large images don't bloat the change log). The
 same image used twice is stored once.
 
+- A file sits on a line of its own (a file block). Inside a list item, a
+  heading or a table cell it is a `pim-blob:` link; both count as in use, for
+  sync, export and the clean-up of unused attachments.
+- The largest file is 50 MB (`files::MAX_FILE`): the server takes up to 64 MiB
+  at once, and one it refused would hold up the sync.
+- Another program can only open a plain file. **Open** writes a read-only copy
+  (0400) into the private folder that also holds the decrypted pictures: in
+  memory on the desktop, in the app's cache on Android. It is wiped on lock and
+  exit. Android hands it to the chosen app only, for reading only.
+- Programs and scripts are never opened, only saved.
+
 ## 4. Security and cryptography
 
 ### 4.1 Keys

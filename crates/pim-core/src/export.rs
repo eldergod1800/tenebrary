@@ -22,7 +22,7 @@ use zip::write::SimpleFileOptions;
 use crate::html::{self, HtmlOptions};
 use crate::links::Link;
 use crate::markdown::{self, Resolver};
-use crate::model::{Block, Fields, Item, Section};
+use crate::model::{Block, Fields, Item, Section, FILE_SCHEME};
 use crate::store::Vault;
 use crate::{Error, Result};
 
@@ -170,12 +170,12 @@ fn textbundles(vault: &Vault, items: &[Item]) -> Result<(Vec<u8>, Summary)> {
         // Read attachments first so each asset name carries its real extension.
         let mut assets: Vec<(String, String, Vec<u8>)> = Vec::new(); // (hash, name, data)
         let mut used = HashSet::new();
-        for b in &item.body.blocks {
-            let (blob, given) = match b {
-                Block::Image { blob, .. } => (blob, None),
-                Block::File { blob, name } => (blob, Some(name.as_str())),
-                _ => continue,
-            };
+        let files = item.body.files();
+        let pictures = item.body.blocks.iter().filter_map(|b| match b {
+            Block::Image { blob, .. } => Some((blob, None)),
+            _ => None,
+        });
+        for (blob, given) in pictures.chain(files.iter().map(|(b, n)| (b, Some(n.as_str())))) {
             if assets.iter().any(|(h, _, _)| *h == blob.0) {
                 continue;
             }
@@ -227,6 +227,9 @@ impl Resolver for BundleResolver<'_> {
     }
 
     fn link(&mut self, href: &str) -> String {
+        if let Some(file) = href.strip_prefix(FILE_SCHEME).and_then(|h| self.blob(h, None)) {
+            return file;
+        }
         match href.parse::<Link>() {
             Ok(l) => match self.names.get(&l.id) {
                 Some(name) => format!("../{}.textbundle/text.markdown", url_path(name)),
@@ -286,7 +289,10 @@ fn html_page(vault: &Vault, items: &[Item], section: Option<Section>) -> Result<
                 }
                 inner = inner.replace(&format!("{IMG_MARK}{}", blob.0), &embedded[&blob.0]);
             }
-            if let Block::File { blob, name } = b {
+        }
+        for (blob, name) in &it.body.files() {
+            let href = format!("href=\"{FILE_SCHEME}{}\"", blob.0);
+            if inner.contains(&href) {
                 let replacement = match read_blob(vault, blob, &mut missing)? {
                     Some(data) => {
                         attachments += 1;
@@ -296,7 +302,7 @@ fn html_page(vault: &Vault, items: &[Item], section: Option<Section>) -> Result<
                     }
                     None => "title=\"attachment missing\"".to_string(),
                 };
-                inner = inner.replace(&format!("href=\"pim-blob:{}\"", blob.0), &replacement);
+                inner = inner.replace(&href, &replacement);
             }
         }
         // Links to exported items → in-page anchors.

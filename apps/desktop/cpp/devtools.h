@@ -4,6 +4,7 @@
 
 #include <QCoreApplication>
 #include <QFile>
+#include <QKeyEvent>
 #include <QMouseEvent>
 #include <QObject>
 #include <QPointingDevice>
@@ -51,6 +52,38 @@ public:
             stamp += 50;
             ev.setTimestamp(stamp);
             QCoreApplication::sendEvent(window, &ev);
+            QCoreApplication::processEvents();
+        }
+    }
+
+    /// A real left click at a window (scene) position.
+    Q_INVOKABLE void click(QQuickWindow *window, qreal x, qreal y)
+    {
+        if (!window)
+            return;
+        static quint64 stamp = 20000000;
+        const QPointF p(x, y);
+        for (const auto type : {QEvent::MouseButtonPress, QEvent::MouseButtonRelease}) {
+            const Qt::MouseButtons held = type == QEvent::MouseButtonPress ? Qt::LeftButton : Qt::NoButton;
+            QMouseEvent ev(type, p, window->mapToGlobal(p), Qt::LeftButton, held, Qt::NoModifier,
+                           QPointingDevice::primaryPointingDevice());
+            stamp += 50;
+            ev.setTimestamp(stamp);
+            QCoreApplication::sendEvent(window, &ev);
+            QCoreApplication::processEvents();
+        }
+        stamp += 2000; // the next one is not a double click
+    }
+
+    /// Types into whatever has the keyboard; "\n" is Enter.
+    Q_INVOKABLE void type(QQuickWindow *window, const QString &text)
+    {
+        for (const QChar c : text) {
+            const bool enter = c == QLatin1Char('\n');
+            for (const auto t : {QEvent::KeyPress, QEvent::KeyRelease}) {
+                QKeyEvent ev(t, enter ? int(Qt::Key_Return) : int(c.toUpper().unicode()), Qt::NoModifier, enter ? QStringLiteral("\r") : QString(c));
+                QCoreApplication::sendEvent(window, &ev);
+            }
             QCoreApplication::processEvents();
         }
     }

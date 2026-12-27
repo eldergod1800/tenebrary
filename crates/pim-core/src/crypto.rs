@@ -79,6 +79,9 @@ impl std::fmt::Debug for Key {
     }
 }
 
+/// What [`seal`] adds to the length: version, nonce and tag.
+pub const SEAL_OVERHEAD: usize = 1 + NONCE_LEN + 16;
+
 /// Encrypts `plaintext` with `key`. `aad` is authenticated but not encrypted;
 /// the same `aad` must be given to [`open`].
 ///
