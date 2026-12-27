@@ -1324,6 +1324,31 @@ QtObject {
                 t.check(t.backend.loadItem(t.menuItem.id).toLowerCase().indexOf("done on 2 days") > 0, "closing its pane didn't touch the text: " + JSON.parse(t.backend.loadItem(t.menuItem.id)).preview.join(" / "))
                 t.app.undoMoveItem(t.menuItem.id)
                 t.check(t.backend.sectionOf(t.menuItem.id) === "habit", "undo works from another section")
+                // ── long titles show their beginning ──
+                t.openLongTitle()
+                break
+            }
+            case 113: {
+                t.checkTitleStart(t.titleSections[0])
+                t.shot("113-long-title-" + t.titleSections[0])
+                t.titleSections = t.titleSections.slice(1)
+                if (t.titleSections.length) { t.openLongTitle(); t.step--; break }
+                // and in a pane that's already open, after typing at the end
+                t.app.showSection("note")
+                const np = t.app.pageStack.get(0)
+                np.open(np.notes.find(n => n.title === t.longTitle).id)
+                break
+            }
+            case 114: {
+                const f = t.findTitle(t.app.pageStack.get(1))
+                f.forceActiveFocus()
+                f.cursorPosition = f.length
+                t.check(f.positionToRectangle(0).x < 0, "typing at the end of a long title scrolls to it")
+                t.app.pageStack.get(0).open(t.backend.createItem("note", "Another " + t.longTitle))
+                break
+            }
+            case 115: {
+                t.checkTitleStart("the next note")
                 t.log("DONE failures=" + t.failures)
                 Qt.exit(t.failures === 0 ? 0 : 1)
             }
@@ -1364,6 +1389,32 @@ QtObject {
         check(more || app.pageStack.depth === 1, what + (wasOpen ? ": the open one closed" : ": nothing left open"))
         app.undoTrash(id)
         check(!inTrash(), what + ": undo brings it back")
+    }
+    readonly property string longTitle: "The very beginning " + "of a title that is much too long for one line ".repeat(8) + "and its end"
+    property var titleSections: ["note", "memo", "task", "habit", "journal", "date"]
+    function openLongTitle() {
+        const sec = titleSections[0]
+        let id
+        if (sec === "date") {
+            id = backend.createItem("note", longTitle)
+            backend.moveItem(id, "date", "")
+        } else id = backend.createItem(sec, longTitle)
+        app.openLink("pim://" + sec + "/" + id)
+    }
+    // the one-line field with an item's title
+    function findTitle(item) {
+        if (!item) return null
+        if (item.positionToRectangle !== undefined && item.echoMode !== undefined && String(item.text).endsWith(longTitle)) return item
+        for (const c of item.children || []) {
+            const r = findTitle(c)
+            if (r) return r
+        }
+        return item.contentItem && item.contentItem !== item ? findTitle(item.contentItem) : null
+    }
+    function checkTitleStart(what) {
+        const memo = app.pageStack.get(0).memoDialog
+        const f = memo && memo.visible ? findTitle(memo.contentItem) : findTitle(app.pageStack.get(app.pageStack.depth - 1))
+        check(!!f && f.contentWidth > f.width && f.positionToRectangle(0).x >= 0, "a long title shows its beginning: " + what + (f ? " (" + Math.round(f.positionToRectangle(0).x) + ")" : " (not found)"))
     }
     property string clipCode: ""
     property string dateId: ""

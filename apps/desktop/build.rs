@@ -36,6 +36,7 @@ fn main() {
         "qml/ItemMenu.qml",
         "qml/MoveDialog.qml",
         "qml/NavItem.qml",
+        "qml/TitleField.qml",
         "qml/SectionLabel.qml",
         "qml/Sidebar.qml",
         "qml/PaneHeader.qml",

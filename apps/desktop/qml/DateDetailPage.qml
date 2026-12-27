@@ -30,7 +30,7 @@ Kirigami.Page {
         const j = JSON.parse(backend.dateDetail(itemId))
         if (!j.id) return
         d = j
-        if (!titleField.activeFocus) titleField.text = d.title
+        if (!titleField.activeFocus) { titleField.text = d.title; titleField.cursorPosition = 0 } // or a long one shows its end
         if (!dateField.activeFocus) dateField.text = d.dateText
         if (!descArea.activeFocus) descArea.text = d.description
     }
@@ -40,7 +40,7 @@ Kirigami.Page {
         itemId = id
         dateField.text = ""
         reload()
-        titleField.text = d.title; dateField.text = d.dateText; descArea.text = d.description
+        titleField.text = d.title; titleField.cursorPosition = 0; dateField.text = d.dateText; descArea.text = d.description
     }
     function saveNow() { saveText(); reload() }
     function patch(p) {

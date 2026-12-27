@@ -29,7 +29,7 @@ Kirigami.Page {
         const j = JSON.parse(backend.habitDetail(itemId, weeks))
         if (!j.id) return
         h = j
-        if (!titleField.activeFocus) titleField.text = h.title
+        if (!titleField.activeFocus) { titleField.text = h.title; titleField.cursorPosition = 0 } // or a long one shows its end
         if (!notesArea.activeFocus) notesArea.text = h.notes || ""
         if (!remindersField.activeFocus) remindersField.text = (h.reminders || []).join(", ")
         if (!startField.activeFocus) startField.text = h.start || ""

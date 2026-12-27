@@ -298,6 +298,7 @@ Kirigami.ScrollablePage {
     property alias itemMenu: itemMenu
     ItemMenu { id: itemMenu; host: page }
 
+    property alias memoDialog: memoDialog
     MemoDialog {
         id: memoDialog
         backend: page.backend

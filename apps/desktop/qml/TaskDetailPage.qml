@@ -149,7 +149,7 @@ Kirigami.Page {
             flat: true
             onClicked: page.openTask(page.t.parentId)
         }
-        Controls.TextField {
+        TitleField {
             id: titleField
             Layout.fillWidth: true
             Layout.leftMargin: 20 - leftPadding
@@ -162,8 +162,7 @@ Kirigami.Page {
             font.weight: Font.Bold
             font.letterSpacing: -0.3
             font.strikeout: !!page.t.done
-            background: null
-            text: editor.title
+            source: editor.title
             onTextEdited: editor.title = text
             Keys.onReturnPressed: editor.textArea.forceActiveFocus()
         }

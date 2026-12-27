@@ -25,7 +25,7 @@ Kirigami.Dialog {
         meta = itemId ? JSON.parse(backend.loadItem(itemId)) : ({})
     }
     onItemIdChanged: reload()
-    onOpened: { reload(); editor.load(); editor.textArea.forceActiveFocus() }
+    onOpened: { reload(); editor.load(); titleField.showStart(); editor.textArea.forceActiveFocus() }
     onClosed: {
         editor.save()
         // drop memos left completely empty
@@ -45,13 +45,13 @@ Kirigami.Dialog {
 
     ColumnLayout {
         spacing: 0
-        Controls.TextField {
+        TitleField {
+            id: titleField
             Layout.fillWidth: true
             Layout.margins: Kirigami.Units.smallSpacing
             placeholderText: qsTr("Title")
             font.bold: true
-            background: null
-            text: editor.title
+            source: editor.title
             onTextEdited: editor.title = text
             Keys.onReturnPressed: editor.textArea.forceActiveFocus()
         }

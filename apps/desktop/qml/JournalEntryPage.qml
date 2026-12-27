@@ -254,7 +254,7 @@ Kirigami.Page {
             }
         }
 
-        Controls.TextField {
+        TitleField {
             id: titleField
             Layout.fillWidth: true
             Layout.leftMargin: page.sideMargin - leftPadding
@@ -265,8 +265,7 @@ Kirigami.Page {
             placeholderTextColor: Ink.textFaint
             font.pointSize: Ink.sizeTitle + 4
             font.weight: Font.Bold
-            background: null
-            text: editor.title
+            source: editor.title
             onTextEdited: editor.title = text
             Keys.onReturnPressed: editor.textArea.forceActiveFocus()
             Keys.onDownPressed: editor.textArea.forceActiveFocus()
