@@ -83,6 +83,20 @@ inline bool pim_hand_over(const QString &request, const QString &token, const QS
     return true; // never two copies on one vault
 }
 
+/// The app's id when it runs as a Flatpak, else empty.
+inline QString pim_flatpak_id()
+{
+    return QFile::exists(QStringLiteral("/.flatpak-info")) ? qEnvironmentVariable("FLATPAK_ID") : QString();
+}
+
+/// Which .desktop file is ours: gives windows and notifications their name and
+/// icon (a Nix-wrapped program would otherwise be ".tenebrary-wrapped").
+inline void pim_desktop_file()
+{
+    const QString id = pim_flatpak_id();
+    QGuiApplication::setDesktopFileName(id.isEmpty() ? QStringLiteral("tenebrary") : id);
+}
+
 class Desktop : public QObject
 {
     Q_OBJECT
@@ -97,6 +111,7 @@ class Desktop : public QObject
     /// The memo board: all cards the same height, or each as tall as its text.
     Q_PROPERTY(bool sameSizeMemos READ sameSizeMemos WRITE setSameSizeMemos NOTIFY changed)
     Q_PROPERTY(bool autostart READ autostart WRITE setAutostart NOTIFY changed)
+    Q_PROPERTY(bool flatpak READ flatpak CONSTANT)
 
 public:
     explicit Desktop(QObject *parent = nullptr)
@@ -236,9 +251,19 @@ public:
         return true;
     }
 
-    bool autostart() const { return QFile::exists(autostartFile()); }
+    bool flatpak() const { return !pim_flatpak_id().isEmpty(); }
+
+    bool autostart() const
+    {
+        // A Flatpak can't look at the system's list, only remember the answer.
+        if (!pim_flatpak_id().isEmpty())
+            return QSettings().value(QStringLiteral("autostart")).toBool();
+        return QFile::exists(autostartFile());
+    }
     void setAutostart(bool on)
     {
+        if (!pim_flatpak_id().isEmpty())
+            return askAutostart(on);
         const QString path = autostartFile();
         if (on) {
             QDir().mkpath(QFileInfo(path).absolutePath());
@@ -258,6 +283,15 @@ public:
         return QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + QStringLiteral("/autostart/tenebrary.desktop");
     }
 
+public Q_SLOTS:
+    /// The desktop's answer to askAutostart (0: allowed).
+    void autostartAnswered(uint response, const QVariantMap &results)
+    {
+        if (response == 0)
+            QSettings().setValue(QStringLiteral("autostart"), results.value(QStringLiteral("autostart")).toBool());
+        Q_EMIT changed();
+    }
+
 Q_SIGNALS:
     void changed();
     void showRequested();
@@ -267,6 +301,26 @@ Q_SIGNALS:
     void quitRequested();
 
 private:
+    // From inside a Flatpak the desktop has to do it, and may ask the user.
+    void askAutostart(bool on)
+    {
+        QDBusConnection bus = QDBusConnection::sessionBus();
+        // The answer comes as a signal from an object named after us and the token.
+        const QString token = QStringLiteral("tenebrary%1").arg(QDateTime::currentMSecsSinceEpoch());
+        const QString me = bus.baseService().mid(1).replace(QLatin1Char('.'), QLatin1Char('_'));
+        bus.connect(QStringLiteral("org.freedesktop.portal.Desktop"), QStringLiteral("/org/freedesktop/portal/desktop/request/%1/%2").arg(me, token),
+                    QStringLiteral("org.freedesktop.portal.Request"), QStringLiteral("Response"), this, SLOT(autostartAnswered(uint, QVariantMap)));
+        auto call = QDBusMessage::createMethodCall(QStringLiteral("org.freedesktop.portal.Desktop"), QStringLiteral("/org/freedesktop/portal/desktop"),
+                                                   QStringLiteral("org.freedesktop.portal.Background"), QStringLiteral("RequestBackground"));
+        call << QString()
+             << QVariantMap{{QStringLiteral("handle_token"), token},
+                            {QStringLiteral("reason"), tr("Show reminders after you log in")},
+                            {QStringLiteral("autostart"), on},
+                            {QStringLiteral("commandline"), QStringList{QStringLiteral("tenebrary"), QStringLiteral("--background")}}};
+        bus.asyncCall(call);
+        Q_EMIT changed(); // until it's answered, as it was
+    }
+
     // The installed command. A path into /nix/store would be gone after an
     // update, so then the plain name.
     static QString command()

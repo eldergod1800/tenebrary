@@ -4,6 +4,7 @@
 #pragma once
 
 #include <QDBusConnection>
+#include <QGuiApplication>
 #include <QDBusInterface>
 #include <QDBusMessage>
 #include <QDBusReply>
@@ -47,7 +48,7 @@ public:
         if (!iface.isValid())
             return false;
         QVariantMap hints;
-        hints.insert(QStringLiteral("desktop-entry"), QStringLiteral("tenebrary"));
+        hints.insert(QStringLiteral("desktop-entry"), QGuiApplication::desktopFileName());
         hints.insert(QStringLiteral("urgency"), QVariant::fromValue<uchar>(1));
         const QStringList actions{QStringLiteral("default"), QStringLiteral("Open")};
         QDBusReply<uint> reply = iface.call(QStringLiteral("Notify"), QStringLiteral("Tenebrary"), uint(0),

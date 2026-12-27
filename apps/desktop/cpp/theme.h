@@ -4,6 +4,7 @@
 #pragma once
 
 #include <QColor>
+#include <QApplication>
 #include <QDBusConnection>
 #include <QDBusMessage>
 #include <QDBusVariant>
@@ -119,7 +120,9 @@ inline void applyFontSize(qreal scale)
 {
     QFont f = QGuiApplication::font();
     f.setPointSizeF(10.0 * scale);
-    QGuiApplication::setFont(f);
+    // QApplication's also drops the desktop's separate fonts for tool
+    // buttons and menus, which could be any width.
+    QApplication::setFont(f);
 }
 } // namespace ink
 
@@ -211,9 +214,6 @@ inline void pim_apply_ink(const QString &schemeDir)
     qApp->setProperty("inkDark", dark);
     ink::applyColors(dark);
 
-    // Wayland app id = the installed tenebrary.desktop, so Plasma shows its
-    // name and icon (a Nix-wrapped binary would otherwise be ".tenebrary-wrapped").
-    QGuiApplication::setDesktopFileName(QStringLiteral("tenebrary"));
     QGuiApplication::setWindowIcon(QIcon(QStringLiteral(":/qt/qml/org/pim/desktop/icons/tenebrary.svg")));
 
     // Inter, bundled (SIL Open Font License; fonts/Inter-OFL.txt).
@@ -223,6 +223,6 @@ inline void pim_apply_ink(const QString &schemeDir)
         QFont f(families.first());
         f.setPointSizeF(10.0 * ink::savedScale());
         f.setHintingPreference(QFont::PreferNoHinting);
-        QGuiApplication::setFont(f);
+        QApplication::setFont(f); // for tool buttons and menus too
     }
 }

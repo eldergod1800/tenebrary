@@ -1,0 +1,38 @@
+# Tenebrary for Arch Linux. Builds the source this file came with:
+#   cd packaging/arch && makepkg -si
+pkgname=tenebrary
+pkgver=0.2.30
+pkgrel=1
+pkgdesc='Private, local-first notes, memos, to-dos, habits, journal and important dates'
+arch=('x86_64' 'aarch64')
+license=('GPL-3.0-or-later')
+depends=('breeze-icons' 'libgcc' 'libstdc++' 'glibc' 'hicolor-icon-theme' 'kirigami' 'libfido2' 'qqc2-desktop-style' 'qt6-base' 'qt6-declarative' 'qt6-svg')
+optdepends=('qt6-wayland: run natively on Wayland')
+makedepends=('cargo' 'clang' 'cmake' 'perl')
+# The bundled C code (SQLCipher, OpenSSL) can't be linked with GCC's LTO, and the
+# program is built without debug information.
+options=('!lto' '!debug')
+
+_root="$startdir/../.."
+
+pkgver() {
+  sed -n 's/^version = "\(.*\)"/\1/p' "$_root/Cargo.toml"
+}
+
+prepare() {
+  cargo fetch --locked --manifest-path "$_root/Cargo.toml" --target "$(rustc --print host-tuple)"
+}
+
+build() {
+  export QMAKE=/usr/bin/qmake6
+  # Keep the builder's folder names out of the program.
+  export RUSTFLAGS="$RUSTFLAGS --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo --remap-path-prefix=$(realpath "$_root")=/tenebrary --remap-path-prefix=$srcdir=/build"
+  export CXXFLAGS="$CXXFLAGS -ffile-prefix-map=$(realpath "$_root")=/tenebrary -ffile-prefix-map=$srcdir=/build"
+  cargo build --release --frozen --manifest-path "$_root/Cargo.toml" --target-dir "$srcdir/target" -p pim-desktop
+}
+
+package() {
+  install -Dm755 "$srcdir/target/release/tenebrary" -t "$pkgdir/usr/bin"
+  install -Dm644 "$_root/packaging/tenebrary.desktop" -t "$pkgdir/usr/share/applications"
+  install -Dm644 "$_root/packaging/tenebrary.svg" -t "$pkgdir/usr/share/icons/hicolor/scalable/apps"
+}

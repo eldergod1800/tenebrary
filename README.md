@@ -55,6 +55,12 @@ With [Nix](https://nixos.org) (flakes enabled):
 nix build                 # the desktop app: result/bin/tenebrary
 ```
 
+Packages of the desktop app for other systems are made from this source too:
+
+- **Flatpak:** in `packaging/flatpak`, run `./cargo-sources.py`, then the
+  `flatpak-builder` command at the top of `com.tech4mortals.Tenebrary.yaml`.
+- **Arch Linux:** in `packaging/arch`, run `makepkg -si`.
+
 To work on it:
 
 ```sh

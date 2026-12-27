@@ -22,6 +22,8 @@ pub mod qobject {
         /// Hands over to an instance that is already running; true = done,
         /// this process should exit (see desktop.h).
         fn pim_hand_over(request: &QString, token: &QString, instance: &QString) -> bool;
+        /// Says which .desktop file is ours (see desktop.h).
+        fn pim_desktop_file();
     }
 
     unsafe extern "C++" {
@@ -435,8 +437,15 @@ impl Drop for BackendRust {
 
 /// Decrypted images live only in RAM ($XDG_RUNTIME_DIR is a per-user
 /// tmpfs), in a 0700 folder removed on lock and exit.
+///
+/// A Flatpak has its own runtime folder, except `app/<id>`: only from there
+/// can other programs open an attached file.
 fn picture_base() -> PathBuf {
-    std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).unwrap_or_else(std::env::temp_dir)
+    let Some(run) = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from) else { return std::env::temp_dir() };
+    match std::env::var_os("FLATPAK_ID") {
+        Some(id) => run.join("app").join(id),
+        None => run,
+    }
 }
 
 /// The app quits without locking first.

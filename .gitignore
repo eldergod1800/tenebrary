@@ -4,3 +4,4 @@ result-*
 .direnv/
 *.swp
 .qmlls.ini
+/packaging/flatpak/cargo-sources.json

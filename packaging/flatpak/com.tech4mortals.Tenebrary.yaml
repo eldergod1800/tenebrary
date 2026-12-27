@@ -1,0 +1,91 @@
+# Tenebrary as a Flatpak. From this folder:
+#   ./cargo-sources.py
+#   flatpak-builder --user --install --force-clean build com.tech4mortals.Tenebrary.yaml
+id: com.tech4mortals.Tenebrary
+runtime: org.kde.Platform
+runtime-version: '6.11'
+sdk: org.kde.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+  - org.freedesktop.Sdk.Extension.llvm20
+command: tenebrary
+rename-desktop-file: tenebrary.desktop
+finish-args:
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --share=ipc
+  # Sync, and clips from the browser extension on this computer.
+  - --share=network
+  # Tray icon and reminders.
+  - --talk-name=org.kde.StatusNotifierWatcher
+  - --talk-name=org.freedesktop.Notifications
+  # Graphics. Also security keys (FIDO2): they are raw HID devices, found through udev. No portal
+  # covers those yet.
+  - --device=all
+  - --filesystem=/run/udev:ro
+  # No access to any folder: import, export and attachments go through the
+  # desktop's own file dialog.
+cleanup:
+  - /include
+  - /lib/pkgconfig
+  - /lib/cmake
+  - /share/man
+  - '*.a'
+modules:
+  - name: libcbor
+    buildsystem: cmake-ninja
+    config-opts:
+      - -DCMAKE_BUILD_TYPE=Release
+      - -DBUILD_SHARED_LIBS=ON
+      - -DCMAKE_INSTALL_LIBDIR=lib
+      - -DWITH_EXAMPLES=OFF
+    sources:
+      - type: archive
+        url: https://github.com/PJK/libcbor/archive/refs/tags/v0.14.1.tar.gz
+        sha256: a8f3aa5c75a4e1e2c639a4928036a3a53fd1682037033db0964935965bd5f5da
+  - name: libfido2
+    buildsystem: cmake-ninja
+    config-opts:
+      # Release would set _FORTIFY_SOURCE a second time, lower than the SDK does.
+      - -DCMAKE_BUILD_TYPE=RelWithDebInfo
+      - -DCMAKE_INSTALL_LIBDIR=lib
+      - -DBUILD_EXAMPLES=OFF
+      - -DBUILD_TOOLS=OFF
+      - -DBUILD_MANPAGES=OFF
+      - -DBUILD_TESTS=OFF
+      - -DBUILD_STATIC_LIBS=OFF
+      - -DUSE_PCSC=OFF
+      # Its device rules belong to the system, not in here.
+      - -DUDEV_RULES_DIR=/app/share/libfido2
+    sources:
+      - type: archive
+        url: https://developers.yubico.com/libfido2/Releases/libfido2-1.17.0.tar.gz
+        sha256: c1012c8871d71b65872fd5ff1a9d6b0838a55683a03e85ba97479ce57129c736
+  - name: tenebrary
+    buildsystem: simple
+    build-options:
+      append-path: /usr/lib/sdk/rust-stable/bin:/usr/lib/sdk/llvm20/bin
+      prepend-ld-library-path: /usr/lib/sdk/llvm20/lib
+      env:
+        CARGO_HOME: /run/build/tenebrary/cargo
+        CARGO_NET_OFFLINE: 'true'
+        LIBCLANG_PATH: /usr/lib/sdk/llvm20/lib
+        QMAKE: /usr/bin/qmake
+    build-commands:
+      - cargo build --release --locked -p pim-desktop
+      - install -Dm755 target/release/tenebrary -t /app/bin
+      # Both icon lines: the app's and the Quick Memo action's.
+      - sed -i "s/^Icon=tenebrary$/Icon=$FLATPAK_ID/" packaging/tenebrary.desktop
+      - install -Dm644 packaging/tenebrary.desktop -t /app/share/applications
+      - install -Dm644 packaging/tenebrary.svg /app/share/icons/hicolor/scalable/apps/$FLATPAK_ID.svg
+      - install -Dm644 packaging/flatpak/com.tech4mortals.Tenebrary.metainfo.xml -t /app/share/metainfo
+    sources:
+      - type: dir
+        path: ../..
+        skip:
+          - target
+          - .git
+          - apps/android
+          - packaging/flatpak/build
+          - packaging/flatpak/.flatpak-builder
+      - cargo-sources.json

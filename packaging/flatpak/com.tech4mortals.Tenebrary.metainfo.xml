@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>com.tech4mortals.Tenebrary</id>
+  <name>Tenebrary</name>
+  <summary>Private notes, to-dos, habits and journal</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <developer id="com.tech4mortals">
+    <name>Tech4Mortals</name>
+  </developer>
+  <description>
+    <p>Tenebrary keeps your notes, memos, to-dos, habits, journal and important dates in one encrypted vault on your own computer.</p>
+    <ul>
+      <li>Works without an account and without the internet</li>
+      <li>Unlock with your password or a FIDO2 security key</li>
+      <li>Sync through your own server, a shared folder or WebDAV storage such as Nextcloud; everything is encrypted before it leaves the computer</li>
+      <li>Reminders, repeating to-dos and a calendar</li>
+      <li>Import from and export to Markdown</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">com.tech4mortals.Tenebrary.desktop</launchable>
+  <categories>
+    <category>Office</category>
+  </categories>
+  <content_rating type="oars-1.1"/>
+  <!-- When the project is public: <url type="homepage">, screenshots. -->
+  <releases>
+    <release version="0.2.30" date="2026-12-27"/>
+  </releases>
+</component>

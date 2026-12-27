@@ -11,6 +11,8 @@ Kirigami.ApplicationWindow {
     height: 800
     minimumWidth: Kirigami.Units.gridUnit * 24
     color: Ink.app
+    // Plasma has separate fonts for tool buttons and menus: ours for those too.
+    font.family: Qt.application.font.family
     font.pointSize: Ink.pt(10)   // all controls take it from here, also when it's changed
 
     // Ink: no title bar per page (each pane draws its own header), and no

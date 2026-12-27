@@ -12,6 +12,7 @@ Kirigami.Page {
     required property var backend
     // joining: no vault here yet, fetch it from a sync server instead.
     property bool joining: false
+    readonly property alias column: col // for the self-test
     readonly property bool fromStorage: joining && joinWay.currentIndex === 1
     title: backend.vaultExists ? qsTr("Unlock") : joining ? qsTr("Sign in to sync") : qsTr("Create your vault")
     globalToolBarStyle: Kirigami.ApplicationHeaderStyle.None
@@ -68,7 +69,7 @@ Kirigami.Page {
 
     Rectangle {
       anchors.centerIn: parent
-      width: Math.min(parent.width - 32, 400)
+      width: Math.min(parent.width - 32, Math.max(Ink.px(336), 300) + 64)
       height: col.implicitHeight + 64
       radius: 16
       color: Ink.surface
@@ -240,12 +241,14 @@ Kirigami.Page {
         }
         Controls.ToolButton {
             Layout.alignment: Qt.AlignHCenter
+            Layout.maximumWidth: col.width
             visible: !backend.vaultExists && !page.backend.syncBusy
             text: page.joining ? qsTr("Create a new vault instead") : qsTr("Use Tenebrary on another device? Sign in to sync")
             onClicked: { page.joining = !page.joining; page.backend.lastError = ""; (page.joining ? joinUrl : pw).forceActiveFocus() }
         }
         Controls.ToolButton {
             Layout.alignment: Qt.AlignHCenter
+            Layout.maximumWidth: col.width
             visible: page.keySlots.length > 0 && !page.backend.keyBusy
             text: page.useKey ? qsTr("Use password instead") : qsTr("Use security key")
             onClicked: page.useKey = !page.useKey

@@ -24,6 +24,17 @@ QtObject {
         if (!ok) failures++
         log((ok ? "PASS " : "FAIL ") + what)
     }
+    /// Nothing on the unlock page sticks out of its card, and no button's
+    /// text is cut off.
+    function cardFits() {
+        const col = page().column
+        for (const c of col.children)
+            if (c.visible && (c.x < -1 || c.x + c.width > col.width + 1 || ("clicked" in c && c.implicitWidth > c.width + 1))) {
+                console.log("SELFTEST too wide:", c, c.x, c.width, "in", col.width)
+                return false
+            }
+        return true
+    }
     function shot(name) {
         if (!devtools.grabWindow(app, outDir + "/" + name + ".png"))
             log("screenshot failed: " + name)
@@ -111,6 +122,7 @@ QtObject {
                 t.check(!t.backend.vaultExists, "second device starts without a vault")
                 t.page().joining = true
                 t.shot("j1-sign-in")
+                t.check(t.cardFits(), "sign-in card holds its contents")
                 t.lastSync = null
                 t.backend.joinFromServer(t.joinFolder, "", "not the password")
                 break
@@ -254,6 +266,7 @@ QtObject {
             case 1:
                 t.check(!t.backend.vaultExists, "fresh vault dir")
                 t.shot("01-create-vault")
+                t.check(t.cardFits(), "sign-in card holds its contents")
                 t.check(!t.backend.createVault("short"), "rejects short password")
                 t.check(t.backend.createVault("correct horse battery"), "create vault")
                 break
@@ -1073,18 +1086,23 @@ QtObject {
                 t.backend.setRemindersSeen(now - 3 * 86400000)
                 t.check(t.backend.remindersSeen() === now - 3 * 86400000, "last-shown time stored")
                 // start at login: on for one step (never touches a real choice)
+                // (in a Flatpak the desktop answers a moment later)
                 t.hadAutostart = t.app.desktopControl.autostart
                 if (!t.hadAutostart) {
                     t.app.desktopControl.autostart = true
-                    t.check(t.app.desktopControl.autostart, "start at login can be turned on")
+                    if (!t.app.desktopControl.flatpak)
+                        t.check(t.app.desktopControl.autostart, "start at login can be turned on")
                 }
                 t.app.showSection("settings")
                 break
             }
             case 58:
                 if (!t.hadAutostart) {
+                    if (t.app.desktopControl.flatpak)
+                        t.check(t.app.desktopControl.autostart, "start at login can be turned on")
                     t.app.desktopControl.autostart = false
-                    t.check(!t.app.desktopControl.autostart, "and off again")
+                    if (!t.app.desktopControl.flatpak)
+                        t.check(!t.app.desktopControl.autostart, "and off again")
                 }
                 t.shot("58-settings-background")
                 t.app.showSection("about")
@@ -1092,6 +1110,8 @@ QtObject {
                 t.check(t.app.sectionPage.about.summary.indexOf("important dates") > 0, "About names every section")
                 break
             case 59:
+                if (!t.hadAutostart && t.app.desktopControl.flatpak)
+                    t.check(!t.app.desktopControl.autostart, "and off again")
                 t.shot("59-about")
                 break
             case 60: {

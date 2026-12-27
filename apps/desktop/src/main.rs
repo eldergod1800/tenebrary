@@ -59,6 +59,7 @@ fn main() {
         app.as_mut().set_organization_name(&QString::from("tenebrary"));
         app.as_mut().set_organization_domain(&QString::from("4mortals.com"));
     }
+    bridge::qobject::pim_desktop_file();
     // One running copy per vault: starting it again brings that one forward.
     if !has("--selftest") {
         let request = if has("--quick-memo") {
