@@ -147,6 +147,7 @@ Kirigami.Page {
             enabled: !page.backend.syncBusy
             placeholderText: qsTr("Storage password (or app password)")
             onAccepted: joinPw.forceActiveFocus()
+            KeyNavigation.tab: joinPw
         }
         Kirigami.PasswordField {
             id: joinPw
@@ -194,6 +195,7 @@ Kirigami.Page {
             placeholderText: qsTr("Password")
             focus: true
             onAccepted: backend.vaultExists ? page.submit() : confirm.forceActiveFocus()
+            KeyNavigation.tab: confirm.visible ? confirm : null // not to the eye button
         }
         Kirigami.PasswordField {
             id: confirm

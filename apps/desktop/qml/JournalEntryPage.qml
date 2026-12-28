@@ -25,6 +25,8 @@ Kirigami.Page {
     Kirigami.ColumnView.fillWidth: true
     readonly property bool narrow: width < Ink.px(430)
 
+    /// For something just made: the cursor goes where one starts typing.
+    function startWriting() { editor.textArea.forceActiveFocus() }
     function reload() {
         const j = JSON.parse(backend.journalEntry(itemId))
         if (!j.id) return

@@ -159,6 +159,14 @@ Kirigami.ScrollablePage {
             Layout.maximumWidth: Kirigami.Units.gridUnit * 30
             wrapMode: Text.Wrap
             color: Ink.textMuted
+            visible: !page.desktop.trayShown && page.desktop.active
+            text: qsTr("This desktop doesn't show tray icons, so closing the window quits Tenebrary, and reminders stop until you open it again. Minimize it instead, or add tray icons (on GNOME: the AppIndicator extension).")
+        }
+        Controls.Label {
+            Layout.fillWidth: true
+            Layout.maximumWidth: Kirigami.Units.gridUnit * 30
+            wrapMode: Text.Wrap
+            color: Ink.textMuted
             text: qsTr("Reminders come while Tenebrary is running and unlocked. After you log in it tells you it's locked; once you unlock it, it shows any you missed. While it runs in the tray the vault stays unlocked until you lock it, or until it locks itself (see Vault).")
         }
 

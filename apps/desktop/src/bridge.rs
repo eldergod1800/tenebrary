@@ -24,6 +24,8 @@ pub mod qobject {
         fn pim_hand_over(request: &QString, token: &QString, instance: &QString) -> bool;
         /// Says which .desktop file is ours (see desktop.h).
         fn pim_desktop_file();
+        /// Lets the desktop's portal find out who we are (see desktop.h).
+        fn pim_meet_portal();
     }
 
     unsafe extern "C++" {

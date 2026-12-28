@@ -291,6 +291,9 @@ QtObject {
             case 3: {
                 const ed = t.app.pageStack.currentItem
                 t.check(ed && ed.itemId, "note editor opened")
+                devtools.type(t.app, "Typed title")
+                t.check(t.findEditor(ed).title === "Typed title", "typing goes to a new note's title: " + t.findEditor(ed).title)
+                t.findEditor(ed).title = ""
                 t.noteId = ed ? ed.itemId : ""
                 break
             }
@@ -949,6 +952,7 @@ QtObject {
             case 50: {
                 const ep = t.page()
                 t.check(!!ep && ep.itemId === t.journalId && ep.e.date === t.isoDay(0), "entry pane opens on today")
+                t.check(t.findEditor(ep).textArea.activeFocus, "typing goes to a new entry's text")
                 t.check(/^\d\d:\d\d$/.test(ep.e.time), "new entry gets the current time: " + ep.e.time)
                 t.check(ep.setDay("yesterday") && ep.e.date === t.isoDay(-1), "type “yesterday” to move it: " + ep.e.date)
                 t.check(!ep.setDay("someday"), "nonsense dates are refused")

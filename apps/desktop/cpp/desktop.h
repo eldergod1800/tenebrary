@@ -97,6 +97,19 @@ inline void pim_desktop_file()
     QGuiApplication::setDesktopFileName(id.isEmpty() ? QStringLiteral("tenebrary") : id);
 }
 
+/// The desktop's portal (file windows, light or dark, shortcuts) finds out who
+/// a program is the first time it asks for something, and remembers it for the
+/// connection. Any question will do; the answer isn't needed.
+inline void pim_meet_portal()
+{
+    QDBusMessage ask = QDBusMessage::createMethodCall(QStringLiteral("org.freedesktop.portal.Desktop"),
+                                                      QStringLiteral("/org/freedesktop/portal/desktop"),
+                                                      QStringLiteral("org.freedesktop.portal.Settings"),
+                                                      QStringLiteral("Read"));
+    ask << QStringLiteral("org.freedesktop.appearance") << QStringLiteral("color-scheme");
+    QDBusConnection::sessionBus().call(ask, QDBus::Block, 3000);
+}
+
 class Desktop : public QObject
 {
     Q_OBJECT

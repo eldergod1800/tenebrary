@@ -25,20 +25,27 @@ fn apply_ink() {
     bridge::qobject::pim_apply_ink(&QString::from(base.to_string_lossy().as_ref()));
 }
 
-/// Keeps the open vault out of reach of other programs of the same user: no
-/// crash files (they would hold the notes and the key), and no reading of
-/// this program's memory through /proc or a debugger.
-fn protect_memory() {
+/// No crash files: they would hold the notes and the key.
+fn no_crash_files() {
     let none = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
     // SAFETY: plain system calls with valid arguments.
-    let ok = unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) == 0 && libc::setrlimit(libc::RLIMIT_CORE, &none) == 0 };
+    let ok = unsafe { libc::setrlimit(libc::RLIMIT_CORE, &none) == 0 };
     if !ok {
         eprintln!("tenebrary: couldn't turn off crash files: {}", std::io::Error::last_os_error());
     }
 }
 
+/// Keeps the open vault out of reach of other programs of the same user: no
+/// reading of this program's memory through /proc or a debugger.
+fn protect_memory() {
+    // SAFETY: plain system call with valid arguments.
+    if unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) } != 0 {
+        eprintln!("tenebrary: couldn't protect its memory: {}", std::io::Error::last_os_error());
+    }
+}
+
 fn main() {
-    protect_memory(); // before anything is unlocked
+    no_crash_files();
     cxx_qt::init_crate!(cxx_qt_lib);
     cxx_qt::init_qml_module!("org.pim.desktop");
 
@@ -90,6 +97,12 @@ fn main() {
             return;
         }
     }
+    // The desktop's portal looks us up in /proc once, which it can't do any more
+    // when our memory is protected. Nothing is unlocked yet.
+    if !has("--selftest") {
+        bridge::qobject::pim_meet_portal();
+    }
+    protect_memory();
     apply_ink();
     let mut engine = QQmlApplicationEngine::new();
     if let Some(engine) = engine.as_mut() {

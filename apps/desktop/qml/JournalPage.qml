@@ -79,6 +79,7 @@ Kirigami.Page {
         if (scope !== "all" && !scope.startsWith("day:")) scope = "all"
         refresh()
         open(id)
+        Qt.callLater(() => { if (pageStack.depth > 1) pageStack.get(1).startWriting() })
     }
 
     function shiftMonth(n) {

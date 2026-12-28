@@ -37,6 +37,8 @@ Kirigami.Page {
     property var notesPage: null
     property var tabTitles: ({})
     readonly property string editor_title: editor.title
+    /// For something just made: the cursor goes where one starts typing.
+    function startWriting() { titleField.forceActiveFocus() }
     function editor_save() { editor.save() }
     function saveNow() { editor.save() }
 

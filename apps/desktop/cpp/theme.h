@@ -218,7 +218,11 @@ private:
 inline void pim_apply_ink(const QString &schemeDir)
 {
     ink::schemeDir() = schemeDir;
-    ink::qtSaysDark() = QGuiApplication::styleHints()->colorScheme() != Qt::ColorScheme::Light;
+    // GNOME says "no preference" for its light look. Elsewhere it's anyone's
+    // guess, and the app was made dark first.
+    const auto scheme = QGuiApplication::styleHints()->colorScheme();
+    const bool gnome = qEnvironmentVariable("XDG_CURRENT_DESKTOP").contains(QLatin1String("GNOME"));
+    ink::qtSaysDark() = scheme == Qt::ColorScheme::Unknown ? !gnome : scheme == Qt::ColorScheme::Dark;
     const bool dark = ink::wantsDark(ink::savedMode());
     qApp->setProperty("inkDark", dark);
     ink::applyColors(dark);

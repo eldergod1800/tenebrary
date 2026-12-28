@@ -17,6 +17,7 @@ Requires:       (qt6-qtdeclarative or qt6-declarative-imports)
 Requires:       (qt6-qtsvg or libQt6Svg6)
 Requires:       (breeze-icon-theme or kf6-breeze-icons)
 Recommends:     (qt6-qtwayland or qt6-wayland)
+Recommends:     (google-noto-color-emoji-fonts or google-noto-coloremoji-fonts)
 
 %description
 Tenebrary keeps notes, memos, to-dos, habits, a journal and important dates in

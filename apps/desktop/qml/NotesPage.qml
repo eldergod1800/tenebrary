@@ -138,6 +138,7 @@ Kirigami.Page {
             backend.setFolder(id, folder)
         refresh()
         open(id)
+        Qt.callLater(() => { if (pageStack.depth > 1) pageStack.get(1).startWriting() })
     }
 
     Connections {
