@@ -18,6 +18,7 @@ Kirigami.ScrollablePage {
     property var sync: ({ configured: false })
     function refreshSync() { sync = JSON.parse(backend.syncInfo()) }
     readonly property bool syncToStorage: syncWay.currentIndex === 1
+    readonly property alias otherWaysNote: otherWays
     readonly property bool syncToFolder: !syncToStorage && /^(\/|~\/)/.test(syncUrl.text.trim())
     property var clipper: ({ enabled: false })
     property string clipCode: "" // shown once, right after it's made
@@ -372,6 +373,18 @@ Kirigami.ScrollablePage {
                 onClicked: stopSyncDialog.open()
             }
             Controls.BusyIndicator { visible: page.backend.syncBusy && !!page.sync.configured; running: visible; implicitHeight: syncNowBtn.height }
+        }
+        Controls.Label {
+            id: otherWays
+            Layout.fillWidth: true
+            Layout.maximumWidth: Kirigami.Units.gridUnit * 30
+            wrapMode: Text.Wrap
+            color: Ink.textMuted
+            visible: !!page.sync.configured
+            text: (page.sync.kind === "folder" ? qsTr("You can also sync through a Tenebrary server or WebDAV storage (Nextcloud, a NAS…).")
+                   : page.sync.kind === "webdav" ? qsTr("You can also sync through a Tenebrary server or a folder.")
+                   : qsTr("You can also sync through WebDAV storage (Nextcloud, a NAS…) or a folder."))
+                  + " " + qsTr("A vault syncs through one place at a time: to change it, stop syncing on each device, then set up the new place on each.")
         }
         Kirigami.InlineMessage {
             id: syncMsg

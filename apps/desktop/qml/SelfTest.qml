@@ -1018,6 +1018,9 @@ QtObject {
                 t.check(t.lastSync.ok && info.configured && info.kind === "folder", "folder sync set up: " + JSON.stringify(t.lastSync))
                 t.check(info.pending === 0 && /^Sent \d+ changes/.test(info.lastMessage), "everything sent: " + info.lastMessage)
                 t.check(!t.backend.syncHasPending(), "nothing waiting after setup")
+                const other = t.app.pageStack.get(0).otherWaysNote
+                t.check(!!other && other.visible && other.text.includes("WebDAV"), "says how else it could sync: " + (other ? other.text : ""))
+                t.page().flickable.contentY = 420 // the sync part
                 t.shot("23-settings-sync")
                 Ink.control.setTextScale(1.5, false)
                 t.backend.quickAddTask("Synced task", "view:inbox")

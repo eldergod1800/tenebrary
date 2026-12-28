@@ -128,6 +128,11 @@ fun SettingsScreen(modifier: Modifier, onAbout: () -> Unit, onTrash: () -> Unit)
                         Button(onClick = { co.launch { Pim.syncNow() } }, enabled = !busy) { Text("Sync now") }
                         TextButton(onClick = { co.launch { io { Locked.disable(ctx); Pim.core.syncDisable() }; Pim.changed() } }) { Text("Stop syncing") }
                     }
+                    Text(
+                        (if (info.optString("kind") == "webdav") "You can also sync through a Tenebrary server." else "You can also sync through WebDAV storage (Nextcloud, a NAS…).") +
+                            " A vault syncs through one place at a time: to change it, stop syncing on each device, then set up the new place on each.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
                 } else {
                     Text(
                         if (storage) "Keep this phone and your other devices in step through storage you already have, if it offers WebDAV: Nextcloud, ownCloud, a NAS and many online services. Everything is encrypted before it leaves the phone."
