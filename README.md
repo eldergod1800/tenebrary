@@ -62,6 +62,8 @@ Packages of the desktop app for other systems are made from this source too:
 - **Arch Linux:** in `packaging/arch`, run `makepkg -si`.
 - **Debian 13, Ubuntu 26.04 and newer:** `packaging/deb/build.sh`; what it needs is
   listed at its top.
+- **Fedora** 44 or newer, and openSUSE Tumbleweed: `packaging/rpm/build.sh`; its
+  tools are listed at its top.
 - **AppImage,** one file for most newer systems (glibc 2.41): on Debian 13,
   `packaging/appimage/build.sh`.
 
