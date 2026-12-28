@@ -294,7 +294,14 @@ async function show(section, id) {
     root.classList.add("showing")
     detail.scrollTop = 0
     mark()
-    await details[section](id)
+    try {
+        await details[section](id)
+    } catch (e) {
+        console.error(e)
+        if (page.id !== id) return
+        page.editor = null
+        detail.replaceChildren(bar(id), h("p", { class: "empty", role: "alert" }, `This can't be shown here: ${e.message} It's unchanged; open it in the desktop or phone app.`))
+    }
 }
 
 const search = () => h("input", { type: "search", placeholder: "Search", "aria-label": "Search", value: page.query, oninput: debounce(e => { page.query = e.target.value; refresh() }, 200) })

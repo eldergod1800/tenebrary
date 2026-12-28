@@ -42,6 +42,12 @@ fn main() {
         let pic = app.create_item("note", "Picture note").unwrap();
         app.save_item(&pic, "Picture note", &format!("<p>Above</p><p><img src=\"{src}\"></p><p>Below</p>"), "").unwrap();
         app.create_item("note", "<img src=x onerror=alert(1)>").unwrap();
+        let all = app.create_item("note", "Every kind of line").unwrap();
+        app.save_item(&all, "Every kind of line", &format!("<h1>One</h1><h3>Three</h3><ol><li>First</li><li>Second 🌻 <b>bold</b><ol><li>Inside</li><li>Inside too</li></ol></li><li>Third</li></ol><p></p><p>Between</p><ol><li>Again</li><li>And again</li></ol><hr><blockquote><p>Said <i>so</i></p></blockquote><pre>let a = 1;\nlet b = 2;</pre><p><span style=\"color:#da4453\">Red</span> and <a href=\"pim://note/{note}\">the garden</a></p><ul><li>Dot<ul><li>Deeper</li></ul></li></ul>"), "").unwrap();
+        let mut lines = serde_json::from_str::<Value>(&app.note_blocks(&all)).unwrap()["blocks"].as_array().unwrap().clone();
+        lines.push(json!({ "i": -1, "kind": "callout", "text": "Mind this" }));
+        lines.push(json!({ "i": -1, "kind": "check", "text": "Ticked", "checked": true }));
+        app.save_note_blocks(&all, "Every kind of line", &Value::Array(lines).to_string()).unwrap();
         let memo = app.capture_memo("Wi-Fi at the cabin\npassword is on the fridge").unwrap();
         app.set_flag(&memo, "color", "green").unwrap();
         for t in ["Call Sam tomorrow 5pm", "Water the plants every day", "Pay rent !!!"] {

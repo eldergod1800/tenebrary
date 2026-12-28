@@ -54,8 +54,24 @@ with sync_playwright() as p:
     page.get_by_role("button", name="Unlock").click()
     page.locator("article").first.wait_for(timeout=20000)
     print(f"      unlocked in {time.time() - t:.1f} s")
-    check("all three notes are listed", until(lambda: page.locator("article").count() == 3), page.locator("article").count())
+    check("all four notes are listed", until(lambda: page.locator("article").count() == 4), page.locator("article").count())
     check("HTML in a title stays text", page.get_by_text("<img src=x onerror=alert(1)>").count() == 1)
+
+    # every note opens, with all its lines
+    for i in range(page.locator("article").count()):
+        name = page.locator("article").nth(i).locator("b").inner_text()
+        if name == "Picture note": continue   # has its own check
+        page.locator("article").nth(i).click()
+        check(f"opens: {name}", until(lambda: page.locator("textarea.title").count() == 1 and page.locator("textarea.title").input_value() == name, 3))
+    page.locator("article", has_text="Every kind").click()
+    page.wait_for_timeout(400); shot("3-every-kind")
+    marks = [m for m in page.locator(".line.numbered .mark").all_inner_texts()]
+    check("numbered lines count, also inside one another", marks == ["1.", "2.", "1.", "2.", "3.", "1.", "2."], marks)
+    text = page.locator(".lines").inner_text() if page.locator(".lines").count() else ""
+    check("every kind of line is there", all(t in text for t in ("One", "Second 🌻 bold", "Inside too", "Said so", "let b = 2;", "Red and the garden", "Deeper", "Mind this", "Ticked")), text)
+
+    box = page.locator(".line", has_text="Ticked").bounding_box()
+    check("a checkbox line has the full width", box["width"] > 500 and box["height"] < 40, box)
 
     # a note: formatting shown, edited, kept
     page.get_by_text("Garden plan").click()

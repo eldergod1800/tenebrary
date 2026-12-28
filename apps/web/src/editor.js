@@ -53,13 +53,13 @@ export async function editor(id, { title: titled, placeholder = "Start writingâ€
             if (r.kind !== "numbered") { n.length = 0; continue }
             n.length = Math.min(n.length, r.indent + 1)
             n[r.indent] = (n[r.indent] ?? 0) + 1
-            const m = r.view.querySelector(".mark")
+            const m = r.view?.querySelector(".mark")   // no view yet: numbered when it gets one
             if (m) m.textContent = n[r.indent] + "."
         }
     }
 
     function draw(r) {
-        r.view.className = "line " + r.kind + (r.checked ? " ticked" : "") + (r.kind === "heading" ? " h" + (r.level ?? 2) : "")
+        r.view.className = "line " + (r.kind === "check" ? "tickable" : r.kind) + (r.checked ? " ticked" : "") + (r.kind === "heading" ? " h" + (r.level ?? 2) : "")
         r.view.style.marginInlineStart = (r.indent ?? 0) * 24 + "px"
         const mark = r.kind === "check" ? h("button", { class: "check", role: "checkbox", "aria-checked": String(r.checked), "aria-label": r.text, onclick: () => { r.checked = !r.checked; draw(r); touch() } }, r.checked ? icon("done") : null)
             : r.kind === "bullet" ? h("span", { class: "mark" }, "â€¢") : r.kind === "numbered" ? h("span", { class: "mark" }) : null
