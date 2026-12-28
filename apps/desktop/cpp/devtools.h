@@ -6,6 +6,9 @@
 #include <QFile>
 #include <QKeyEvent>
 #include <QMouseEvent>
+#include <QIcon>
+#include <QImage>
+#include <QPixmap>
 #include <QObject>
 #include <QPointingDevice>
 #include <QThread>
@@ -24,6 +27,12 @@ public:
     {
     }
     /// Writes a text file (sample imports for the self-test).
+    /// Whether the icon is drawn as itself, not as the stand-in for a missing one.
+    Q_INVOKABLE bool hasIcon(const QString &name) const
+    {
+        const QImage icon = QIcon::fromTheme(name).pixmap(32, 32).toImage();
+        return !icon.isNull() && icon != QIcon::fromTheme(QStringLiteral("no-such-icon-anywhere")).pixmap(32, 32).toImage();
+    }
     Q_INVOKABLE bool writeText(const QString &path, const QString &text)
     {
         QFile f(path);

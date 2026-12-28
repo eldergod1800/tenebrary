@@ -15,6 +15,7 @@
 #include <QObject>
 #include <QPalette>
 #include <QSettings>
+#include <QStandardPaths>
 #include <QString>
 #include <QStyleHints>
 #include <QtQml/qqmlregistration.h>
@@ -70,6 +71,14 @@ inline void applyColors(bool dark)
     // Kirigami's desktop style reads its colors through KColorScheme,
     // which honors this per-application scheme file.
     qApp->setProperty("KDE_COLOR_SCHEME_PATH", QString(schemeDir() + (dark ? QStringLiteral("/Ink.colors") : QStringLiteral("/InkLight.colors"))));
+
+    // Pages find icons in all the standard folders. The tray menu's come from
+    // Qt's own list, which some platform themes (an AppImage's) leave empty.
+    QStringList icons = QIcon::themeSearchPaths();
+    for (const QString &dir : QStandardPaths::locateAll(QStandardPaths::GenericDataLocation, QStringLiteral("icons"), QStandardPaths::LocateDirectory))
+        if (!icons.contains(dir))
+            icons << dir;
+    QIcon::setThemeSearchPaths(icons);
 
     // The app's icon names are Breeze's. Other desktops' themes lack many
     // of them, so use Breeze there; on Plasma keep the user's own theme.

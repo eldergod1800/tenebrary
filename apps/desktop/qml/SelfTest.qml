@@ -335,6 +335,10 @@ QtObject {
                 t.check(np.notes.length === 2 && np.notes[0].id === extra && np.hasPinned, "pinned note on top of the folder")
                 t.shot("03-note-editor")
                 t.checkPanes("notes")
+                const missing = ["user-trash", "configure", "list-add", "format-text-bold", "folder", "object-locked"].filter(n => !devtools.hasIcon(n))
+                t.check(missing.length === 0, "icons are there" + (missing.length ? ", but not " + missing : ""))
+                t.check(Qt.colorEqual(t.findEditor(t.app.pageStack.get(1)).textArea.palette.link, "#b7adff"), "links have our color: " + t.findEditor(t.app.pageStack.get(1)).textArea.palette.link)
+                t.check(Qt.colorEqual(t.app.Kirigami.Theme.linkColor, "#b7adff"), "pages have our colors: " + t.app.Kirigami.Theme.linkColor)
                 break
             }
             case 6: {

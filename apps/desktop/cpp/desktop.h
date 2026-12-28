@@ -321,10 +321,14 @@ private:
         Q_EMIT changed(); // until it's answered, as it was
     }
 
-    // The installed command. A path into /nix/store would be gone after an
+    // The installed command; for an AppImage the file it was started from
+    // (what's inside is only there while it runs). A path into /nix/store would be gone after an
     // update, so then the plain name.
     static QString command()
     {
+        const QString image = qEnvironmentVariable("APPIMAGE");
+        if (!image.isEmpty() && !qEnvironmentVariable("APPDIR").isEmpty() && QCoreApplication::applicationFilePath().startsWith(qEnvironmentVariable("APPDIR")))
+            return image;
         const QString found = QStandardPaths::findExecutable(QStringLiteral("tenebrary"));
         if (found.startsWith(QLatin1String("/nix/store/")))
             return QStringLiteral("tenebrary");

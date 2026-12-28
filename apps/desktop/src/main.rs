@@ -53,7 +53,23 @@ fn main() {
     // bring a window to the front) for its own first window.
     let token = std::env::var("XDG_ACTIVATION_TOKEN").unwrap_or_default();
 
+    // An AppImage brings its own icons; Qt and KDE both look in these folders.
+    if let (Some(_), Some(app)) = (std::env::var_os("APPIMAGE"), std::env::var_os("APPDIR")) {
+        let mut dirs = std::env::var_os("XDG_DATA_DIRS").filter(|d| !d.is_empty()).unwrap_or_else(|| "/usr/local/share:/usr/share".into());
+        dirs.push(":");
+        dirs.push(std::path::Path::new(&app).join("usr/share"));
+        std::env::set_var("XDG_DATA_DIRS", dirs);
+    }
+    // An AppImage has one platform theme: the one with the desktop's own file
+    // dialogs. Programs started from here shouldn't get that setting.
+    let own_theme = std::env::var_os("APPIMAGE").is_some() && std::env::var_os("QT_QPA_PLATFORMTHEME").is_none();
+    if own_theme {
+        std::env::set_var("QT_QPA_PLATFORMTHEME", "xdgdesktopportal");
+    }
     let mut app = QApplication::new();
+    if own_theme {
+        std::env::remove_var("QT_QPA_PLATFORMTHEME");
+    }
     if let Some(mut app) = app.as_mut() {
         app.as_mut().set_application_name(&QString::from("tenebrary"));
         app.as_mut().set_organization_name(&QString::from("tenebrary"));
