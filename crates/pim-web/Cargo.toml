@@ -1,0 +1,17 @@
+[package]
+name = "pim-web"
+description = "pim-app for a browser: runs in a web worker, everything in the tab's memory"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["cdylib", "lib"]
+
+# Empty on other systems, so that `cargo test` in the workspace works.
+[target.'cfg(target_family = "wasm")'.dependencies]
+js-sys = "0.3"
+pim-app = { path = "../pim-app" }
+serde_json = "1"
+wasm-bindgen = "0.2"
+zeroize = "1"

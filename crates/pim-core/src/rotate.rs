@@ -24,6 +24,7 @@ use rusqlite::Connection;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
+use crate::disk;
 use crate::crypto::{self, KdfParams, Key, WrappedKey};
 use crate::error::{Error, Result};
 use crate::model::BlobRef;
@@ -162,7 +163,7 @@ impl Vault {
             let _ = self.db.execute_batch("ROLLBACK");
         }
         done?;
-        std::fs::rename(self.dir().join(NEXT_FILE), self.dir().join(VAULT_FILE))?;
+        disk::rename(self.dir().join(NEXT_FILE), self.dir().join(VAULT_FILE))?;
         Ok(())
     }
 
@@ -173,7 +174,7 @@ impl Vault {
             for path in list_dir(&dir)? {
                 let Some(hash) = path.file_name().and_then(|n| n.to_str()).filter(|n| is_hash(n)) else { continue };
                 let aad = blob_aad(hash);
-                let sealed = std::fs::read(&path)?;
+                let sealed = disk::read(&path)?;
                 if crypto::open(&new, aad.as_bytes(), &sealed).is_ok() {
                     continue; // done before an interruption
                 }
@@ -210,11 +211,11 @@ impl Vault {
     /// one and the switch is now complete.
     pub(crate) fn resume_rotation(dir: &Path, normalized: &str) -> Result<Option<Vault>> {
         let next = dir.join(NEXT_FILE);
-        let Ok(bytes) = std::fs::read(&next) else { return Ok(None) };
+        let Ok(bytes) = disk::read(&next) else { return Ok(None) };
         let own = read_header(dir)?;
         let Ok(h) = parse_header(&bytes) else { return Ok(None) };
         if h.vault_id != own.vault_id || h.epoch <= own.epoch {
-            let _ = std::fs::remove_file(&next); // left over
+            let _ = disk::remove_file(&next); // left over
             return Ok(None);
         }
         let Ok(master) = h.master.unwrap(normalized.as_bytes()) else { return Ok(None) };
@@ -241,8 +242,8 @@ impl Vault {
 }
 
 fn list_dir(dir: &Path) -> Result<Vec<PathBuf>> {
-    match std::fs::read_dir(dir) {
-        Ok(rd) => Ok(rd.collect::<std::io::Result<Vec<_>>>()?.into_iter().map(|e| e.path()).collect()),
+    match disk::list(dir) {
+        Ok(list) => Ok(list),
         Err(e) if matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory) => Ok(Vec::new()),
         Err(e) => Err(e.into()),
     }

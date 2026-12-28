@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 use zeroize::{Zeroize, Zeroizing};
 
+use crate::disk;
 use crate::password;
 use crate::crypto::{self, KdfParams, Key, WrappedKey};
 use crate::error::{Error, Result};
@@ -160,10 +161,10 @@ pub(crate) fn read_header(dir: &Path) -> Result<VaultHeader> {
 
 fn header_file(dir: &Path) -> Result<Vec<u8>> {
     let header_path = dir.join(VAULT_FILE);
-    if !header_path.exists() {
+    if !disk::exists(&header_path) {
         return Err(Error::NoVault(dir.display().to_string()));
     }
-    Ok(std::fs::read(&header_path)?)
+    Ok(disk::read(&header_path)?)
 }
 
 /// Refuses a header that was altered by someone who can't open the vault,
@@ -172,7 +173,7 @@ fn header_file(dir: &Path) -> Result<Vec<u8>> {
 /// dishonest server could simply leave the mac out.
 fn check_header_mac(dir: &Path, master: &Key, bytes: &[u8]) -> Result<()> {
     if parse_header(bytes)?.mac.is_none() {
-        if dir.join(DB_FILE).exists() {
+        if disk::exists(&dir.join(DB_FILE)) {
             return Ok(());
         }
         return Err(Error::BadFile(
@@ -209,7 +210,7 @@ pub(crate) fn header_mac(master: &Key, content: &str) -> blake3::Hash {
 /// The header opened but the database didn't: a password change was cut off
 /// halfway.
 fn interrupted(dir: &Path, e: Error) -> Error {
-    if matches!(e, Error::Decrypt) && dir.join(crate::rotate::NEXT_FILE).exists() {
+    if matches!(e, Error::Decrypt) && disk::exists(&dir.join(crate::rotate::NEXT_FILE)) {
         return Error::BadFile("A password change was interrupted. Unlock with the new password to finish it.".into());
     }
     e
@@ -277,9 +278,9 @@ impl Vault {
 
     pub fn create_with_kdf(dir: impl AsRef<Path>, password: &str, kdf: KdfParams) -> Result<Vault> {
         let dir = dir.as_ref().to_path_buf();
-        std::fs::create_dir_all(&dir)?;
+        disk::create_dir_all(&dir)?;
         let header_path = dir.join(VAULT_FILE);
-        if header_path.exists() || dir.join(DB_FILE).exists() {
+        if disk::exists(&header_path) || disk::exists(&dir.join(DB_FILE)) {
             return Err(Error::VaultExists(dir.display().to_string()));
         }
         password::check_new(password)?;
@@ -1004,8 +1005,8 @@ impl Vault {
     pub fn put_blob(&mut self, data: &[u8]) -> Result<BlobRef> {
         let hash = blake3::hash(data).to_hex().to_string();
         let path = self.blob_path(&hash);
-        if !path.exists() {
-            std::fs::create_dir_all(path.parent().expect("blob path has a parent"))?;
+        if !disk::exists(&path) {
+            disk::create_dir_all(path.parent().expect("blob path has a parent"))?;
             let sealed = crypto::seal(&self.master.subkey("blob"), blob_aad(&hash).as_bytes(), data);
             write_private(&path, &sealed)?;
         }
@@ -1018,7 +1019,7 @@ impl Vault {
             return Err(Error::NotFound);
         }
         let path = self.blob_path(&blob.0);
-        let sealed = std::fs::read(&path).map_err(|e| match e.kind() {
+        let sealed = disk::read(&path).map_err(|e| match e.kind() {
             std::io::ErrorKind::NotFound => Error::NotFound,
             _ => Error::Io(e),
         })?;
@@ -1220,7 +1221,7 @@ impl Vault {
     /// The vault header (wrapped master key + key slots). The sync target
     /// keeps a copy so a new device can sign in with the password.
     pub fn header_bytes(&self) -> Result<Vec<u8>> {
-        Ok(std::fs::read(self.dir.join(VAULT_FILE))?)
+        Ok(disk::read(self.dir.join(VAULT_FILE))?)
     }
 
     /// True when the password or security keys changed since the header was
@@ -1289,6 +1290,12 @@ impl Vault {
         self.change_device_id(Uuid::now_v7())
     }
 
+    /// Goes on as a device that wrote to the sync target before and kept only
+    /// its id. This copy must have read all that device's records.
+    pub fn take_device_id(&self, id: Uuid) -> Result<()> {
+        self.change_device_id(id).map(|_| ())
+    }
+
     pub(crate) fn change_device_id(&self, id: Uuid) -> Result<Uuid> {
         let old = self.device_id();
         self.meta_set("device-id", &id.to_string())?;
@@ -1353,8 +1360,8 @@ impl Vault {
         let header = parse_header(bytes)?;
         header.master.kdf.check_bounded()?;
         let id = header.vault_id;
-        std::fs::create_dir_all(dir)?;
-        if dir.join(VAULT_FILE).exists() || dir.join(DB_FILE).exists() {
+        disk::create_dir_all(dir)?;
+        if disk::exists(&dir.join(VAULT_FILE)) || disk::exists(&dir.join(DB_FILE)) {
             return Err(Error::VaultExists(dir.display().to_string()));
         }
         restrict_dir(dir)?;
@@ -1667,7 +1674,7 @@ impl Vault {
     }
 
     pub fn has_blob(&self, blob: &BlobRef) -> bool {
-        is_hash(&blob.0) && self.blob_path(&blob.0).exists()
+        is_hash(&blob.0) && disk::exists(&self.blob_path(&blob.0))
     }
 
     /// The attachment's size in bytes, without opening it.
@@ -1675,7 +1682,7 @@ impl Vault {
         if !is_hash(&blob.0) {
             return None;
         }
-        std::fs::metadata(self.blob_path(&blob.0)).ok().map(|m| m.len().saturating_sub(crypto::SEAL_OVERHEAD as u64))
+        disk::len(&self.blob_path(&blob.0)).ok().map(|n| n.saturating_sub(crypto::SEAL_OVERHEAD as u64))
     }
 
     /// The attachment exactly as stored (already encrypted).
@@ -1683,7 +1690,7 @@ impl Vault {
         if !self.has_blob(blob) {
             return Err(Error::NotFound);
         }
-        Ok(std::fs::read(self.blob_path(&blob.0))?)
+        Ok(disk::read(self.blob_path(&blob.0))?)
     }
 
     /// Stores an attachment downloaded from the sync target after checking
@@ -1697,7 +1704,7 @@ impl Vault {
             return Err(Error::Decrypt);
         }
         let path = self.blob_path(&blob.0);
-        std::fs::create_dir_all(path.parent().expect("blob path has a parent"))?;
+        disk::create_dir_all(path.parent().expect("blob path has a parent"))?;
         write_private(&path, sealed)
     }
 
@@ -1818,13 +1825,19 @@ pub(crate) fn restrict_db_files(dir: &Path) -> Result<()> {
 /// and nothing that was there before is written into.
 pub fn write_private(path: &Path, data: &[u8]) -> Result<()> {
     let tmp = path.with_file_name(format!(".tmp-{}", Uuid::now_v7()));
-    let done = write_new_private(&tmp, data).and_then(|_| std::fs::rename(&tmp, path));
+    let done = write_new_private(&tmp, data).and_then(|_| disk::rename(&tmp, path));
     if done.is_err() {
-        let _ = std::fs::remove_file(&tmp);
+        let _ = disk::remove_file(&tmp);
     }
     Ok(done?)
 }
 
+#[cfg(target_family = "wasm")]
+fn write_new_private(tmp: &Path, data: &[u8]) -> std::io::Result<()> {
+    disk::write(tmp, data)
+}
+
+#[cfg(not(target_family = "wasm"))]
 fn write_new_private(tmp: &Path, data: &[u8]) -> std::io::Result<()> {
     {
         use std::io::Write;

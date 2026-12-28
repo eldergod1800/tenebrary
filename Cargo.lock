@@ -1387,8 +1387,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ff2abc00be7fca6ebc474524697ae276ad847ad0a6b3faa4bcb027e9a4614ad0"
 dependencies = [
  "cfg-if",
+ "js-sys",
  "libc",
  "wasi",
+ "wasm-bindgen",
 ]
 
 [[package]]
@@ -1879,10 +1881,12 @@ dependencies = [
  "jiff-core",
  "jiff-static",
  "jiff-tzdb-platform",
+ "js-sys",
  "log",
  "portable-atomic",
  "portable-atomic-util",
  "serde_core",
+ "wasm-bindgen",
  "windows-link 0.2.1",
 ]
 
@@ -2435,6 +2439,8 @@ dependencies = [
  "blake3",
  "chacha20poly1305 0.10.1",
  "ego-tree",
+ "getrandom 0.2.17",
+ "getrandom 0.4.4",
  "hkdf 0.12.4",
  "jiff",
  "ml-kem",
@@ -2513,6 +2519,7 @@ version = "0.2.31"
 dependencies = [
  "base64",
  "httpdate",
+ "js-sys",
  "pim-core",
  "roxmltree",
  "serde",
@@ -2520,6 +2527,18 @@ dependencies = [
  "thiserror 2.0.21",
  "ureq",
  "uuid",
+ "web-sys",
+]
+
+[[package]]
+name = "pim-web"
+version = "0.2.31"
+dependencies = [
+ "js-sys",
+ "pim-app",
+ "serde_json",
+ "wasm-bindgen",
+ "zeroize",
 ]
 
 [[package]]
@@ -3332,8 +3351,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "96a699020b511fe064f00451f05c8730f19da4d06a1c979e601737569e8ab468"
 dependencies = [
  "cc",
+ "js-sys",
  "rsqlite-vfs",
  "sqlcipher-src 422.0.0+sqlcipher-4.22.0-sqlite-3.55.0-libtomcrypt-1.18.2",
+ "wasm-bindgen",
 ]
 
 [[package]]
@@ -4080,6 +4101,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3b1f9c3798725016c6ee5f2f57869ec0831e8bbc0ab0310a86e787e97f41389e"
 dependencies = [
  "unicode-ident",
+]
+
+[[package]]
+name = "web-sys"
+version = "0.3.107"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d7d179596ff5ec0f6de4db64d54011bde6289cc49603d3a6e4ce3f329207ab88"
+dependencies = [
+ "js-sys",
+ "wasm-bindgen",
 ]
 
 [[package]]

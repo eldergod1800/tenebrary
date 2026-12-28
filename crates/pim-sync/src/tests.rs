@@ -1308,3 +1308,61 @@ fn server_addresses() {
 #[cfg(feature = "webdav")]
 #[path = "dav_tests.rs"]
 mod dav_tests;
+
+/// A browser: empty every time, but always the same device.
+#[test]
+fn a_browser_goes_on_as_the_same_device() {
+    let dir = tmp("browser-target");
+    let t = FolderTarget::new(dir.clone()).unwrap();
+    let mut a = Vault::create_with_kdf(tmp("browser-a"), PW, KdfParams::insecure_for_tests()).unwrap();
+    connect(&mut a, &t).unwrap();
+    let mut note = Item::new(Section::Note, "from a");
+    a.put(&mut note).unwrap();
+    sync(&mut a, &t).unwrap();
+
+    let visit = |before: Option<(Uuid, u64)>| {
+        let d = tmp("browser-visit");
+        join(&d, &t).unwrap();
+        let mut v = Vault::open(&d, PW).unwrap();
+        let r = resume(&mut v, &t, before).unwrap();
+        assert_eq!(r.sent, 0, "looking around writes nothing");
+        let me = (v.device_id(), r.seen[&v.device_id()]);
+        (v, me)
+    };
+    // Only looking leaves no trace on the target.
+    let (_, _) = visit(None);
+    assert_eq!(t.devices().unwrap().len(), 1);
+
+    let mut me = None;
+    for n in 1..=3u64 {
+        let (mut v, now) = visit(me);
+        if let Some((id, seq)) = me {
+            assert_eq!(now, (id, seq), "the same device, where it left off");
+        }
+        let mut i = v.get(note.id).unwrap();
+        i.title = format!("visit {n}");
+        v.put(&mut i).unwrap();
+        let r = sync(&mut v, &t).unwrap();
+        assert_eq!((r.sent, r.conflicts), (1, 0));
+        me = Some((v.device_id(), r.seen[&v.device_id()]));
+        assert_eq!(me.unwrap().1, n);
+        // Edits elsewhere in between build on it, without conflict copies.
+        let r = sync(&mut a, &t).unwrap();
+        assert_eq!((r.changed, r.conflicts), (1, 0));
+        let mut i = a.get(note.id).unwrap();
+        assert_eq!(i.title, format!("visit {n}"));
+        i.tags = vec![format!("a{n}")];
+        a.put(&mut i).unwrap();
+        sync(&mut a, &t).unwrap();
+    }
+    assert_eq!(t.devices().unwrap().len(), 2, "one log for the browser, however many visits");
+    let (v, _) = visit(me);
+    assert_eq!((v.get(note.id).unwrap().title.as_str(), v.get(note.id).unwrap().tags.clone()), ("visit 3", vec!["a3".to_string()]));
+
+    // The target lost some of its records (an old backup): others may have
+    // read those numbers, so it must not use them again.
+    let (id, seq) = me.unwrap();
+    let (v, now) = visit(Some((id, seq + 2)));
+    assert_ne!(v.device_id(), id);
+    assert_eq!(now.1, 0);
+}

@@ -26,9 +26,20 @@ uuid = { version = "1", features = ["v7", "serde"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
-rusqlite = { version = "0.44", features = ["bundled-sqlcipher-vendored-openssl"] }
 scraper = "0.29"
 ego-tree = "0.11"
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+rusqlite = { version = "0.44", features = ["bundled-sqlcipher-vendored-openssl"] }
+
+# In a browser the database only ever exists in the tab's memory, so it needs
+# no SQLCipher. Random numbers, clock and time zone come from the browser.
+[target.'cfg(target_family = "wasm")'.dependencies]
+rusqlite = { version = "0.44", features = ["wasm-bindgen"] }
+getrandom-02 = { package = "getrandom", version = "0.2", features = ["js"] }
+getrandom-04 = { package = "getrandom", version = "0.4", features = ["wasm_js"] }
+jiff = { version = "1.1", features = ["js"] }
+uuid = { version = "1", features = ["js"] }
 
 [features]
 # Cheap password hashing for other crates' tests. Never enable in builds.

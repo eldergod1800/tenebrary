@@ -4,6 +4,7 @@
 pub mod clip;
 pub mod crypto;
 pub mod dates;
+pub mod disk;
 pub mod error;
 pub mod export;
 pub mod folders;

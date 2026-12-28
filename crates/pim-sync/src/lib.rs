@@ -20,8 +20,13 @@ mod folder;
 #[cfg(feature = "http")]
 mod http;
 mod leftover;
+#[cfg(feature = "http")]
+mod net;
 mod tidy;
-#[cfg(feature = "webdav")]
+#[cfg(all(feature = "webdav", not(target_family = "wasm")))]
+mod webdav;
+#[cfg(all(feature = "webdav", target_family = "wasm"))]
+#[path = "webdav_none.rs"]
 mod webdav;
 
 pub use folder::FolderTarget;
@@ -112,6 +117,11 @@ pub trait Target {
     /// Removes attachments, except those used in the last day. How many went.
     fn remove_blobs(&self, _names: &[String]) -> Result<usize> {
         Ok(0)
+    }
+    /// Attachments are fetched when they're opened ([`fetch_blob`]), not all
+    /// at once: for a browser, which starts empty every time.
+    fn blobs_on_demand(&self) -> bool {
+        false
     }
     /// Which of the vault's master keys this device uses. A target refuses
     /// (or hides) records of any other.
@@ -215,6 +225,45 @@ pub fn connect(vault: &mut Vault, target: &dyn Target) -> Result<()> {
 pub fn join(dir: &std::path::Path, target: &dyn Target) -> Result<Uuid> {
     let h = target.get_header()?.ok_or(Error::NoVault)?;
     Ok(Vault::adopt_header(dir, &h)?)
+}
+
+/// After [`join`] and opening the vault, for a device that keeps nothing but
+/// its id between visits (a browser): reads everything, its own earlier
+/// records included, then goes on under that id. A device per visit would
+/// leave the target with ever more logs for everyone to read.
+///
+/// `before`: the id and the number of its last record, from
+/// [`Report::seen`]. Only one copy may use an id at a time.
+pub fn resume(vault: &mut Vault, target: &dyn Target, before: Option<(Uuid, u64)>) -> Result<Report> {
+    let mut report = Report::default();
+    target.set_epoch(vault.epoch());
+    // Under the new vault's own id its earlier log is one like any other.
+    pull(vault, target, &mut report)?;
+    let mut seq = 0;
+    if let Some((id, last)) = before {
+        let there = state_u64(vault, target, &format!("cursor/{id}"))?;
+        // Fewer than it wrote (the server is an older copy, or has a new
+        // key): others may have read those numbers and would skip them. Then
+        // it's a new device.
+        if there >= last {
+            vault.take_device_id(id)?;
+            seq = there;
+        }
+    }
+    set_state_u64(vault, target, "seq", seq)?;
+    report.seen.insert(vault.device_id(), seq);
+    Ok(report)
+}
+
+/// Fetches one attachment, unless it's here. `false`: the target lacks it.
+pub fn fetch_blob(vault: &mut Vault, target: &dyn Target, b: &BlobRef) -> Result<bool> {
+    if vault.has_blob(b) {
+        return Ok(true);
+    }
+    target.set_epoch(vault.epoch());
+    let Some(bytes) = target.get_blob(&vault.blob_remote_name(b))? else { return Ok(false) };
+    vault.put_sealed_blob(b, &bytes)?;
+    Ok(true)
 }
 
 /// The target switched to a new key; [`Switch::apply`] makes this device follow.
@@ -409,7 +458,9 @@ pub fn sync(vault: &mut Vault, target: &dyn Target) -> Result<Report> {
         vault.set_sync_state(&had_header, "1")?;
     }
     report.tidied = tidy::if_due(vault, target);
-    leftover::if_due(vault, target, &mut report);
+    if !target.blobs_on_demand() {
+        leftover::if_due(vault, target, &mut report);
+    }
     Ok(report)
 }
 
@@ -544,6 +595,9 @@ fn pull(vault: &mut Vault, target: &dyn Target, report: &mut Report) -> Result<(
 /// round: a list of what is still missing could get lost.
 fn fetch_blobs(vault: &mut Vault, target: &dyn Target, report: &mut Report) -> Result<()> {
     report.blobs_missing = 0;
+    if target.blobs_on_demand() {
+        return Ok(());
+    }
     for b in vault.referenced_blobs()? {
         if vault.has_blob(&b) {
             continue;

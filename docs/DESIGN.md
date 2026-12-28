@@ -34,10 +34,10 @@ Non-negotiables
             │ crypto · encrypted local store · sync engine ·          │
             │ import/export · recurrence (RRULE)                      │
             └───────┬───────────────────┬──────────────────┬──────────┘
-          cxx-qt    │          UniFFI   │         UniFFI   │   wasm (later)
+          cxx-qt    │          UniFFI   │         UniFFI   │   wasm        
      ┌──────────────┴───┐  ┌────────────┴─────┐  ┌─────────┴──────┐  ┌──────────┐
      │ Desktop: Qt6 +   │  │ Android: Kotlin + │  │ iOS: SwiftUI   │  │ Web UI   │
-     │ Kirigami (QML)   │  │ Jetpack Compose   │  │ (later)        │  │ (later)  │
+     │ Kirigami (QML)   │  │ Jetpack Compose   │  │ (later)        │  │ (JS)     │
      └──────────────────┘  └───────────────────┘  └────────────────┘  └──────────┘
                      ▲  encrypted change blobs only  ▲
                      └──────────────┬─────────────────┘
@@ -412,8 +412,29 @@ Kotlin + Jetpack Compose (Material 3, dynamic color), core via **UniFFI**.
 Block-based editor; home-screen widgets (memos, today's tasks, habits);
 Alarms for reminders and locked checks; share-to-pim. No Google Play Services required.
 
-### Web (later)
-Served by pim-server; core compiled to WASM so decryption stays in the browser.
+### Web
+`apps/web`, served by pim-server at its own address (`PIM_WEB`: the folder, or
+"off"). The core and `pim-app` run as WASM (`crates/pim-web`) in a web worker, so
+encryption, sync and merging are the same code as everywhere else. Plain
+JavaScript around it, no framework and nothing loaded from elsewhere.
+
+- **Nothing is stored.** The database and attachments are in the worker's
+  memory (`pim_core::disk`; SQLite without SQLCipher there). Locking ends the
+  worker and reloads the page. Attachments are fetched when they're opened.
+- **One device per browser.** It signs in and fetches everything each time, but
+  goes on under the same device id (`pim_sync::resume`), or every visit would
+  leave a log on the server. The browser keeps the id, the number of its last
+  record, the account name and settings. If the server has fewer records than
+  that, it takes a new id: other devices may have read those numbers. A lock
+  lets only one tab at a time use the id.
+- **What it can't protect against:** the server delivers the code, so whoever
+  controls the server could deliver a page that steals the password. The first
+  page says so. The content security policy lets only the server's own files
+  run and only the server be contacted.
+- Another device's change to the text that is open is merged line by line
+  (`merge.js`); a line changed on both sides stays twice.
+- Not there: creating a vault, changing the password, security keys, reminders,
+  import and export.
 
 ### iOS (later)
 SwiftUI + UniFFI. Note: GPL-3.0 conflicts with App Store terms for

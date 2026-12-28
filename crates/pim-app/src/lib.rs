@@ -70,7 +70,7 @@ fn tags_of(p: &Value) -> Option<Vec<String>> {
 }
 
 pub fn ensure_private_dir(p: &Path) -> std::io::Result<()> {
-    std::fs::create_dir_all(p)?;
+    pim_core::disk::create_dir_all(p)?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -85,8 +85,8 @@ pub fn ensure_private_dir(p: &Path) -> std::io::Result<()> {
 /// Removes the decrypted pictures of the vault in `dir`. Only this vault's:
 /// another copy of the app may have a different one open.
 pub fn clear_pictures(dir: &Path, cache_base: &Path) {
-    if let Some(id) = std::fs::read(dir.join("vault.json")).ok().and_then(|b| Vault::header_vault_id(&b).ok()) {
-        let _ = std::fs::remove_dir_all(cache_base.join("pim").join(id.to_string()));
+    if let Some(id) = pim_core::disk::read(dir.join("vault.json")).ok().and_then(|b| Vault::header_vault_id(&b).ok()) {
+        let _ = pim_core::disk::remove_dir_all(cache_base.join("pim").join(id.to_string()));
     }
 }
 
@@ -115,7 +115,7 @@ impl App {
     }
 
     pub fn vault_exists(&self) -> bool {
-        self.dir.join("vault.json").exists()
+        pim_core::disk::exists(&self.dir.join("vault.json"))
     }
 
     pub fn is_unlocked(&self) -> bool {
@@ -177,7 +177,7 @@ impl App {
         self.moved.clear();
         self.moved_items.clear();
         if let Some(v) = self.vault.take() {
-            let _ = std::fs::remove_dir_all(self.image_cache_of(&v));
+            let _ = pim_core::disk::remove_dir_all(self.image_cache_of(&v));
         }
     }
 
@@ -257,7 +257,7 @@ impl App {
         for b in &item.body.blocks {
             if let Block::Image { blob, .. } = b {
                 let path = cache.join(&blob.0);
-                if !path.exists() {
+                if !pim_core::disk::exists(&path) {
                     if let Ok(bytes) = v.get_blob(blob) {
                         let _ = pim_core::store::write_private(&path, &bytes);
                     }

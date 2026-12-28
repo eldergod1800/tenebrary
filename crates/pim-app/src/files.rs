@@ -51,7 +51,7 @@ pub(crate) fn read_to_add(path: &Path) -> Res<Vec<u8>> {
     if meta.len() > MAX_FILE {
         return Err(format!("That file is too big ({} MB). The limit is {} MB.", meta.len().div_ceil(1 << 20), MAX_FILE >> 20));
     }
-    std::fs::read(path).map_err(failed)
+    pim_core::disk::read(path).map_err(failed)
 }
 
 impl App {
@@ -62,11 +62,18 @@ impl App {
         let path = PathBuf::from(path.strip_prefix("file://").unwrap_or(path));
         let bytes = read_to_add(&path)?;
         let own = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        self.add_file_bytes(&bytes, if name.trim().is_empty() { &own } else { name })
+    }
+
+    /// The same for a file that was read already.
+    pub fn add_file_bytes(&mut self, bytes: &[u8], name: &str) -> Res<String> {
+        if bytes.len() as u64 > MAX_FILE {
+            return Err(format!("That file is too big. The limit is {} MB.", MAX_FILE >> 20));
+        }
         // one line: the name is shown as a line of the note
-        let name: String = if name.trim().is_empty() { own } else { name.to_string() };
         let name: String = name.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
         let name = if name.trim().is_empty() { "File" } else { name.trim() };
-        let blob = self.change(|v| v.put_blob(&bytes))?;
+        let blob = self.change(|v| v.put_blob(bytes))?;
         Ok(json!({ "blob": blob.0, "name": name, "size": bytes.len() }).to_string())
     }
 
@@ -76,7 +83,7 @@ impl App {
         json!({ "here": size.is_some(), "size": size, "program": is_program(name) }).to_string()
     }
 
-    fn read_file(&self, blob: &str) -> Res<Vec<u8>> {
+    pub fn read_file(&self, blob: &str) -> Res<Vec<u8>> {
         self.v()?.get_blob(&BlobRef(blob.to_string())).map_err(|e| match e {
             Error::NotFound => "This file isn't on this device yet. Sync, then try again.".to_string(),
             Error::Decrypt => "This file is damaged and can't be opened.".to_string(),

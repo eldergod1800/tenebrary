@@ -6,6 +6,7 @@
 //!
 //! ```text
 //! pim-server                  serve (PIM_LISTEN, default 0.0.0.0:8080; PIM_DATA, default /data)
+//!                             The browser version is served from PIM_WEB (default /web, if it's there); "off": not at all
 //! pim-server invite <name>    create an account invite code (valid 7 days)
 //! pim-server accounts         list accounts with their storage use
 //! pim-server sign-out <name>  revoke every session of an account
@@ -13,7 +14,7 @@
 //! pim-server snapshot         consistent copy of the database → $PIM_DATA/snapshot.db (for backups)
 //! ```
 
-use pim_server::{api, db};
+use pim_server::{api, db, web};
 
 use std::path::PathBuf;
 
@@ -121,7 +122,7 @@ fn serve(store: db::Store) -> i32 {
             }
         };
         eprintln!("pim-server {} listening on {listen}", env!("CARGO_PKG_VERSION"));
-        let app = api::router(store);
+        let app = web::add(api::router(store), &std::env::var("PIM_WEB").unwrap_or_else(|_| "/web".into()));
         let shutdown = async {
             let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).expect("signal");
             tokio::select! {

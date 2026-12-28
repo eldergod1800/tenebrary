@@ -473,13 +473,62 @@ pub fn join_storage(dir: &Path, url: &str, user: &str, storage_password: &str, p
     join_with(dir, Config::storage(url, user, storage_password).map_err(|e| friendly_storage(&e))?, pw)
 }
 
+/// The browser version: like [`join`], but it goes on as the device it was on
+/// earlier visits. `before`: JSON from [`browser_device`], or "". Nothing
+/// counts as signed in until everything has arrived.
+pub fn join_browser(dir: &Path, url: &str, account: &str, pw: &str, before: &str) -> Result<Vault, String> {
+    let t = HttpTarget::new(url, account).map_err(|e| friendly(&e))?;
+    t.sign_in(pw).map_err(|e| friendly(&e))?;
+    let run = || -> Result<Vault, pim_sync::Error> {
+        pim_sync::join(dir, &t)?;
+        let mut v = Vault::open(dir, pw)?;
+        let before: Option<(uuid::Uuid, u64)> = serde_json::from_str(before).ok();
+        let r = pim_sync::resume(&mut v, &t, before)?;
+        save(&v, &Config::Server { url: url.into(), account: account.trim().into(), token: t.token().unwrap_or_default() })?;
+        let _ = record(&v, &Ok(r.clone()));
+        v.set_sync_state(SEEN, &serde_json::to_string(&r.seen).unwrap_or_default())?;
+        Ok(v)
+    };
+    run().map_err(|e| {
+        let _ = t.sign_out();
+        let _ = pim_core::disk::remove_dir_all(dir);
+        friendly(&e)
+    })
+}
+
+/// What a browser keeps between visits: its device id and how many records
+/// it has sent. Says nothing about you or the vault.
+pub fn browser_device(v: &Vault) -> String {
+    let seen: Seen = v.sync_state(SEEN).ok().flatten().and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default();
+    let id = v.device_id();
+    json!([id, seen.get(&id).copied().unwrap_or(0)]).to_string()
+}
+
+/// Fetches an attachment that isn't here yet.
+pub fn fetch_blob(v: &mut Vault, blob: &str) -> Result<(), String> {
+    let cfg = load(v).ok_or("Sync isn't set up.")?;
+    let t = cfg.target().map_err(|e| friendly(&e))?;
+    match pim_sync::fetch_blob(v, t.as_ref(), &BlobRef(blob.into())) {
+        Ok(true) => Ok(()),
+        Ok(false) => Err("This file isn't on the server yet. Sync the device that has it.".into()),
+        Err(e) => Err(friendly(&e)),
+    }
+}
+
+/// Ends this device's session and waits for it.
+pub fn end_session(v: &Vault) {
+    if let Some(Config::Server { url, account, token }) = load(v) {
+        let _ = HttpTarget::with_token(&url, &account, &token).and_then(|t| t.sign_out());
+    }
+}
+
 fn join_with(dir: &Path, cfg: Config, pw: &str) -> Result<(Vault, String), String> {
     let target = cfg.target().map_err(|e| friendly(&e))?;
     pim_sync::join(dir, target.as_ref()).map_err(|e| friendly(&e))?;
     let cleanup = || {
-        let _ = std::fs::remove_file(dir.join("vault.json"));
+        let _ = pim_core::disk::remove_file(dir.join("vault.json"));
         for f in ["pim.db", "pim.db-wal", "pim.db-shm"] {
-            let _ = std::fs::remove_file(dir.join(f));
+            let _ = pim_core::disk::remove_file(dir.join(f));
         }
     };
     let mut v = match Vault::open(dir, pw) {

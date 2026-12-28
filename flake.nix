@@ -59,6 +59,18 @@
             qqc2-desktop-style
           ]);
         };
+        # Browser version. `nix develop .#web`, then apps/web/build.sh.
+        web = let
+          rust = (pkgs.extend rust-overlay.overlays.default).rust-bin.stable.latest.default.override {
+            targets = [ "wasm32-unknown-unknown" ];
+          };
+        in pkgs.mkShell {
+          packages = with pkgs; [ rust wasm-bindgen-cli_0_2_130 binaryen pkg-config openssl perl ];
+          # SQLite is C: the wrapped compiler adds flags for this machine.
+          CC_wasm32_unknown_unknown = "${pkgs.llvmPackages.clang-unwrapped}/bin/clang";
+          AR_wasm32_unknown_unknown = "${pkgs.llvmPackages.bintools-unwrapped}/bin/llvm-ar";
+          CFLAGS_wasm32_unknown_unknown = "-isystem ${pkgs.llvmPackages.clang-unwrapped.lib}/lib/clang/${pkgs.lib.versions.major pkgs.llvmPackages.clang-unwrapped.version}/include";
+        };
       })) {
         # Android app. `nix develop .#android`, then from apps/android:
         # `./gradlew assembleDebug` (builds the Rust core with cargo-ndk first).

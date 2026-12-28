@@ -15,7 +15,8 @@ use ureq::http::{Request, Response};
 use ureq::{Agent, Body};
 use uuid::Uuid;
 
-use crate::http::{check_address, net};
+use crate::http::check_address;
+use crate::net::net;
 use crate::{Error, Result, Seen, Target};
 
 /// Everything goes into this folder at the address given.

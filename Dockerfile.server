@@ -6,8 +6,19 @@ WORKDIR /src
 COPY . .
 RUN cargo build --release --locked -p pim-server && strip target/release/pim-server
 
+# The browser version. wasm-bindgen has to be the version Cargo.lock names.
+FROM docker.io/library/rust:1.99-slim-bookworm AS web
+RUN apt-get update && apt-get install -y --no-install-recommends clang llvm && rustup target add wasm32-unknown-unknown
+WORKDIR /src
+COPY Cargo.lock .
+RUN cargo install --locked wasm-bindgen-cli --version "$(grep -A1 '^name = "wasm-bindgen"$' Cargo.lock | sed -n 's/^version = "\(.*\)"/\1/p')"
+COPY . .
+RUN apps/web/build.sh /web
+
 FROM gcr.io/distroless/cc-debian12:nonroot
 COPY --from=build /src/target/release/pim-server /usr/local/bin/pim-server
+COPY --from=web /web /web
+# PIM_WEB=off: without the browser version.
 ENV PIM_DATA=/data PIM_LISTEN=0.0.0.0:8080
 VOLUME /data
 EXPOSE 8080

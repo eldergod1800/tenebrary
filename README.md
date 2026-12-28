@@ -40,6 +40,7 @@ In daily use by its author, but young: expect rough edges, and keep backups.
 |---|---|
 | Linux desktop (Qt 6 / Kirigami) | Works; developed on KDE Plasma. Packaged for Nix only so far |
 | Android 10 and later | Works; rich formatting, tables and pictures are edited on the desktop |
+| Web version | New; comes with the sync server, at its address (`PIM_WEB=off` leaves it out). Tested in Chromium; should work in Firefox and Safari from mid-2024 on |
 | Sync server | Works; Docker |
 | Flatpak, .deb, .rpm, Arch | Planned |
 | iOS | Planned |
@@ -75,6 +76,9 @@ cargo test
 nix develop .#desktop     # + Qt 6 / KDE Frameworks for the desktop app
 cargo run -p pim-desktop
 ```
+
+The web version: `nix develop .#web -c apps/web/build.sh`, then run pim-server with
+`PIM_WEB=target/web/site`. `apps/web/test/try.sh` tries it in a real browser.
 
 For the phone app see [apps/android](apps/android/README.md). The server image is
 built with `docker build -f Dockerfile.server -t pim-server .`
