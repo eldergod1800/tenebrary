@@ -71,7 +71,7 @@ fun FileBlock(blob: String, name: String, onRemove: () -> Unit) {
                 val line = when {
                     info == null -> ""
                     !here -> "Not on this phone yet: it comes with the next sync"
-                    program -> "$size · a program, can only be saved"
+                    program -> "$size · a program, script or web page, can only be saved"
                     else -> "$size · tap to open"
                 }
                 Text(line, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)

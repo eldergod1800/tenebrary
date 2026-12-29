@@ -82,9 +82,15 @@ docker compose exec pim-server pim-server snapshot        # writes data/snapshot
 ```
 
 Then back up `snapshot.db` and the `blobs` folder. To restore, put them in an empty
-data folder and rename `snapshot.db` to `pim-server.db`. Someone who gets a backup
-still needs the vault password, but can try guesses, so keep backups private and
-passwords long.
+data folder, rename `snapshot.db` to `pim-server.db`, and give everything back to the
+server's user, or it won't start:
+
+```sh
+sudo chown -R 65532:65532 data && sudo chmod 700 data
+```
+
+Someone who gets a backup still needs the vault password, but can try guesses, so
+keep backups private and passwords long.
 
 ## Updating
 
