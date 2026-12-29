@@ -58,13 +58,15 @@ pub struct Settings {
 }
 
 impl Settings {
-    pub fn file() -> PathBuf {
+    /// None without a home folder: a shared one like /tmp could hold
+    /// settings somebody else put there.
+    pub fn file() -> Option<PathBuf> {
         let base = std::env::var_os("XDG_CONFIG_HOME")
             .map(PathBuf::from)
             .filter(|p| p.is_absolute())
             .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
-            .unwrap_or_else(std::env::temp_dir);
-        base.join("tenebrary").join("clipper.json")
+            .filter(|p| p.is_absolute())?;
+        Some(base.join("tenebrary").join("clipper.json"))
     }
 
     pub fn load(file: &Path) -> Settings {

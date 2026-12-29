@@ -155,7 +155,8 @@ pub struct AccountInfo {
 const TRIES: f64 = 20.0;
 /// … and how long until the next one is allowed again.
 const TRY_EVERY: std::time::Duration = std::time::Duration::from_secs(30);
-const COUNTERS: usize = 4096;
+/// So many that using them all up takes millions of requests (6 MB).
+const COUNTERS: usize = 1 << 18;
 
 /// Limits password guessing. Only for signing in: devices that are signed in
 /// go on. By account name and not by address, because behind a proxy every
@@ -308,7 +309,7 @@ impl Store {
 
     pub fn login(&self, name: &str, auth_key: &[u8]) -> DbResult<Login> {
         let slot = blake3::keyed_hash(&self.secret, format!("guesses/{name}").as_bytes());
-        let slot = u16::from_le_bytes([slot.as_bytes()[0], slot.as_bytes()[1]]) as usize % COUNTERS;
+        let slot = u32::from_le_bytes(slot.as_bytes()[..4].try_into().unwrap()) as usize % COUNTERS;
         if !self.guesses.take(slot, std::time::Instant::now()) {
             return Ok(Login::TooMany);
         }

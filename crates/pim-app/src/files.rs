@@ -21,12 +21,22 @@ pub const MAX_FILE: u64 = 50 << 20;
 /// Kinds a double click may run instead of show. They can be saved, but are
 /// never handed to the system to open.
 const PROGRAMS: &[&str] = &[
-    "apk", "app", "appimage", "bash", "bat", "bin", "cmd", "com", "command", "csh", "deb", "desktop", "exe", "fish", "flatpak", "flatpakref", "flatpakrepo", "hta", "jar", "jnlp", "js", "jse", "ksh", "lnk",
-    "msi", "msix", "pif", "pl", "ps1", "py", "rb", "reg", "rpm", "run", "scr", "service", "sh", "snap", "vbe", "vbs", "wsf", "zsh",
+    "aab", "apk", "apkm", "apks", "app", "appimage", "bash", "bat", "bin", "cmd", "com", "command", "csh", "deb", "desktop", "dmg", "docm", "dotm", "exe", "fish", "flatpak", "flatpakref", "flatpakrepo",
+    "hta", "htm", "html", "jar", "jnlp", "js", "jse", "ksh", "lnk", "mht", "mhtml", "mjs", "msi", "msix", "pif", "pkg", "pl", "potm", "ppam", "ppsm", "pptm", "ps1", "py", "rb", "reg", "rpm", "run", "scr",
+    "service", "sh", "shtml", "snap", "url", "vbe", "vbs", "webloc", "wsf", "xapk", "xht", "xhtml", "xlam", "xlsm", "xltm", "zsh",
 ];
 
+/// Looks at the name as given, and at what it becomes on disk: that drops
+/// dots at the end and cuts long names, so another ending can come up.
 fn is_program(name: &str) -> bool {
-    name.rsplit_once('.').is_some_and(|(_, e)| PROGRAMS.contains(&e.trim().to_lowercase().as_str()))
+    let listed = |n: &str| n.trim_end_matches(|c: char| c == '.' || c.is_whitespace()).rsplit_once('.').is_some_and(|(_, e)| PROGRAMS.contains(&e.trim().to_lowercase().as_str()));
+    listed(name) || listed(&disk_name(name))
+}
+
+/// Programs that say so in their first bytes, whatever they are called. Some
+/// systems go by those when the ending says nothing.
+fn starts_like_a_program(bytes: &[u8]) -> bool {
+    [&b"#!"[..], b"\x7fELF", b"MZ", b"[Desktop Entry]"].iter().any(|s| bytes.starts_with(s))
 }
 
 /// A name that is safe on disk and keeps its ending, which decides the
@@ -94,8 +104,8 @@ impl App {
     /// Writes a readable copy for another program to open; returns its path.
     /// Read-only: changes made to it would be lost, so programs say so.
     pub fn open_file(&self, blob: &str, name: &str) -> Res<String> {
-        if is_program(name) {
-            return Err("Tenebrary doesn't open programs or scripts. Save a copy if you trust it.".into());
+        if is_program(name) || starts_like_a_program(&self.read_file(blob)?) {
+            return Err("Tenebrary doesn't open programs, scripts or web pages. Save a copy if you trust it.".into());
         }
         self.file_copy(blob, name)
     }
@@ -207,6 +217,13 @@ mod tests {
         assert_eq!(f["name"], "run me.SH");
         assert!(a.open_file(blob, "run me.SH").unwrap_err().contains("programs"));
         assert!(a.file_copy(blob, "run me.SH").is_ok());
+        // what the name turns into on disk counts, too
+        let long = format!("{}.desktop.notaprogram", "x".repeat(72));
+        for name in ["a.desktop.", "a.sh. .", "page.HTML", "a.exe..", long.as_str()] {
+            assert!(is_program(name), "{name} → {}", disk_name(name));
+        }
+        assert!(!is_program("R1 manual.pdf") && !is_program("notes about sh") && !is_program("photo.jpg."));
+        assert!(a.open_file(blob, "letter").unwrap_err().contains("programs"), "a script without an ending");
         let missing = "0".repeat(64);
         assert!(a.open_file(&missing, "x.pdf").unwrap_err().contains("isn't on this device"));
         assert!(a.open_file("../../etc/passwd", "x.pdf").is_err());

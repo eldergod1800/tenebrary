@@ -69,7 +69,10 @@ under **Settings → Sync**. Other devices, and the web version, sign in with th
 account name and the vault password.
 
 After 20 wrong passwords, signing in to that account pauses: one more try every 30
-seconds. Devices that are signed in already aren't affected. There is no storage
+seconds. Devices that are signed in already aren't affected.
+Someone who knows an account name can keep new sign-ins waiting this way. On a
+public address, limit requests per visitor in your proxy as well, or keep the
+server on a private network such as Tailscale. There is no storage
 limit per account, so invite only people you trust with your disk space.
 
 ## Backups

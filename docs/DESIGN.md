@@ -260,7 +260,9 @@ password as well if the key was lost or stolen.
   with the new password finishes the job.
 - Every other device has to sign in with the new password. The new header holds
   the earlier master keys, sealed under the new one, which proves that it is the
-  same vault. Changes not sent yet are kept and sent afterwards.
+  same vault. Changes not sent yet are kept and sent afterwards. So whoever
+  learns the *new* password and also has an old copy of the server's data can
+  read that copy, with what was deleted since.
 - Security keys have to be added again.
 - Requests name the key they are for (`Vault-Epoch`). The server refuses others,
   so a device or an older version of the app that doesn't know of the new key

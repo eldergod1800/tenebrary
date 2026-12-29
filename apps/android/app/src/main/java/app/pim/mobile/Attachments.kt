@@ -50,7 +50,7 @@ object Attachments {
             val path = io { Pim.core.openFile(blob, name) }
             val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.files", File(path))
             AutoLock.picking = true
-            ctx.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime(name)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+            ctx.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime(File(path).name)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
         } catch (_: ActivityNotFoundException) {
             AutoLock.picking = false
             Pim.notices.value = "No app on this phone opens this kind of file. You can save a copy instead."

@@ -13,7 +13,8 @@ const signature = item => JSON.stringify([item.title, item.blocks])
 export async function editor(id, { title: titled, placeholder = "Start writingâ€¦" } = {}) {
     let item = await get("note_blocks", id)
     let rows = [], seen = signature(item), edits = 0, saved = 0, timer, dropped = false
-    const urls = []
+    const urls = []   // decrypted pictures, given back on closing
+    let closed = false
 
     const title = h("textarea", { class: "title", rows: 1, placeholder: titled, "aria-label": "Title", oninput: () => { title.value = title.value.replace(/\n/g, " "); grow(title); touch() },
         onkeydown: e => { if (e.key === "Enter") { e.preventDefault(); if (rows[0]?.editable) edit(rows[0], 0); else insert(0) } } })
@@ -117,7 +118,9 @@ export async function editor(id, { title: titled, placeholder = "Start writingâ€
             const look = async () => {
                 look.done = true
                 try {
-                    const url = URL.createObjectURL(new Blob([await call("file", blob)]))
+                    const bytes = await call("file", blob)
+                    if (closed) return
+                    const url = URL.createObjectURL(new Blob([bytes]))
                     urls.push(url)
                     box.replaceChildren(h("img", { src: url, alt: r.text }))
                 } catch (e) { box.textContent = `Picture: ${e.message}`; look.done = false }
@@ -293,6 +296,7 @@ export async function editor(id, { title: titled, placeholder = "Start writingâ€
         view, get item() { return item }, save, refresh: fresher,
         dirty: () => !dropped && saved !== edits && !blank(),
         drop: () => { dropped = true; clearTimeout(timer) },
+        close: () => { closed = true; for (const u of urls) URL.revokeObjectURL(u) },
         start: () => { if (titled) grow(title); if (!item.blocks.length && !item.title) titled === "Title" ? title.focus() : edit(rows[0], 0) },
     }
 }

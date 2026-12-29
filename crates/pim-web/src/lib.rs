@@ -106,6 +106,7 @@ fn run(a: &mut App, name: &str, args: &[Value]) -> R {
             pim_app::set_display(on(0), n(1) as u8);
             String::new()
         }
+        "is_password" => a.vault().ok_or("Locked.")?.is_password(s(0)).map_err(|e| e.to_string())?.to_string(),
         "sync_info" => a.sync_info(),
         // notes and memos
         "list_items" => a.list_items(s(0), s(1), on(2)),

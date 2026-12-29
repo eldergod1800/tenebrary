@@ -189,10 +189,33 @@ setInterval(() => { if (page.section && !document.hidden) syncNow() }, 60000)
 
 // ── locking ──
 
-let used = Date.now()
-for (const e of ["pointerdown", "keydown", "wheel", "touchstart"]) addEventListener(e, () => { used = Date.now() }, { passive: true })
+let used = Date.now(), cover = null
+for (const e of ["pointerdown", "keydown", "wheel", "touchstart"]) addEventListener(e, () => { if (!cover) used = Date.now() }, { passive: true })
 const lockAfter = () => Number(keep.get("lock") || 15)
 setInterval(() => { if (page.section && lockAfter() && Date.now() - used > lockAfter() * 60000) lock(true) }, 10000)
+
+/// Nobody was here for a while, but there are changes only this tab has:
+/// covers everything until the password is typed.
+function hide() {
+    if (cover) return
+    const password = h("input", { type: "password", autocomplete: "current-password", placeholder: "Vault password", "aria-label": "Vault password" }), error = h("p", { class: "error", role: "alert" })
+    cover = h("dialog", { class: "cover", "aria-label": "Hidden", oncancel: e => e.preventDefault(), onclose: () => { if (cover) cover.showModal() } },
+        h("form", { class: "inside", onsubmit: async e => {
+            e.preventDefault()
+            const typed = password.value
+            password.value = error.textContent = ""
+            try {
+                if (await call("is_password", typed) !== "true") { error.textContent = "Wrong password."; return }
+                const c = cover
+                cover = null
+                used = Date.now()
+                c.remove()
+            } catch (x) { error.textContent = x.message }
+        } }, h("h2", {}, "Hidden"), h("p", {}, "Your last changes haven't reached the server yet, so Tenebrary keeps this tab open and locks it once they have. Don't close it."), password, error,
+            h("div", { class: "buttons" }, h("button", { class: "main" }, "Show"))))
+    document.body.append(cover)
+    cover.showModal()
+}
 
 let locking = false
 async function lock(idle = false) {
@@ -200,7 +223,8 @@ async function lock(idle = false) {
     locking = true
     await syncNow()
     if (unsent || page.editor?.dirty()) {
-        // Locking now would lose them.
+        // Locking now would lose them. Tried again until they are sent.
+        if (idle) hide()
         if (idle || !await ask("Lock anyway?", "Your last changes haven't reached the server. If you lock now, they are lost.", { ok: "Lock and lose them", danger: true })) {
             locking = false
             return
@@ -280,6 +304,7 @@ async function act(...args) {
 
 export async function closeDetail() {
     try { await page.editor?.save() } catch (e) { toast(e.message, 8000); throw e }
+    page.editor?.close()
     page.editor = null
     page.redraw = null
     page.id = ""
@@ -474,6 +499,7 @@ export async function follow(section, id) {
 async function body(id, options) {
     const e = await editor(id, options)
     if (page.id === id) page.editor = e
+    else e.close()
     return e
 }
 

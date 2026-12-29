@@ -66,22 +66,18 @@ function allowed(u, page) {
   if (at === "loopback" || (at && !local(new URL(page).hostname))) throw new Error("not on the web");
 }
 
-async function get(u, page) {
-  const options = { signal: AbortSignal.timeout(10000) };
-  // Cookies only for the page's own site, and never along a redirect: a page
-  // must not make the extension do signed-in requests to other sites.
-  if (u.origin === page) {
-    try { return await fetch(u, { ...options, credentials: "include", redirect: "error" }); } catch { /* maybe redirected: without cookies */ }
-  }
-  return fetch(u, { ...options, credentials: "omit" });
-}
+// Cookies only for the page's own site. Never along a redirect: a browser
+// doesn't tell an extension where one leads before it has gone there, and a
+// page must not make this ask something on the home network.
+const get = (u, page) => fetch(u, { signal: AbortSignal.timeout(10000), credentials: u.origin === page ? "include" : "omit", redirect: "error" });
 
 async function one(url, page) {
   const u = new URL(url);
   if (!["http:", "https:", "data:"].includes(u.protocol)) throw new Error("not a web address");
+  // As browsers do. It also keeps out most names that lead to a home network.
+  if (u.protocol === "http:" && page.startsWith("https:")) u.protocol = "https:";
   allowed(u, page);
   const answer = await get(u, page);
-  if (answer.redirected) allowed(new URL(answer.url), page); // drop what came from there
   if (!answer.ok) throw new Error(String(answer.status));
   const blob = await limited(answer);
   const bytes = new Uint8Array(await blob.arrayBuffer());

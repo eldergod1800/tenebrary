@@ -82,7 +82,13 @@ object Reminders {
         // already set must stay.
         val own = if (Locked.enabled(ctx)) runCatching { Locked.own(ctx, Pim.core.plan()) }.getOrDefault("") else ""
         val plan = own.ifEmpty { runCatching { Pim.core.upcomingReminders(now - GRACE, DAYS, MAX.toUInt()) }.getOrDefault("") }
-        if (plan.isNotEmpty()) setAlarms(ctx, plan.obj(), now)
+        if (plan.isEmpty()) return
+        val o = plan.obj()
+        // The kept plan couldn't be read: hidden titles stay hidden.
+        if (own.isEmpty() && Locked.hidesTitles(ctx)) o.optJSONArray("items")?.let { a ->
+            for (i in 0 until a.length()) a.getJSONObject(i).put("title", "Reminder").put("body", "Open Tenebrary to see it.")
+        }
+        setAlarms(ctx, o, now)
     }
 
     /** Plans the alarms from the kept plan, vault locked, and shows what

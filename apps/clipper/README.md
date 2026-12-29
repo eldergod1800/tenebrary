@@ -26,7 +26,10 @@ If Tenebrary is locked, clips wait in its memory until you unlock it.
 - Tenebrary listens on 127.0.0.1:47831 only while the setting is on. Clips can
   only be added; nothing can be read. See `crates/pim-app/src/clipper.rs`.
 - The extension reads a page only when you clip it. Pictures need permission
-  for all sites, asked for when you turn them on.
+  for all sites, asked for when you turn them on. Ones behind a redirect are left
+  out, and so are addresses on your home network, unless the page is there, too.
+  A public name that leads to a home address can't be recognized: browsers don't
+  show extensions where a name leads.
 - What a page contains is untrusted: `extract.js` rebuilds it from a short list
   of elements, and Tenebrary checks it again (`crates/pim-core/src/clip.rs`).
 

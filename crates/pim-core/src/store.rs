@@ -778,6 +778,15 @@ impl Vault {
 
     /// A new password with a new master key, for a vault that doesn't sync.
     /// With sync the target has to switch first (see `pim_sync::change_password`).
+    /// Whether this is the vault's password. Opens nothing.
+    pub fn is_password(&self, password: &str) -> Result<bool> {
+        match read_header(self.dir())?.master.unwrap(password::normalize(password).as_bytes()) {
+            Ok(_) => Ok(true),
+            Err(Error::Decrypt) => Ok(false),
+            Err(e) => Err(e),
+        }
+    }
+
     pub fn change_password(&mut self, new_password: &str) -> Result<()> {
         let r = self.new_rotation(new_password)?;
         self.rotate(&r, None)

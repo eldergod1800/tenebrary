@@ -1,6 +1,7 @@
 package app.pim.mobile
 
 import android.content.Context
+import coil.imageLoader
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -43,6 +44,8 @@ object Pim {
         ctx = c.applicationContext
         val dir = File(ctx.filesDir, "vault")
         val cache = File(ctx.cacheDir, "pim")
+        // A file being added when the app was killed; see Attachments.add.
+        File(cache, "in").deleteRecursively()
         core = PimApp(dir.path, cache.path)
         Display.init(ctx)
     }
@@ -80,6 +83,7 @@ object Pim {
         syncJob?.cancel()
         undo.value = null // names an item, and can't be undone any more
         core.lock()
+        ctx.imageLoader.memoryCache?.clear() // decrypted pictures
         unlocked.value = false
     }
 

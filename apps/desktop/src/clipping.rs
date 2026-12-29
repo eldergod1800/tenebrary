@@ -118,7 +118,7 @@ impl qobject::Backend {
 
     /// At startup: listens if the user turned it on before.
     pub fn clipper_start(mut self: Pin<&mut Self>) {
-        self.as_mut().rust_mut().clips.settings = Settings::load(&Settings::file());
+        self.as_mut().rust_mut().clips.settings = Settings::file().map(|f| Settings::load(&f)).unwrap_or_default();
         self.clipper_restart();
     }
 
@@ -135,7 +135,7 @@ impl qobject::Backend {
     }
 
     fn clipper_save(mut self: Pin<&mut Self>) {
-        let saved = self.clips.settings.save(&Settings::file());
+        let saved = Settings::file().ok_or_else(|| std::io::Error::other("there is no home folder")).and_then(|f| self.clips.settings.save(&f));
         self.as_mut().clipper_restart();
         if let Err(e) = saved {
             self.as_mut().rust_mut().clips.error = format!("Can't save this setting: {e}");

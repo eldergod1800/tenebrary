@@ -69,7 +69,16 @@ pub fn router(store: Store) -> Router {
         .route("/v1/blobs/remove", post(remove_blobs))
         .route("/v1/blobs/{name}", get(get_blob).head(head_blob).put(put_blob))
         .layer(DefaultBodyLimit::max(MAX_BODY))
+        .layer(axum::middleware::map_response(never_kept))
         .with_state(store)
+}
+
+/// No browser or proxy keeps a copy of an answer.
+async fn never_kept(mut r: Response) -> Response {
+    let h = r.headers_mut();
+    h.insert(header::CACHE_CONTROL, header::HeaderValue::from_static("no-store"));
+    h.insert(header::X_CONTENT_TYPE_OPTIONS, header::HeaderValue::from_static("nosniff"));
+    r
 }
 
 pub struct ApiError(StatusCode, String);
@@ -162,14 +171,16 @@ fn decode_key(hex: &str) -> ApiResult<Vec<u8>> {
     Ok((0..32).map(|i| u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).unwrap()).collect())
 }
 
-/// Accepts only sane Argon2id settings (the client chose them).
+/// Accepts only Argon2id settings that clients accept as well, and keeps
+/// nothing else that was sent along: anyone may ask for them.
 fn check_kdf(kdf: &serde_json::Value) -> ApiResult<String> {
     let n = |k: &str| kdf.get(k).and_then(|v| v.as_u64()).unwrap_or(0);
     let salt = kdf.get("salt").and_then(|v| v.as_str()).unwrap_or("");
-    if n("m_kib") < 19 * 1024 || n("m_kib") > 4 << 20 || !(1..=64).contains(&n("t")) || !(1..=16).contains(&n("p")) || !(16..=128).contains(&salt.len()) {
+    let hex = (32..=128).contains(&salt.len()) && salt.len() % 2 == 0 && salt.bytes().all(|b| b.is_ascii_hexdigit());
+    if !(64 * 1024..=256 * 1024).contains(&n("m_kib")) || !(3..=10).contains(&n("t")) || !(1..=4).contains(&n("p")) || !hex {
         return Err(bad("unacceptable kdf settings"));
     }
-    Ok(kdf.to_string())
+    Ok(json!({ "m_kib": n("m_kib"), "t": n("t"), "p": n("p"), "salt": salt }).to_string())
 }
 
 #[derive(Deserialize)]
@@ -487,6 +498,28 @@ mod tests {
         let none = call(&app, "GET", "/v1/kdf?account=nobody", None, vec![]).await.1;
         assert_ne!(real, none);
         assert_eq!(shape(real), shape(none));
+    }
+
+    #[tokio::test]
+    async fn answers_are_never_kept() {
+        let app = router(store());
+        for (method, uri) in [("GET", "/v1/kdf?account=me"), ("GET", "/v1/header"), ("POST", "/v1/login")] {
+            let r = app.clone().oneshot(Request::builder().method(method).uri(uri).body(Body::empty()).unwrap()).await.unwrap();
+            assert_eq!((r.headers()["cache-control"].as_bytes(), r.headers()["x-content-type-options"].as_bytes()), (&b"no-store"[..], &b"nosniff"[..]), "{uri}");
+        }
+    }
+
+    #[test]
+    fn only_the_known_kdf_settings_are_kept() {
+        let mut v: serde_json::Value = serde_json::from_str(KDF).unwrap();
+        let plain = check_kdf(&v).ok().unwrap();
+        v["more"] = json!("x".repeat(1000));
+        assert_eq!(check_kdf(&v).ok().unwrap(), plain);
+        for (k, bad) in [("m_kib", json!(19 * 1024)), ("m_kib", json!(1 << 20)), ("t", json!(1)), ("t", json!(64)), ("p", json!(16)), ("salt", json!("zz".repeat(16))), ("salt", json!("00"))] {
+            let mut v: serde_json::Value = serde_json::from_str(KDF).unwrap();
+            v[k] = bad;
+            assert!(check_kdf(&v).is_err(), "{v}");
+        }
     }
 
     #[tokio::test]
