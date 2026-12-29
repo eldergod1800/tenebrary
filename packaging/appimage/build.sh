@@ -63,9 +63,11 @@ export QML_SOURCES_PATHS="$root/apps/desktop/qml:$work/qml"
 export EXTRA_QT_MODULES="svg"
 export EXTRA_PLATFORM_PLUGINS="libqwayland-generic.so;libqwayland-egl.so;libqoffscreen.so"
 export NO_STRIP=1  # its strip is older than Debian's libraries
-# libOpenGL is taken for granted by linuxdeploy, but not every desktop has it.
+# linuxdeploy takes libOpenGL and libcom_err for granted, but not every desktop
+# has them.
 "$bin/linuxdeploy-x86_64.AppImage" --appdir "$app" --plugin qt \
   --library /usr/lib/x86_64-linux-gnu/libOpenGL.so.0 \
+  --library /usr/lib/x86_64-linux-gnu/libcom_err.so.2 \
   --desktop-file "$app/usr/share/applications/tenebrary.desktop" \
   --icon-file "$app/usr/share/icons/hicolor/scalable/apps/tenebrary.svg"
 
