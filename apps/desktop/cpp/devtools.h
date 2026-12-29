@@ -6,6 +6,7 @@
 #include <QFile>
 #include <QKeyEvent>
 #include <QMouseEvent>
+#include <QWheelEvent>
 #include <QIcon>
 #include <QImage>
 #include <QPixmap>
@@ -82,6 +83,23 @@ public:
             QCoreApplication::processEvents();
         }
         stamp += 2000; // the next one is not a double click
+    }
+
+    /// Turns the mouse wheel towards the user at a window (scene) position.
+    Q_INVOKABLE void wheelDown(QQuickWindow *window, qreal x, qreal y, int notches)
+    {
+        if (!window)
+            return;
+        static quint64 stamp = 30000000;
+        const QPointF p(x, y);
+        for (int i = 0; i < notches; ++i) {
+            QWheelEvent ev(p, window->mapToGlobal(p), QPoint(), QPoint(0, -120), Qt::NoButton, Qt::NoModifier,
+                           Qt::NoScrollPhase, false);
+            stamp += 50;
+            ev.setTimestamp(stamp);
+            QCoreApplication::sendEvent(window, &ev);
+            QCoreApplication::processEvents();
+        }
     }
 
     /// Types into whatever has the keyboard; "\n" is Enter.

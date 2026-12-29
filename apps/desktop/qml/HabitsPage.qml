@@ -199,10 +199,10 @@ Kirigami.Page {
                 spacing: 2
                 boundsBehavior: Flickable.StopAtBounds
                 model: page.habits
-                Controls.ScrollBar.vertical: Controls.ScrollBar { }
+                Controls.ScrollBar.vertical: Controls.ScrollBar { id: listBar }
                 delegate: HabitRow {
                     required property var modelData
-                    width: ListView.view.width
+                    width: ListView.view.width - (listBar.size < 1 ? listBar.width + 4 : 0)
                     habit: modelData
                     tint: page.colorOf(modelData)
                     selected: modelData.id === page.currentId

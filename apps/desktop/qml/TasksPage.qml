@@ -429,12 +429,12 @@ Kirigami.Page {
                 spacing: 2
                 boundsBehavior: Flickable.StopAtBounds
                 model: page.rows
-                Controls.ScrollBar.vertical: Controls.ScrollBar { }
+                Controls.ScrollBar.vertical: Controls.ScrollBar { id: listBar }
                 delegate: ColumnLayout {
                     id: taskBox
                     required property var modelData
                     required property int index
-                    width: ListView.view.width
+                    width: ListView.view.width - (listBar.size < 1 ? listBar.width + 4 : 0)
                     spacing: 0
                     readonly property var task: modelData.task
                     readonly property string group: modelData.group

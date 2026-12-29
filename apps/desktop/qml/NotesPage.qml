@@ -321,7 +321,10 @@ Kirigami.Page {
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     clip: true
+                    // the mouse drags notes into folders instead of moving the list,
+                    // which also turns off its own wheel scrolling
                     interactive: Kirigami.Settings.isMobile
+                    Kirigami.WheelHandler { target: list }
                     boundsBehavior: Flickable.StopAtBounds
                     model: page.notes
                     reuseItems: true

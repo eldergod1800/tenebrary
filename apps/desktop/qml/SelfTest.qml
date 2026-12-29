@@ -1647,11 +1647,64 @@ QtObject {
                 const e = t.findEditor(t.app.pageStack.get(1))
                 t.shotLight("120-script-box-light")
                 e.linkBox.close()
+                // enough of everything that each list needs its scroll bar
+                for (let i = 1; i <= 30; i++) {
+                    t.backend.createJournalEntry(t.isoDay(-20 - i))
+                    t.backend.createItem("habit", "Long list habit " + i)
+                    t.backend.createDate("Long list day " + i + " " + (1 + i % 12) + "/" + (1 + i % 28) + "/1990")
+                    t.backend.quickAddTask("Long list task " + i, "view:today")
+                    t.backend.createItem("note", "Long list note " + i)
+                }
+                t.app.showSection("journal")
+                break
+            }
+            // (each page gets a step to settle: rows still being measured stop a scroll)
+            case 122: t.checkScrollBar("122-long-journal"); break
+            case 123: t.checkWheel("journal"); t.app.showSection("date"); break
+            case 125: t.checkScrollBar("125-long-dates"); break
+            case 126: t.checkWheel("dates"); t.app.showSection("habit"); break
+            case 128: t.checkScrollBar("128-long-habits"); break
+            case 129: t.checkWheel("habits"); t.app.showSection("task"); t.app.pageStack.get(0).scope = "view:today"; break
+            case 131: t.checkScrollBar("131-long-tasks"); break
+            case 132: t.checkWheel("to-dos"); t.app.showSection("note"); break
+            case 134: t.checkScrollBar("134-long-notes"); break
+            case 135: {
+                t.checkWheel("notes")
                 t.log("DONE failures=" + t.failures)
                 Qt.exit(t.failures === 0 ? 0 : 1)
             }
             }
         }
+    }
+    // the longest list on a page
+    function findList(item) {
+        let best = item.positionViewAtIndex !== undefined && item.count > 0 ? item : null
+        for (const c of item.children || []) {
+            const r = findList(c)
+            if (r && (!best || r.count > best.count)) best = r
+        }
+        return best
+    }
+    // a list with a scroll bar keeps its rows clear of it
+    function checkScrollBar(what) {
+        shot(what)
+        const list = findList(app.pageStack.get(0))
+        const bar = list ? list.children.find(c => c.policy !== undefined && c.position !== undefined) : null
+        check(!!bar && bar.size < 1, what + ": long enough to scroll" + (list ? " (" + list.count + ")" : ""))
+        if (!bar) return
+        const right = Math.max(...list.contentItem.children.filter(c => c.visible && c.modelData !== undefined).map(c => c.x + c.width))
+        check(right > 0 && right <= bar.x, what + ": the rows end before the scroll bar (" + Math.round(right) + " / " + Math.round(bar.x) + ")")
+        const p = list.mapToItem(null, list.width / 2, list.height / 2)
+        wheelList = list
+        wheelFrom = list.contentY
+        devtools.wheelDown(app, p.x, p.y, 3)
+    }
+    property var wheelList: null
+    property real wheelFrom: 0
+    // a step later: scrolling is animated
+    function checkWheel(what) {
+        check(!!wheelList && wheelList.contentY > wheelFrom + 20, what + ": the mouse wheel scrolls it (" + (wheelList ? Math.round(wheelList.contentY - wheelFrom) : "no list") + ")")
+        wheelList = null
     }
     // the row or card showing an item: something that is as big as a row and
     // knows the item (as task, memo, habit, entry or modelData)

@@ -287,12 +287,12 @@ Kirigami.Page {
                 spacing: 4
                 boundsBehavior: Flickable.StopAtBounds
                 model: page.entries
-                Controls.ScrollBar.vertical: Controls.ScrollBar { }
+                Controls.ScrollBar.vertical: Controls.ScrollBar { id: listBar }
                 delegate: ColumnLayout {
                     id: box
                     required property var modelData
                     required property int index
-                    width: ListView.view.width
+                    width: ListView.view.width - (listBar.size < 1 ? listBar.width + 4 : 0)
                     spacing: 4
                     readonly property string month: modelData.date.slice(0, 7)
                     readonly property bool firstOfMonth: index === 0 || page.entries[index - 1].date.slice(0, 7) !== month

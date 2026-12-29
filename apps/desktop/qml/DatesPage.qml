@@ -192,13 +192,13 @@ Kirigami.Page {
                 spacing: 8
                 boundsBehavior: Flickable.StopAtBounds
                 model: page.dates
-                Controls.ScrollBar.vertical: Controls.ScrollBar { }
+                Controls.ScrollBar.vertical: Controls.ScrollBar { id: listBar }
                 delegate: Controls.AbstractButton {
                     id: row
                     required property var modelData
                     readonly property var kind: page.kindOf(modelData.kind)
                     readonly property bool selected: modelData.id === page.currentId
-                    width: ListView.view.width
+                    width: ListView.view.width - (listBar.size < 1 ? listBar.width + 4 : 0)
                     hoverEnabled: true
                     padding: 14
                     Accessible.name: modelData.title + ", " + (modelData.next ? modelData.next.text : modelData.since ? modelData.since.calendar + " ago" : "")
