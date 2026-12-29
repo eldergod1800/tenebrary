@@ -18,8 +18,10 @@ the dark, with the lights on only for you.
 - **Journal** with a timeline, moods, places, weather and "on this day".
 - **In the background** (desktop): reminders from the system tray, missed ones shown
   after you unlock, and a quick memo window (`tenebrary --quick-memo`).
-- **Works offline.** Sync is optional, through your own server (Docker) or a
-  shared folder.
+- **Important dates**, such as birthdays, with a countdown.
+- **Files** attached to notes.
+- **Works offline.** Sync is optional: through [your own server](docs/SERVER.md),
+  WebDAV storage such as Nextcloud, or a shared folder.
 - **Your data stays yours:** export to Markdown (TextBundle), HTML or a complete
   backup; import from Notesnook, Anchor, OpenTodo and Markdown, HTML or text files.
 
@@ -29,8 +31,11 @@ the dark, with the lights on only for you.
   A sync server only ever stores ciphertext.
 - Unlock with a password, a FIDO2 security key such as a YubiKey (desktop) or
   your fingerprint (Android).
-- Designed to be post-quantum ready (hybrid X25519 + ML-KEM-768).
-- It has not had an independent security audit.
+- Quantum computers: the vault uses only symmetric encryption with 256-bit keys,
+  which isn't expected to be broken by them. Connections use whatever your server
+  supports.
+- It has **not** had an independent security audit. Limits and how to report a
+  problem: [SECURITY.md](SECURITY.md).
 
 ## Status
 
@@ -38,11 +43,10 @@ In daily use by its author, but young: expect rough edges, and keep backups.
 
 | Platform | State |
 |---|---|
-| Linux desktop (Qt 6 / Kirigami) | Works; developed on KDE Plasma. Packaged for Nix only so far |
+| Linux desktop (Qt 6 / Kirigami) | Works; developed on KDE Plasma, tested on GNOME. Packages: see Build |
 | Android 10 and later | Works; rich formatting, tables and pictures are edited on the desktop |
 | Web version | New; comes with the sync server, at its address (`PIM_WEB=off` leaves it out). Tested in Chromium; should work in Firefox and Safari from mid-2024 on |
-| Sync server | Works; Docker |
-| Flatpak, .deb, .rpm, Arch | Planned |
+| Sync server | Works; Docker. [How to run it](docs/SERVER.md) |
 | iOS | Planned |
 
 Tenebrary's home will be 4mortals.com. It began as "pim", and that name lives on
@@ -80,12 +84,14 @@ cargo run -p pim-desktop
 The web version: `nix develop .#web -c apps/web/build.sh`, then run pim-server with
 `PIM_WEB=target/web/site`. `apps/web/test/try.sh` tries it in a real browser.
 
-For the phone app see [apps/android](apps/android/README.md). The server image is
-built with `docker build -f Dockerfile.server -t pim-server .`
+For the phone app see [apps/android](apps/android/README.md), for the server
+[docs/SERVER.md](docs/SERVER.md).
 
 ## Documents
 
 - [The name](docs/NAME.md): what it means and how to say it.
+- [Running a sync server](docs/SERVER.md)
+- [Security](SECURITY.md) and [contributing](CONTRIBUTING.md)
 - [Design](docs/DESIGN.md): architecture, data model, cryptography, sync, export, roadmap.
 
 ## License

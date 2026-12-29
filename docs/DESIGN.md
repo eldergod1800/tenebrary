@@ -19,7 +19,7 @@ sections that can **link to each other**:
 Non-negotiables
 
 - **Private by default.** End-to-end encrypted. Servers and storage providers only ever see ciphertext.
-- **Post-quantum ready.** Every public-key step is hybrid classical + ML-KEM.
+- **Post-quantum ready.** Only symmetric encryption today; any public-key step added later is hybrid classical + ML-KEM.
 - **Local-first.** Every device holds the full encrypted vault, works offline, and syncs when it can.
 - **Export without loss.** Each section exports separately, keeping images, charts and tables.
 - **Native apps.** Qt 6/Kirigami on Linux (KDE Plasma 6), Kotlin/Jetpack Compose on Android, SwiftUI on iOS (later). A web UI comes later.
@@ -210,10 +210,12 @@ field ever truncates silently (Qt's default is 32,767).
 
 - Symmetric parts (XChaCha20, 256-bit keys, SHA-256/BLAKE3) are already
   quantum-resistant at this strength.
-- Every public-key operation is **hybrid X25519 + ML-KEM-768** (FIPS 203),
+- **No public-key encryption is in use yet:** devices join with the password. The
+  building block for it is there and tested (`crypto.rs`), but nothing calls it.
+  It is **hybrid X25519 + ML-KEM-768** (FIPS 203),
   combined like X-Wing: both shared secrets go through SHA3-256 together with
   the ciphertexts and public keys. Breaking it requires breaking **both**.
-  This is used for:
+  It is meant for:
   - adding a new device (an existing device wraps MK to the new device's hybrid key),
   - sharing items with other users (future).
 - Signatures (future multi-user sharing): hybrid Ed25519 + ML-DSA-65 (FIPS 204).
@@ -271,7 +273,7 @@ password as well if the key was lost or stolen.
 |-----------------------------------|-----------------------------------------|
 | Sync server / storage provider    | Account id, blob sizes, timing, count. No content, titles, tags or links. |
 | Network attacker                  | Nothing (TLS + E2EE).                   |
-| "Harvest now, decrypt later"      | Protected: hybrid ML-KEM on every public-key step. |
+| "Harvest now, decrypt later"      | The vault is sealed with 256-bit symmetric keys only. How strong they are depends on the password. |
 | Stolen locked device              | SQLCipher file + wrapped keys. Strength = password/Argon2id. |
 | Malware on an unlocked device     | Out of scope (no app can defend this).  |
 
@@ -443,9 +445,11 @@ copyright holders agree (contributors would need to sign a CLA).
 
 ## 8. Server (Docker)
 
-`pim-server`: Rust (axum) + SQLite (single user / family) or PostgreSQL
-(hosted). It stores only ciphertext. Ships as an OCI image + compose example +
-NixOS module. Admin: create users, quotas, backups (just copy the encrypted data).
+`pim-server`: Rust (axum) + SQLite. It stores only ciphertext. How to run it:
+[SERVER.md](SERVER.md). Accounts are by invitation. Signing in is limited to 20
+wrong passwords per account name, then one more every 30 seconds; someone who
+isn't signed in can send 16 KiB at most. Later, maybe: PostgreSQL, quotas and a
+NixOS module.
 
 ## 9. Roadmap
 

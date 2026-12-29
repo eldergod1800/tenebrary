@@ -20,9 +20,9 @@ pub const MAX_FILE: u64 = 50 << 20;
 
 /// Kinds a double click may run instead of show. They can be saved, but are
 /// never handed to the system to open.
-const PROGRAMS: [&str; 30] = [
-    "apk", "app", "appimage", "bash", "bat", "cmd", "com", "deb", "desktop", "exe", "flatpak", "flatpakref", "hta", "jar", "js", "lnk",
-    "msi", "pif", "pl", "ps1", "py", "rb", "reg", "rpm", "run", "scr", "service", "sh", "vbs", "zsh",
+const PROGRAMS: &[&str] = &[
+    "apk", "app", "appimage", "bash", "bat", "bin", "cmd", "com", "command", "csh", "deb", "desktop", "exe", "fish", "flatpak", "flatpakref", "flatpakrepo", "hta", "jar", "jnlp", "js", "jse", "ksh", "lnk",
+    "msi", "msix", "pif", "pl", "ps1", "py", "rb", "reg", "rpm", "run", "scr", "service", "sh", "snap", "vbe", "vbs", "wsf", "zsh",
 ];
 
 fn is_program(name: &str) -> bool {

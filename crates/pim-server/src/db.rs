@@ -151,8 +151,54 @@ pub struct AccountInfo {
     pub last_seen: String,
 }
 
+/// Wrong passwords in a row an account name may have before it has to wait …
+const TRIES: f64 = 20.0;
+/// … and how long until the next one is allowed again.
+const TRY_EVERY: std::time::Duration = std::time::Duration::from_secs(30);
+const COUNTERS: usize = 4096;
+
+/// Limits password guessing. Only for signing in: devices that are signed in
+/// go on. By account name and not by address, because behind a proxy every
+/// request comes from the proxy. A name that doesn't exist is counted the
+/// same way, so this doesn't tell which ones do. The number of counters is
+/// fixed; names share them, in an order nobody outside knows.
+struct Guesses(Mutex<Vec<(f64, std::time::Instant)>>);
+
+impl Guesses {
+    fn new() -> Guesses {
+        Guesses(Mutex::new(vec![(TRIES, std::time::Instant::now()); COUNTERS]))
+    }
+
+    /// Takes one try, before the password is looked at: many requests at the
+    /// same time can't get more. `false`: none left.
+    fn take(&self, slot: usize, now: std::time::Instant) -> bool {
+        let mut all = self.0.lock().unwrap_or_else(|p| p.into_inner());
+        let (left, since) = &mut all[slot];
+        *left = (*left + now.saturating_duration_since(*since).as_secs_f64() / TRY_EVERY.as_secs_f64()).min(TRIES);
+        *since = now;
+        let ok = *left >= 1.0;
+        if ok {
+            *left -= 1.0;
+        }
+        ok
+    }
+
+    /// It was the right password.
+    fn give_back(&self, slot: usize) {
+        let mut all = self.0.lock().unwrap_or_else(|p| p.into_inner());
+        all[slot].0 = (all[slot].0 + 1.0).min(TRIES);
+    }
+}
+
+pub enum Login {
+    Token(String),
+    Wrong,
+    TooMany,
+}
+
 #[derive(Clone)]
 pub struct Store {
+    guesses: Arc<Guesses>,
     db: Arc<Mutex<Connection>>,
     dir: PathBuf,
     secret: Arc<[u8; 32]>,
@@ -181,7 +227,7 @@ impl Store {
                 s
             }
         };
-        Ok(Store { db: Arc::new(Mutex::new(db)), dir: dir.to_path_buf(), secret: Arc::new(secret) })
+        Ok(Store { guesses: Arc::new(Guesses::new()), db: Arc::new(Mutex::new(db)), dir: dir.to_path_buf(), secret: Arc::new(secret) })
     }
 
     fn conn(&self) -> std::sync::MutexGuard<'_, Connection> {
@@ -260,15 +306,22 @@ impl Store {
         }))
     }
 
-    pub fn login(&self, name: &str, auth_key: &[u8]) -> DbResult<Option<String>> {
+    pub fn login(&self, name: &str, auth_key: &[u8]) -> DbResult<Login> {
+        let slot = blake3::keyed_hash(&self.secret, format!("guesses/{name}").as_bytes());
+        let slot = u16::from_le_bytes([slot.as_bytes()[0], slot.as_bytes()[1]]) as usize % COUNTERS;
+        if !self.guesses.take(slot, std::time::Instant::now()) {
+            return Ok(Login::TooMany);
+        }
         let c = self.conn();
         let row: Option<(i64, Vec<u8>)> =
             c.query_row("SELECT id, verifier FROM accounts WHERE name = ?1", [name], |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
-        // Hash even for unknown names: same work either way.
         let given = hash(auth_key);
         match row {
-            Some((id, verifier)) if ct_eq(&verifier, &given) => Ok(Some(new_session(&c, id)?)),
-            _ => Ok(None),
+            Some((id, verifier)) if ct_eq(&verifier, &given) => {
+                self.guesses.give_back(slot);
+                Ok(Login::Token(new_session(&c, id)?))
+            }
+            _ => Ok(Login::Wrong),
         }
     }
 
@@ -663,4 +716,20 @@ fn new_session(c: &Connection, account: i64) -> DbResult<String> {
         params![hash(token.as_bytes()), account, (now_ms() + SESSION_DAYS * DAY_MS) as i64],
     )?;
     Ok(token)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tries_come_back() {
+        let g = Guesses::new();
+        let start = std::time::Instant::now();
+        assert_eq!((0..50).filter(|_| g.take(7, start)).count(), 20);
+        assert!(g.take(8, start), "another name");
+        let later = start + TRY_EVERY * 3;
+        assert_eq!((0..50).filter(|_| g.take(7, later)).count(), 3);
+        assert_eq!((0..50).filter(|_| g.take(7, later + TRY_EVERY * 1000)).count(), 20);
+    }
 }

@@ -32,23 +32,27 @@ use serde::Deserialize;
 use serde_json::json;
 use uuid::Uuid;
 
-use crate::db::{now_ms, valid_blob_name, valid_name, DbError, Rekey, Store};
+use crate::db::{now_ms, valid_blob_name, valid_name, DbError, Login, Rekey, Store};
 
 const MAX_BODY: usize = 64 << 20;
 const MAX_RECORD: usize = 16 << 20;
 /// Records in one answer, before base64 (clients take up to 80 MiB).
 const MAX_PAGE: usize = 32 << 20;
+/// From someone who isn't signed in.
+const MAX_UNKNOWN: usize = 16 << 10;
 const MAX_HEADER: usize = 1 << 20;
 const MAX_PLAN: usize = 256 << 10;
 /// An attachment used within this time isn't removed.
 const BLOB_FRESH_MS: u64 = 86_400_000;
 
 pub fn router(store: Store) -> Router {
+    // Everything else asks for a token before it reads what is sent.
+    let small = DefaultBodyLimit::max(MAX_UNKNOWN);
     Router::new()
         .route("/healthz", get(|| async { "ok" }))
         .route("/v1/kdf", get(kdf))
-        .route("/v1/register", post(register))
-        .route("/v1/login", post(login))
+        .route("/v1/register", post(register).layer(small))
+        .route("/v1/login", post(login).layer(small))
         .route("/v1/logout", post(logout))
         .route("/v1/auth", post(set_auth))
         .route("/v1/header", get(get_header).put(put_header))
@@ -211,13 +215,17 @@ struct LoginBody {
 
 async fn login(State(s): State<Store>, Json(b): Json<LoginBody>) -> ApiResult<Json<serde_json::Value>> {
     let key = decode_key(&b.auth_key)?;
-    match valid_name(&b.account).then(|| s.login(&b.account, &key)).transpose()?.flatten() {
-        Some(token) => Ok(Json(json!({ "token": token }))),
-        None => {
-            // Slows down online guessing.
+    let wrong = ApiError(StatusCode::UNAUTHORIZED, "wrong account or password".into());
+    if !valid_name(&b.account) {
+        return Err(wrong);
+    }
+    match s.login(&b.account, &key)? {
+        Login::Token(token) => Ok(Json(json!({ "token": token }))),
+        Login::Wrong => {
             tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-            Err(ApiError(StatusCode::UNAUTHORIZED, "wrong account or password".into()))
+            Err(wrong)
         }
+        Login::TooMany => Err(ApiError(StatusCode::TOO_MANY_REQUESTS, "too many wrong passwords for this account. Wait a few minutes, then try again".into())),
     }
 }
 
@@ -502,6 +510,47 @@ mod tests {
             }
         }
         assert_eq!((pages, after), (vec![2, 2, 1], 5));
+    }
+
+    #[tokio::test]
+    async fn guessing_passwords_is_limited() {
+        let s = store();
+        let kdf = check_kdf(&serde_json::from_str(KDF).unwrap()).ok().unwrap();
+        for name in ["me", "other"] {
+            s.register(name, &s.invite(name).unwrap(), &kdf, &[1; 32]).unwrap().unwrap();
+        }
+        let app = router(s.clone());
+        let body = |name: &str, key: &str| format!(r#"{{"account":"{name}","auth_key":"{}"}}"#, key.repeat(32)).into_bytes();
+        let token = token_of(&call(&app, "POST", "/v1/login", None, body("me", "01")).await.1);
+        for name in ["me", "nobody"] {
+            // all at the same time
+            let tries: Vec<_> = (0..60).map(|_| { let (app, b) = (app.clone(), body(name, "02")); tokio::spawn(async move { call(&app, "POST", "/v1/login", None, b).await.0 }) }).collect();
+            let mut looked_at = 0;
+            for t in tries {
+                match t.await.unwrap() {
+                    StatusCode::UNAUTHORIZED => looked_at += 1,
+                    st => assert_eq!(st, StatusCode::TOO_MANY_REQUESTS),
+                }
+            }
+            assert_eq!(looked_at, 20, "{name}");
+        }
+        // Not even the right one now; who is signed in goes on, and so do others.
+        assert_eq!(call(&app, "POST", "/v1/login", None, body("me", "01")).await.0, StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(call(&app, "GET", "/v1/devices", Some(&token), vec![]).await.0, StatusCode::OK);
+        for _ in 0..50 {
+            assert_eq!(call(&app, "POST", "/v1/login", None, body("other", "01")).await.0, StatusCode::OK, "right passwords don't count");
+        }
+    }
+
+    #[tokio::test]
+    async fn strangers_can_only_send_little() {
+        let app = router(store());
+        for uri in ["/v1/login", "/v1/register"] {
+            let big = format!(r#"{{"account":"{}"}}"#, "a".repeat(20 << 10)).into_bytes();
+            assert_eq!(call(&app, "POST", uri, None, big).await.0, StatusCode::PAYLOAD_TOO_LARGE, "{uri}");
+        }
+        // refused before the content is read
+        assert_eq!(call(&app, "PUT", "/v1/header", None, vec![0; 1 << 20]).await.0, StatusCode::UNAUTHORIZED);
     }
 
     #[tokio::test]
