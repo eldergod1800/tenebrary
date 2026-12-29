@@ -43,14 +43,35 @@ In daily use by its author, but young: expect rough edges, and keep backups.
 
 | Platform | State |
 |---|---|
-| Linux desktop (Qt 6 / Kirigami) | Works; developed on KDE Plasma, tested on GNOME. Packages: see Build |
-| Android 10 and later | Works; rich formatting, tables and pictures are edited on the desktop |
+| Linux desktop (Qt 6 / Kirigami) | Works; developed on KDE Plasma, tested on GNOME. [Download](#download) |
+| Android 10 and later | Works; rich formatting, tables and pictures are edited on the desktop. [Download](#download) |
 | Web version | New; comes with the sync server, at its address (`PIM_WEB=off` leaves it out). Tested in Chromium; should work in Firefox and Safari from mid-2024 on |
 | Sync server | Works; Docker. [How to run it](docs/SERVER.md) |
 | iOS | Planned |
 
 Tenebrary's home will be 4mortals.com. It began as "pim", and that name lives on
 inside: crate names, `pim://` links, the data folder and the key labels.
+
+## Download
+
+From the [newest release](https://github.com/eldergod1800/tenebrary/releases/latest):
+
+| For | File | Install |
+|---|---|---|
+| Debian 13, Ubuntu 26.04 and newer | `.deb` | `sudo apt install ./tenebrary_*_amd64.deb` |
+| Fedora 44 and newer | `.rpm` | `sudo dnf install ./tenebrary-*.x86_64.rpm` |
+| openSUSE Tumbleweed | `.rpm` | `sudo zypper install --allow-unsigned-rpm ./tenebrary-*.x86_64.rpm` |
+| Arch Linux | `.pkg.tar.zst` | `sudo pacman -U tenebrary-*-x86_64.pkg.tar.zst` |
+| Any Linux with Flatpak | `.flatpak` | `flatpak install --user ./tenebrary-*.flatpak` |
+| Most other newer Linux systems (glibc 2.41) | `.AppImage` | make it executable and start it |
+| Android 10 and later | `.apk` | open it on the phone, or give [Obtainium](https://github.com/ImranR98/Obtainium) this repository's address to get updates too |
+
+The Linux packages are for 64-bit Intel and AMD computers and don't update
+themselves. To check a download, put it next to `SHA256SUMS` and run
+`sha256sum -c --ignore-missing SHA256SUMS`.
+
+There is no way to recover a forgotten password. Keep it somewhere safe, and make
+a backup now and then (Export, complete backup).
 
 ## Build
 

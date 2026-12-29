@@ -5,6 +5,7 @@ pkgver=0.2.34
 pkgrel=1
 pkgdesc='Private, local-first notes, memos, to-dos, habits, journal and important dates'
 arch=('x86_64' 'aarch64')
+url='https://github.com/eldergod1800/tenebrary'
 license=('GPL-3.0-or-later')
 depends=('breeze-icons' 'libgcc' 'libstdc++' 'glibc' 'hicolor-icon-theme' 'kirigami' 'libfido2' 'qqc2-desktop-style' 'qt6-base' 'qt6-declarative' 'qt6-svg')
 optdepends=('qt6-wayland: run natively on Wayland')

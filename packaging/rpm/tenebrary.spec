@@ -7,6 +7,7 @@ Version:        %{app_version}
 Release:        1
 Summary:        Private, local-first notes, to-dos, habits and journal
 License:        GPL-3.0-or-later
+URL:            https://github.com/eldergod1800/tenebrary
 
 # The libraries it links to are found by rpm. These are loaded while running;
 # where two names are given, they are Fedora's and openSUSE's.

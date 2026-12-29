@@ -23,7 +23,9 @@
     <category>Office</category>
   </categories>
   <content_rating type="oars-1.1"/>
-  <!-- When the project is public: <url type="homepage">, screenshots. -->
+  <url type="homepage">https://github.com/eldergod1800/tenebrary</url>
+  <url type="bugtracker">https://github.com/eldergod1800/tenebrary/issues</url>
+  <url type="vcs-browser">https://github.com/eldergod1800/tenebrary</url>
   <releases>
     <release version="0.2.34" date="2026-12-29"/>
   </releases>

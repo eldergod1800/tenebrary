@@ -33,6 +33,7 @@ mkdir -p "$pkg/usr/share/doc/tenebrary" "$pkg/DEBIAN" "$work/debian"
 cat > "$pkg/usr/share/doc/tenebrary/copyright" <<EOF
 Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
 Upstream-Name: Tenebrary
+Source: https://github.com/eldergod1800/tenebrary
 
 Files: *
 Copyright: 2026 Tech4Mortals
@@ -58,6 +59,7 @@ Maintainer: Tech4Mortals <noreply@4mortals.com>
 Installed-Size: $(du -sk "$pkg/usr" | cut -f1)
 Section: utils
 Priority: optional
+Homepage: https://github.com/eldergod1800/tenebrary
 Depends: $libs, hicolor-icon-theme, kf6-breeze-icon-theme, qml6-module-org-kde-desktop, qml6-module-org-kde-kirigami, qml6-module-qtcore, qml6-module-qtquick, qml6-module-qtquick-controls, qml6-module-qtquick-dialogs, qml6-module-qtquick-layouts, qml6-module-qtquick-templates, qml6-module-qtquick-window, qt6-svg-plugins
 Recommends: fonts-noto-color-emoji, qt6-wayland
 Description: private, local-first notes, to-dos, habits and journal
