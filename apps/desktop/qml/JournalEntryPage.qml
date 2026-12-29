@@ -18,7 +18,7 @@ Kirigami.Page {
     property var linkedFrom: []
     readonly property var moodColors: [Ink.danger, Ink.warning, Ink.textFaint, Ink.success, Ink.accent]
     readonly property var moodNames: [qsTr("Awful"), qsTr("Bad"), qsTr("Okay"), qsTr("Good"), qsTr("Great")]
-    readonly property int sideMargin: Math.max(Kirigami.Units.gridUnit * 2, (width - editor.columnWidth) / 2)
+    readonly property int sideMargin: Math.max(Kirigami.Units.gridUnit * 2, Math.floor((width - editor.columnWidth) / 2))
 
     title: editor.title || (e.date ? new Date(e.date + "T12:00:00").toLocaleDateString(Qt.locale(), "MMMM d") : qsTr("Entry"))
     padding: 0

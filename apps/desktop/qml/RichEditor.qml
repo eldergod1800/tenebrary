@@ -287,7 +287,8 @@ ColumnLayout {
             wrapMode: TextEdit.Wrap
             selectByMouse: true
             persistentSelection: true
-            leftPadding: editor.compact ? Kirigami.Units.largeSpacing : Math.max(Kirigami.Units.gridUnit * 2, (scroll.availableWidth - editor.columnWidth) / 2)
+            // Whole pixels: on half of one, a cursor at the start of a line isn't drawn.
+            leftPadding: editor.compact ? Kirigami.Units.largeSpacing : Math.max(Kirigami.Units.gridUnit * 2, Math.floor((scroll.availableWidth - editor.columnWidth) / 2))
             rightPadding: leftPadding
             topPadding: Kirigami.Units.largeSpacing
             color: Ink.textBody

@@ -230,7 +230,7 @@ Kirigami.Page {
         TitleField {
             id: titleField
             Layout.fillWidth: true
-            Layout.leftMargin: Math.max(Kirigami.Units.gridUnit * 2, (page.width - editor.columnWidth) / 2) - leftPadding
+            Layout.leftMargin: Math.max(Kirigami.Units.gridUnit * 2, Math.floor((page.width - editor.columnWidth) / 2)) - leftPadding
             Layout.rightMargin: Layout.leftMargin
             Layout.topMargin: 20
             Layout.bottomMargin: 6
