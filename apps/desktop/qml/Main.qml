@@ -384,7 +384,7 @@ Kirigami.ApplicationWindow {
         handleVisible: false
         drawerOpen: backend.unlocked
         interactive: false
-        width: Ink.px(232)
+        width: root.sidebarWidth
         leftPadding: 0
         rightPadding: 0
         topPadding: 0
@@ -392,7 +392,51 @@ Kirigami.ApplicationWindow {
         background: Rectangle { color: Ink.sidebar }
         contentItem: Sidebar {
             extra: root.sectionPage && root.sectionPage.sidebarContent ? root.sectionPage.sidebarContent : null
+            PaneDivider {
+                anchors { top: parent.top; bottom: parent.bottom; right: parent.right }
+                width: 6
+                lineX: 4
+                name: "sidebar"
+                current: root.sidebarWidth
+                least: root.sidebarLeast
+                most: root.sidebarMost
+            }
         }
+    }
+
+    // Drag the edges between the panes to change their widths.
+    readonly property real sidebarLeast: Ink.px(180)
+    readonly property real sidebarMost: Math.max(Ink.px(232), Math.min(Ink.px(420), width - 700))
+    readonly property real sidebarWidth: Ink.control.widths.sidebar > 0
+        ? Math.max(sidebarLeast, Math.min(sidebarMost, Ink.control.widths.sidebar)) : Ink.px(232)
+    // the other half of the sidebar's edge, on the page's side
+    PaneDivider {
+        id: sidebarEdge
+        parent: root.pageStack
+        z: 100
+        visible: backend.unlocked
+        width: 5
+        height: parent.height
+        lineX: 0
+        name: "sidebar"
+        current: root.sidebarWidth
+        least: root.sidebarLeast
+        most: root.sidebarMost
+    }
+    readonly property Item listPane: pageStack.depth === 2 && pageStack.items[0].paneWidth ? pageStack.items[0] : null
+    property alias listEdge: listEdge
+    PaneDivider {
+        id: listEdge
+        parent: root.pageStack
+        z: 100
+        visible: backend.unlocked && root.listPane !== null && x > 0 && x + width < parent.width
+        width: 10
+        height: parent.height
+        x: root.listPane ? root.listPane.x + root.listPane.width - root.pageStack.columnView.contentX - width / 2 : 0
+        name: root.listPane ? root.listPane.paneWidth.name : "list"
+        current: root.listPane ? root.listPane.width : 0
+        least: root.listPane ? root.listPane.paneWidth.least : 0
+        most: root.listPane ? root.listPane.paneWidth.most : 0
     }
 
     // Section shortcuts

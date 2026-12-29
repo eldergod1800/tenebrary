@@ -57,6 +57,8 @@ Kirigami.Page {
         minimum: page.calendarMode ? Math.min(640, page.monthWidth) : 380
         maximum: page.calendarMode ? 1100 : 600
         preferred: page.calendarMode ? page.monthWidth : 460
+        least: page.calendarMode ? minimum : 320
+        name: page.calendarMode ? "calendar" : "list"
     }
 
     // a shopping list keeps its ticked items at the bottom until cleared

@@ -41,6 +41,7 @@ fn main() {
         "qml/Sidebar.qml",
         "qml/PaneHeader.qml",
         "qml/PaneWidth.qml",
+        "qml/PaneDivider.qml",
         "qml/InkButton.qml",
         "qml/InkHeader.qml",
         "qml/HeaderBand.qml",

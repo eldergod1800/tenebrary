@@ -15,6 +15,7 @@
 #include <QObject>
 #include <QPalette>
 #include <QSettings>
+#include <QVariantMap>
 #include <QStandardPaths>
 #include <QString>
 #include <QStyleHints>
@@ -144,6 +145,7 @@ class AppTheme : public QObject
     Q_PROPERTY(bool dark READ dark NOTIFY changed)
     Q_PROPERTY(bool clock24 READ clock24 NOTIFY clockChanged)
     Q_PROPERTY(qreal textScale READ textScale NOTIFY textScaleChanged)
+    Q_PROPERTY(QVariantMap widths READ widths NOTIFY widthsChanged)
 
 public:
     explicit AppTheme(QObject *parent = nullptr)
@@ -158,6 +160,8 @@ public:
     bool dark() const { return m_dark; }
     bool clock24() const { return m_clock24; }
     qreal textScale() const { return m_textScale; }
+    /// Of the panes, as dragged: sidebar, list, calendar. 0 = the normal width.
+    QVariantMap widths() const { return m_widths; }
 
     /// 17:00 instead of 5:00 PM.
     Q_INVOKABLE void setClock24(bool on, bool save = true)
@@ -177,6 +181,14 @@ public:
         Q_EMIT textScaleChanged();
     }
 
+    Q_INVOKABLE void setWidth(const QString &pane, int width, bool save = true)
+    {
+        m_widths[pane] = width;
+        if (save)
+            QSettings().setValue(QStringLiteral("widths/") + pane, width);
+        Q_EMIT widthsChanged();
+    }
+
     /// "system", "dark" or "light"; `save` keeps it for the next start.
     Q_INVOKABLE void setMode(const QString &mode, bool save = true)
     {
@@ -190,6 +202,7 @@ Q_SIGNALS:
     void changed();
     void clockChanged();
     void textScaleChanged();
+    void widthsChanged();
 
 private Q_SLOTS:
     void onSetting(const QString &group, const QString &key, const QDBusVariant &)
@@ -212,6 +225,14 @@ private:
     bool m_dark;
     bool m_clock24 = QSettings().value(QStringLiteral("clock24"), false).toBool();
     qreal m_textScale = ink::savedScale();
+    static QVariantMap savedWidths()
+    {
+        QVariantMap all;
+        for (const auto &pane : {QStringLiteral("sidebar"), QStringLiteral("list"), QStringLiteral("calendar")})
+            all[pane] = qBound(0, QSettings().value(QStringLiteral("widths/") + pane, 0).toInt(), 4000);
+        return all;
+    }
+    QVariantMap m_widths = savedWidths();
 };
 
 /// At startup, before any window: colors, app identity, icon and font.

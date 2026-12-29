@@ -85,6 +85,25 @@ public:
         stamp += 2000; // the next one is not a double click
     }
 
+    /// A real double-click at a window (scene) position.
+    Q_INVOKABLE void doubleClick(QQuickWindow *window, qreal x, qreal y)
+    {
+        if (!window)
+            return;
+        static quint64 stamp = 40000000;
+        const QPointF p(x, y);
+        for (const auto type : {QEvent::MouseButtonPress, QEvent::MouseButtonRelease, QEvent::MouseButtonPress, QEvent::MouseButtonDblClick, QEvent::MouseButtonRelease}) {
+            const Qt::MouseButtons held = type == QEvent::MouseButtonRelease ? Qt::NoButton : Qt::LeftButton;
+            QMouseEvent ev(type, p, window->mapToGlobal(p), Qt::LeftButton, held, Qt::NoModifier,
+                           QPointingDevice::primaryPointingDevice());
+            stamp += 50;
+            ev.setTimestamp(stamp);
+            QCoreApplication::sendEvent(window, &ev);
+            QCoreApplication::processEvents();
+        }
+        stamp += 2000;
+    }
+
     /// Turns the mouse wheel towards the user at a window (scene) position.
     Q_INVOKABLE void wheelDown(QQuickWindow *window, qreal x, qreal y, int notches)
     {

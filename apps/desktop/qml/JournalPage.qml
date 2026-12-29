@@ -46,6 +46,7 @@ Kirigami.Page {
         minimum: 380
         maximum: 640
         preferred: 480
+        least: 320
     }
 
     function refresh() {

@@ -1670,11 +1670,122 @@ QtObject {
             case 134: t.checkScrollBar("134-long-notes"); break
             case 135: {
                 t.checkWheel("notes")
+                Ink.control.setWidth("list", 0)
+                t.app.pageStack.get(0).open(t.fileNote)
+                break
+            }
+            // ── drag the edges between the panes ──
+            case 137: {
+                const list = t.app.pageStack.get(0), was = list.width, bar = t.app.globalDrawer.width
+                t.checkPanes("before dragging")
+                t.dragEdge(list.width, 70)
+                t.check(Math.abs(list.width - was - 70) < 3 || list.width === list.paneWidth.most, "the list follows the drag: " + was + " → " + list.width)
+                t.check(Math.abs(t.app.globalDrawer.width - bar) < 1, "the sidebar stays")
+                break
+            }
+            case 138: {
+                t.checkDragged("after widening")
+                t.shot("138-list-wider")
+                t.dragEdge(t.app.pageStack.get(0).width, -900)
+                break
+            }
+            case 139: {
+                const list = t.app.pageStack.get(0)
+                t.check(list.width === list.paneWidth.least, "the list has a least width: " + list.width)
+                t.checkDragged("narrowest")
+                t.shot("139-list-narrowest")
+                t.app.showSection("journal", t.journalId)
+                break
+            }
+            case 141: {
+                const list = t.app.pageStack.get(0)
+                t.check(list.width === list.paneWidth.least, "other sections take the width too, as far as they can: " + list.width)
+                t.checkDragged("journal, narrowest")
+                t.shot("141-journal-narrowest")
+                t.app.showSection("task", t.lockTask)
+                break
+            }
+            case 143:
+                t.checkDragged("to-dos, narrowest")
+                t.shot("143-tasks-narrowest")
+                t.app.showSection("date", t.dateId)
+                break
+            case 145:
+                t.checkDragged("dates, narrowest")
+                t.shot("145-dates-narrowest")
+                t.dragEdge(t.app.pageStack.get(0).width, 3000)
+                break
+            case 146: {
+                const list = t.app.pageStack.get(0), beside = t.app.pageStack.get(1)
+                t.check(list.width === list.paneWidth.most && beside.width >= 399, "the page beside keeps its room: " + beside.width)
+                t.checkDragged("widest")
+                t.shot("146-list-widest")
+                const x = list.width, h = t.app.height / 2, o = t.app.pageStack.mapToItem(null, 0, 0).x
+                t.devtools.doubleClick(t.app, o + x, h)
+                break
+            }
+            case 147: {
+                const list = t.app.pageStack.get(0)
+                t.check(Ink.control.widths.list === 0 && list.width !== list.paneWidth.most, "a double-click brings the normal width back: " + list.width)
+                t.checkPanes("normal again")
+                // the sidebar, from its own side of the edge and from the page's
+                t.dragSidebar(-3, 60)
+                t.check(Math.abs(t.app.globalDrawer.width - Ink.px(232) - 60) < 3, "the sidebar follows the drag: " + t.app.globalDrawer.width)
+                break
+            }
+            case 148:
+                t.checkPanes("wider sidebar")
+                t.shot("148-sidebar-wider")
+                t.dragSidebar(2, -900)
+                t.check(t.app.globalDrawer.width === t.app.sidebarLeast, "the sidebar has a least width: " + t.app.globalDrawer.width)
+                break
+            case 149:
+                t.checkPanes("narrow sidebar")
+                t.shot("149-sidebar-narrowest")
+                t.shotBig("149-sidebar-narrowest-big", 1.5)
+                t.devtools.doubleClick(t.app, t.app.globalDrawer.width - 3, t.app.height / 2)
+                t.check(Ink.control.widths.sidebar === 0 && t.app.globalDrawer.width === Ink.px(232), "and its normal width back")
+                t.app.showSection("task")
+                t.app.pageStack.get(0).scope = "view:calendar"
+                t.app.pageStack.get(0).open(t.lockTask)
+                break
+            case 151: {
+                const list = t.app.pageStack.get(0), was = list.width
+                t.dragEdge(list.width, -40)
+                t.check(t.app.pageStack.depth === 2 && Ink.control.widths.list === 0 && (Ink.control.widths.calendar > 0 || was === list.paneWidth.least), "the calendar has its own width: " + was + " → " + list.width)
+                Ink.control.setWidth("calendar", 0)
+                t.app.width = 700
+                break
+            }
+            case 152: {
+                t.shot("152-narrow-window")
+                t.app.width = 1200
+                Ink.control.setWidth("list", 5000)
+                break
+            }
+            case 153: {
+                Ink.control.setWidth("list", 0)
                 t.log("DONE failures=" + t.failures)
                 Qt.exit(t.failures === 0 ? 0 : 1)
             }
             }
         }
+    }
+    /// Drags the edge at the list's right side, with the real mouse.
+    function dragEdge(x, by) {
+        const o = app.pageStack.mapToItem(null, 0, 0).x
+        check(app.listEdge.visible, "the edge beside the list can be dragged")
+        devtools.drag(app, o + x, app.height / 2, o + x + by, app.height / 2 + 5)
+    }
+    function dragSidebar(at, by) {
+        const x = app.globalDrawer.width + at
+        devtools.drag(app, x, app.height / 2, x + by, app.height / 2 + 5)
+    }
+    function checkDragged(what) {
+        const list = app.pageStack.get(0), beside = app.pageStack.get(1), e = app.listEdge
+        const right = beside.mapToItem(app.pageStack, beside.width, 0).x
+        check(Math.abs(right - app.pageStack.width) < 3 && Math.abs(e.x + e.width / 2 - list.width) < 2 && Ink.control.widths.list > 0,
+              "panes fill the window, " + what + ": " + list.width + " + " + beside.width + " of " + app.pageStack.width + ", edge at " + (e.x + e.width / 2))
     }
     // the longest list on a page
     function findList(item) {
