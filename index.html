@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tenebrary: how to say it, and what it is</title>
+<meta name="description" content="Private, local-first notes, memos, to-dos, habits, journal and important dates. End-to-end encrypted, for Linux and Android.">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<style>
+:root{color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:#17181c;color:#d5d6de;font:1.0625rem/1.6 Inter,system-ui,sans-serif}
+main{max-width:42rem;margin:0 auto;padding:clamp(2.5rem,8vw,5rem) 1.25rem 3rem}
+.icon{width:88px;height:88px;display:block}
+h1{font-size:clamp(2.4rem,9vw,3.6rem);line-height:1.1;margin:1rem 0 .25rem;color:#fff;letter-spacing:-.02em}
+h2{font-size:1.3rem;color:#fff;margin:2.75rem 0 .5rem}
+.say{font-size:1.2rem;color:#b7adff;margin:0 0 1.5rem}
+a{color:#b7adff;text-underline-offset:.2em}
+button,.main{display:inline-flex;align-items:center;gap:.65rem;min-height:3rem;padding:.6rem 1.4rem;border-radius:.75rem;font-family:inherit;font-size:1.0625rem;font-weight:600;line-height:1.2;cursor:pointer;text-decoration:none}
+button{background:#9b87f5;color:#14141b;border:0}
+button:hover{background:#b0a0fa}
+.main{border:1px solid #4a4570;color:#e6e2ff}
+.main:hover{background:#24213a}
+:focus-visible{outline:3px solid #fff3d6;outline-offset:3px}
+button svg{width:1.1rem;height:1.1rem;fill:currentColor}
+.row{display:flex;flex-wrap:wrap;gap:.75rem;align-items:center}
+.small{font-size:.9rem;color:#a3a5b3}
+img.shot{width:100%;height:auto;border-radius:.75rem;border:1px solid #2c2d36;display:block;margin-top:1rem}
+footer{margin-top:3rem;padding-top:1.25rem;border-top:1px solid #2c2d36}
+</style>
+</head>
+<body>
+<main>
+<img class="icon" src="icon.svg" alt="A crescent moon over an open book">
+<h1>Tenebrary</h1>
+<p class="say">TEN-uh-brair-ee. It rhymes with <em>library</em>.</p>
+<audio id="a" src="pronunciation.mp3" preload="metadata" controls></audio>
+<div class="row"><button id="b" type="button" hidden><svg viewBox="0 0 16 16" aria-hidden="true"><path id="p" d="M3 1.5v13l11-6.5z"/></svg><span id="t">Hear it</span></button>
+<span class="small">11 seconds: the word, its syllables, then a sentence.</span></div>
+
+<h2>A library in the dark</h2>
+<p>The name joins <em>tenebrae</em>, Latin for “darkness”, and <em>library</em>. Everything you write is on its shelves, and the lights are on only for you.</p>
+
+<h2>What it is</h2>
+<p>A private app for your notes, memos, to-dos, habits, journal and important dates, on Linux and Android. It works offline, and it encrypts everything on your own device before anything is synced.</p>
+<p class="row"><a class="main" href="https://github.com/eldergod1800/tenebrary#download">Download</a> <a class="main" href="https://github.com/eldergod1800/tenebrary">See the project on GitHub</a></p>
+<img class="shot" src="notes.png" width="1280" height="800" alt="The notes section: a camping trip with a picture, a checklist and a table">
+
+<footer class="small">The recording was made with <a href="https://github.com/OHF-Voice/piper1-gpl">Piper</a> and its “Amy” voice, whose training recordings come from <a href="https://github.com/MycroftAI/mimic3-voices">Mycroft's mimic3-voices</a>. It is shared under <a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a>.</footer>
+</main>
+<script>
+const a=document.getElementById("a"),b=document.getElementById("b"),t=document.getElementById("t"),p=document.getElementById("p")
+a.controls=false;b.hidden=false
+const show=()=>{const on=!a.paused&&!a.ended;t.textContent=on?"Stop":"Hear it";p.setAttribute("d",on?"M3 3h10v10H3z":"M3 1.5v13l11-6.5z")}
+b.onclick=()=>{if(a.paused){a.currentTime=0;a.play().catch(()=>{a.controls=true})}else a.pause()}
+for(const e of["play","pause","ended"])a.addEventListener(e,show)
+</script>
+</body>
+</html>
