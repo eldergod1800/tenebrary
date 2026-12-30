@@ -16,6 +16,9 @@ COPY . .
 RUN apps/web/build.sh /web
 
 FROM gcr.io/distroless/cc-debian12:nonroot
+LABEL org.opencontainers.image.title="Tenebrary sync server" \
+      org.opencontainers.image.source="https://github.com/eldergod1800/tenebrary" \
+      org.opencontainers.image.documentation="https://github.com/eldergod1800/tenebrary/blob/main/docs/SERVER.md"
 COPY --from=build /src/target/release/pim-server /usr/local/bin/pim-server
 COPY --from=web /web /web
 # PIM_WEB=off: without the browser version.

@@ -1,0 +1,68 @@
+# Builds the sync server's Docker image and publishes it on GitHub's registry.
+# Runs for each version tag, or by hand. Every image is started and tried first.
+name: Server image
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency: server-image
+env:
+  IMAGE: ghcr.io/eldergod1800/tenebrary-server
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-24.04 }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write
+    env:
+      ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build
+        run: docker build -f Dockerfile.server -t server:test .
+      - name: Try it, locked down like in the guide
+        run: |
+          mkdir data && sudo chown 65532:65532 data && sudo chmod 700 data
+          docker run -d --name t --read-only --cap-drop ALL --security-opt no-new-privileges:true \
+            --memory 512m -p 127.0.0.1:8080:8080 -v "$PWD/data:/data" server:test
+          sleep 3
+          docker exec t pim-server healthcheck
+          docker exec t pim-server invite sam | grep -q .
+          curl -fsS http://127.0.0.1:8080/ | grep -qi tenebrary
+          docker logs t
+          docker rm -f t
+      - name: Publish
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          V=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker tag server:test "$IMAGE:$V-$ARCH"
+          docker push "$IMAGE:$V-$ARCH"
+  together:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: One name for both kinds of computer
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          V=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker buildx imagetools create -t "$IMAGE:$V" -t "$IMAGE:latest" "$IMAGE:$V-amd64" "$IMAGE:$V-arm64"
