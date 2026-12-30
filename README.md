@@ -8,6 +8,8 @@ your device.
 the dark, with the lights on only for you.
 [Hear it](docs/audio/tenebrary-pronunciation.mp3) · [About the name](docs/NAME.md)
 
+![Notes: a camping trip with a picture, a checklist and a table](docs/images/desktop-notes.png)
+
 ## What it does
 
 - **Notes** with folders, tabs, rich text, tables, pictures and links to anything else in the app.
@@ -20,10 +22,27 @@ the dark, with the lights on only for you.
   after you unlock, and a quick memo window (`tenebrary --quick-memo`).
 - **Important dates**, such as birthdays, with a countdown.
 - **Files** attached to notes.
-- **Works offline.** Sync is optional: through [your own server](docs/SERVER.md),
+- **Works offline.** Sync is optional: through [your own server](#your-own-sync-server-docker),
   WebDAV storage such as Nextcloud, or a shared folder.
 - **Your data stays yours:** export to Markdown (TextBundle), HTML or a complete
   backup; import from Notesnook, Anchor, OpenTodo and Markdown, HTML or text files.
+
+## Screenshots
+
+| | |
+|---|---|
+| ![Memos on a board of colored cards](docs/images/desktop-memos.png) | ![To-dos with subtasks, priorities and reminders](docs/images/desktop-tasks.png) |
+| ![Habits with streaks and history](docs/images/desktop-habits.png) | ![Journal with moods, places and weather](docs/images/desktop-journal.png) |
+
+There is a light theme too:
+
+![The same note in the light theme](docs/images/desktop-notes-light.png)
+
+On Android:
+
+| | | | | |
+|---|---|---|---|---|
+| ![To-dos on the phone](docs/images/phone-todos.png) | ![Notes on the phone](docs/images/phone-notes.png) | ![Memos on the phone](docs/images/phone-memos.png) | ![Habits on the phone](docs/images/phone-habits.png) | ![Journal on the phone](docs/images/phone-journal.png) |
 
 ## Privacy
 
@@ -46,7 +65,7 @@ In daily use by its author, but young: expect rough edges, and keep backups.
 | Linux desktop (Qt 6 / Kirigami) | Works; developed on KDE Plasma, tested on GNOME. [Download](#download) |
 | Android 10 and later | Works; rich formatting, tables and pictures are edited on the desktop. [Download](#download) |
 | Web version | New; comes with the sync server, at its address (`PIM_WEB=off` leaves it out). Tested in Chromium; should work in Firefox and Safari from mid-2024 on |
-| Sync server | Works; Docker. [How to run it](docs/SERVER.md) |
+| Sync server | Works; Docker. [Set it up](#your-own-sync-server-docker) |
 | iOS | Planned |
 
 Tenebrary's home will be 4mortals.com. It began as "pim", and that name lives on
@@ -72,6 +91,49 @@ themselves. To check a download, put it next to `SHA256SUMS` and run
 
 There is no way to recover a forgotten password. Keep it somewhere safe, and make
 a backup now and then (Export → Tenebrary backup).
+
+## Your own sync server (Docker)
+
+Tenebrary works without one. With it, your devices stay in sync, and you get the
+web version at the same address. It only ever stores encrypted data.
+
+1. Get the source and build the image. This compiles everything and can take
+   10 minutes or more:
+
+   ```sh
+   git clone https://github.com/eldergod1800/tenebrary.git && cd tenebrary
+   docker build -f Dockerfile.server -t pim-server .
+   ```
+
+2. In a folder for the server, make a `compose.yml`:
+
+   ```yaml
+   services:
+     pim-server:
+       image: pim-server
+       ports:
+         - "127.0.0.1:8080:8080"   # only for the https proxy on this machine
+       volumes:
+         - ./data:/data
+       read_only: true
+       cap_drop: [ALL]
+       security_opt: ["no-new-privileges:true"]
+       mem_limit: 512m
+       restart: unless-stopped
+   ```
+
+3. Start it, and make an invite code for your account:
+
+   ```sh
+   mkdir data && sudo chown 65532:65532 data && sudo chmod 700 data
+   docker compose up -d
+   docker compose exec pim-server pim-server invite sam
+   ```
+
+4. Put **https** in front of it (the apps refuse plain http), then enter the address
+   and the code in the app under **Settings → Sync**.
+
+The [server guide](docs/SERVER.md) has an https example, accounts, backups and updates.
 
 ## Build
 
