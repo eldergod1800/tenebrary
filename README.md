@@ -6,7 +6,7 @@ anything leaves your device.
 
 *TEN-uh-brair-ee*: Latin *tenebrae*, "darkness", plus *library*. A library in
 the dark, with the lights on only for you.
-[Hear it](docs/audio/tenebrary-pronunciation.mp3) · [About the name](docs/NAME.md)
+[Hear it](https://eldergod1800.github.io/tenebrary/) · [About the name](docs/NAME.md)
 
 ![Notes: a camping trip with a picture, a checklist and a table](docs/images/desktop-notes.png)
 
