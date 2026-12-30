@@ -959,6 +959,7 @@ QtObject {
                     t.check(rich.textArea.leftPadding === 100, "text starts on a whole pixel, or its cursor isn't drawn: " + rich.textArea.leftPadding)
                 }
                 rich.columnWidth = column
+                t.check(rich.textArea.bottomPadding <= 12, "long text runs to the window's edge, no empty strip: " + rich.textArea.bottomPadding)
                 t.check(/^\d\d:\d\d$/.test(ep.e.time), "new entry gets the current time: " + ep.e.time)
                 t.check(ep.setDay("yesterday") && ep.e.date === t.isoDay(-1), "type “yesterday” to move it: " + ep.e.date)
                 t.check(!ep.setDay("someday"), "nonsense dates are refused")

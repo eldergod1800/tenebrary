@@ -294,7 +294,9 @@ ColumnLayout {
             color: Ink.textBody
             selectionColor: Qt.alpha(Ink.accent, 0.35)
             selectedTextColor: Ink.textStrong
-            bottomPadding: Kirigami.Units.gridUnit * 4
+            // Small: Qt cuts the text off at the padding, so a tall one leaves an
+            // empty strip above the window's edge while there is more to scroll to.
+            bottomPadding: Kirigami.Units.largeSpacing
             placeholderText: editor.compact ? qsTr("Take a note…") : qsTr("Start writing. Type [[ to link to anything, - for a list, [] for a checklist, # for a heading.")
             background: Rectangle { color: editor.paperColor }
             property int lastLength: 0
