@@ -71,7 +71,7 @@ themselves. To check a download, put it next to `SHA256SUMS` and run
 `sha256sum -c --ignore-missing SHA256SUMS`.
 
 There is no way to recover a forgotten password. Keep it somewhere safe, and make
-a backup now and then (Export, complete backup).
+a backup now and then (Export → Tenebrary backup).
 
 ## Build
 
