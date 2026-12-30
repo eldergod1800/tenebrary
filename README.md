@@ -1,8 +1,8 @@
 # <img src="packaging/tenebrary.svg" width="40" align="top" alt=""> Tenebrary
 
-A private, local-first app for your **Notes, Memos, To-dos, Habits and Journal**:
-separate sections that can link to each other, encrypted before anything leaves
-your device.
+A private, local-first app for your **Notes, Memos, To-dos, Habits, Journal and
+important Dates**: separate sections that can link to each other, encrypted before
+anything leaves your device.
 
 *TEN-uh-brair-ee*: Latin *tenebrae*, "darkness", plus *library*. A library in
 the dark, with the lights on only for you.
@@ -18,9 +18,10 @@ the dark, with the lights on only for you.
   calendar and plain-English quick add ("Pay rent tomorrow 5pm !high every month").
 - **Habits** with counts, schedules, streaks and history.
 - **Journal** with a timeline, moods, places, weather and "on this day".
+- **Dates** for birthdays, anniversaries and anything else worth counting down to, with
+  the age or years, and reminders ahead of time.
 - **In the background** (desktop): reminders from the system tray, missed ones shown
   after you unlock, and a quick memo window (`tenebrary --quick-memo`).
-- **Important dates**, such as birthdays, with a countdown.
 - **Files** attached to notes.
 - **Works offline.** Sync is optional: through [your own server](#your-own-sync-server-docker),
   WebDAV storage such as Nextcloud, or a shared folder.
@@ -33,16 +34,14 @@ the dark, with the lights on only for you.
 |---|---|
 | ![Memos on a board of colored cards](docs/images/desktop-memos.png) | ![To-dos with subtasks, priorities and reminders](docs/images/desktop-tasks.png) |
 | ![Habits with streaks and history](docs/images/desktop-habits.png) | ![Journal with moods, places and weather](docs/images/desktop-journal.png) |
-
-There is a light theme too:
-
-![The same note in the light theme](docs/images/desktop-notes-light.png)
+| ![Dates with the days left to birthdays and anniversaries](docs/images/desktop-dates.png) | ![Notes in the light theme](docs/images/desktop-notes-light.png) |
 
 On Android:
 
-| | | | | |
-|---|---|---|---|---|
-| ![To-dos on the phone](docs/images/phone-todos.png) | ![Notes on the phone](docs/images/phone-notes.png) | ![Memos on the phone](docs/images/phone-memos.png) | ![Habits on the phone](docs/images/phone-habits.png) | ![Journal on the phone](docs/images/phone-journal.png) |
+| | | |
+|---|---|---|
+| ![To-dos on the phone](docs/images/phone-todos.png) | ![Notes on the phone](docs/images/phone-notes.png) | ![Memos on the phone](docs/images/phone-memos.png) |
+| ![Habits on the phone](docs/images/phone-habits.png) | ![Journal on the phone](docs/images/phone-journal.png) | ![Dates on the phone](docs/images/phone-dates.png) |
 
 ## Privacy
 

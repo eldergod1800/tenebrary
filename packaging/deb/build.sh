@@ -62,7 +62,7 @@ Priority: optional
 Homepage: https://github.com/eldergod1800/tenebrary
 Depends: $libs, hicolor-icon-theme, kf6-breeze-icon-theme, qml6-module-org-kde-desktop, qml6-module-org-kde-kirigami, qml6-module-qtcore, qml6-module-qtquick, qml6-module-qtquick-controls, qml6-module-qtquick-dialogs, qml6-module-qtquick-layouts, qml6-module-qtquick-templates, qml6-module-qtquick-window, qt6-svg-plugins
 Recommends: fonts-noto-color-emoji, qt6-wayland
-Description: private, local-first notes, to-dos, habits and journal
+Description: private, local-first notes, to-dos, habits, journal and dates
  Tenebrary keeps notes, memos, to-dos, habits, a journal and important dates
  in one encrypted vault on your own computer. It works without an account and
  without the internet; syncing is optional and encrypted before it leaves.

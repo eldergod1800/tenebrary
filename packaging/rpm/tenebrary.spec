@@ -5,7 +5,7 @@
 Name:           tenebrary
 Version:        %{app_version}
 Release:        1
-Summary:        Private, local-first notes, to-dos, habits and journal
+Summary:        Private, local-first notes, to-dos, habits, journal and dates
 License:        GPL-3.0-or-later
 URL:            https://github.com/eldergod1800/tenebrary
 

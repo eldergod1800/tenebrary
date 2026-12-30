@@ -2,7 +2,7 @@
 <component type="desktop-application">
   <id>com.tech4mortals.Tenebrary</id>
   <name>Tenebrary</name>
-  <summary>Private notes, to-dos, habits and journal</summary>
+  <summary>Private notes, to-dos, journal and dates</summary>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>GPL-3.0-or-later</project_license>
   <developer id="com.tech4mortals">
