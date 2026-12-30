@@ -602,12 +602,12 @@ QtObject {
                 t.backend.setTaskDone(s1, true)
                 const dc = JSON.parse(t.backend.taskDetail(c))
                 t.check(dc.subtasks === 2 && dc.subtasksDone === 1 && dc.subtaskItems.length === 2, "subtasks")
-                t.check(t.backend.updateTask(c, JSON.stringify({ due: JSON.parse(t.backend.parseDue("12/29 9am")), list: "Car", reminders: [30] })),
+                t.check(t.backend.updateTask(c, JSON.stringify({ due: JSON.parse(t.backend.parseDue("12/29/2026 9am")), list: "Car", reminders: [30] })),
                         "task edited")
                 const dc2 = JSON.parse(t.backend.taskDetail(c))
                 t.check(dc2.list === "Car" && dc2.due.time === "09:00" && dc2.reminders[0] === 30, "edits saved")
                 t.check(JSON.parse(t.backend.parseRepeat("every monday and thursday")).text === "every monday, thursday", "repeat text")
-                // reminders: due 12/29 9:00 AM, 30 min before → 8:30 AM local
+                // reminders: due 12/29/2026 9:00 AM, 30 min before → 8:30 AM local
                 const [dy, dm, dd] = dc2.due.date.split("-").map(Number)
                 const at = new Date(dy, dm - 1, dd, 8, 30).getTime()
                 const hit = JSON.parse(t.backend.dueReminders(at - 1000, at + 1000))
@@ -624,11 +624,11 @@ QtObject {
                 tp.scope = "view:calendar"
                 const cal = JSON.parse(t.backend.tasksCalendar("2026-12-01", "2027-03-31"))
                 t.check(cal["2026-12-29"] && cal["2026-12-29"].some(x => x.title === "Renew tags"), "calendar shows a task on its day")
-                // (created "tomorrow": which day that is depends on the run date)
-                const rentMonths = Object.keys(cal).filter(k => k >= "2027-02" && cal[k].some(x => x.repeat && x.title.indexOf("Pay rent") === 0))
-                                                   .map(k => k.slice(0, 7))
-                t.check(rentMonths.indexOf("2027-02") >= 0 && rentMonths.indexOf("2027-03") >= 0,
-                        "repeating task shows on future months: " + JSON.stringify(rentMonths))
+                // (created "tomorrow": which months follow depends on the run date)
+                const isoIn = n => { const x = new Date(); x.setDate(x.getDate() + n); return x.getFullYear() + "-" + ("0" + (x.getMonth() + 1)).slice(-2) + "-" + ("0" + x.getDate()).slice(-2) }
+                const ahead = JSON.parse(t.backend.tasksCalendar(isoIn(2), isoIn(150)))
+                const rentMonths = Object.keys(ahead).filter(k => ahead[k].some(x => x.repeat && x.title.indexOf("Pay rent") === 0)).map(k => k.slice(0, 7))
+                t.check(rentMonths.length >= 2 && rentMonths[0] !== rentMonths[1], "repeating task shows on future months: " + JSON.stringify(rentMonths))
                 const onDay = t.backend.quickAddTask("Oil change 8am", "date:2027-01-05")
                 const od = JSON.parse(t.backend.taskDetail(onDay))
                 t.check(od.due.date === "2027-01-05" && od.due.time === "08:00", "quick add on a picked day keeps the time")
@@ -1306,7 +1306,14 @@ QtObject {
             }
             case 74: {
                 const lp = t.app.pageStack.get(0), dp = t.app.pageStack.get(1)
-                t.check(lp.dates.length === 6 && lp.dates[0].title === "Vacation", "what comes next is first: " + lp.dates.map(x => x.title))
+                // which one that is depends on the run date
+                const until = (m, d) => { const n = new Date(), day = new Date(n.getFullYear(), n.getMonth(), n.getDate()), x = new Date(n.getFullYear(), m, d)
+                                          if (x < day) x.setFullYear(x.getFullYear() + 1); return Math.round((x - day) / 86400000) }
+                const gone = new Date(); gone.setDate(gone.getDate() - 1000)
+                const left = { "Vacation": 12, "Mom's birthday": until(2, 14), "Our wedding": until(5, 12), "Ann's birthday": until(2, 3),
+                               "Dad passed away": until(gone.getMonth(), gone.getDate()) }
+                const soonest = Math.min(...Object.values(left))
+                t.check(lp.dates.length === 6 && left[lp.dates[0].title] === soonest, "what comes next is first: " + lp.dates.map(x => x.title))
                 t.check(dp.d.since.daysText === "1,000 days" && dp.d.kind === "death" && !!dp.d.next, "counts since and until: " + dp.d.since.calendar)
                 dp.toggleAhead(1)
                 t.check(dp.d.reminders.join() === "0,1,7", "a reminder the day before: " + dp.d.reminders)
