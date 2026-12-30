@@ -33,14 +33,14 @@ jobs:
       - name: Try it, locked down like in the guide
         run: |
           mkdir data && sudo chown 65532:65532 data && sudo chmod 700 data
-          docker run -d --name t --read-only --cap-drop ALL --security-opt no-new-privileges:true \
+          docker run -d --name try --read-only --cap-drop ALL --security-opt no-new-privileges:true \
             --memory 512m -p 127.0.0.1:8080:8080 -v "$PWD/data:/data" server:test
           sleep 3
-          docker exec t pim-server healthcheck
-          docker exec t pim-server invite sam | grep -q .
+          docker exec try pim-server healthcheck
+          docker exec try pim-server invite sam | grep -q .
           curl -fsS http://127.0.0.1:8080/ | grep -qi tenebrary
-          docker logs t
-          docker rm -f t
+          docker logs try
+          docker rm -f try
       - name: Publish
         env:
           TOKEN: ${{ github.token }}
