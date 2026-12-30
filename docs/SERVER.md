@@ -9,18 +9,12 @@ except to the same computer.
 
 ## Start it
 
-Build the image in this repository:
-
-```sh
-docker build -f Dockerfile.server -t pim-server .
-```
-
-`compose.yml`:
+In a folder for the server, `compose.yml`:
 
 ```yaml
 services:
   pim-server:
-    image: pim-server
+    image: ghcr.io/eldergod1800/tenebrary-server:latest
     ports:
       - "127.0.0.1:8080:8080"   # only for the https proxy on this machine
     volumes:
@@ -40,6 +34,18 @@ The server runs as user 65532, which has to own the data folder:
 mkdir data && sudo chown 65532:65532 data && sudo chmod 700 data
 docker compose up -d
 ```
+
+The image is for 64-bit Intel, AMD and ARM computers. GitHub builds it from this
+repository. To stay on one version, write its number in place of `latest`.
+
+To build it yourself instead, which can take 10 minutes or more:
+
+```sh
+git clone https://github.com/eldergod1800/tenebrary.git && cd tenebrary
+docker build -f Dockerfile.server -t pim-server .
+```
+
+Then use `image: pim-server` in `compose.yml`.
 
 ## Put https in front
 
@@ -94,5 +100,10 @@ keep backups private and passwords long.
 
 ## Updating
 
-Back up first, build the new image, then `docker compose up -d`. Update the server
-before the apps.
+Back up first, and update the server before the apps:
+
+```sh
+docker compose pull && docker compose up -d
+```
+
+If you build the image yourself, build the new one in place of `docker compose pull`.

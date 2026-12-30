@@ -96,20 +96,12 @@ a backup now and then (Export → Tenebrary backup).
 Tenebrary works without one. With it, your devices stay in sync, and you get the
 web version at the same address. It only ever stores encrypted data.
 
-1. Get the source and build the image. This compiles everything and can take
-   10 minutes or more:
-
-   ```sh
-   git clone https://github.com/eldergod1800/tenebrary.git && cd tenebrary
-   docker build -f Dockerfile.server -t pim-server .
-   ```
-
-2. In a folder for the server, make a `compose.yml`:
+1. In a folder for the server, make a `compose.yml`:
 
    ```yaml
    services:
      pim-server:
-       image: pim-server
+       image: ghcr.io/eldergod1800/tenebrary-server:latest
        ports:
          - "127.0.0.1:8080:8080"   # only for the https proxy on this machine
        volumes:
@@ -121,7 +113,7 @@ web version at the same address. It only ever stores encrypted data.
        restart: unless-stopped
    ```
 
-3. Start it, and make an invite code for your account:
+2. Start it, and make an invite code for your account:
 
    ```sh
    mkdir data && sudo chown 65532:65532 data && sudo chmod 700 data
@@ -129,10 +121,12 @@ web version at the same address. It only ever stores encrypted data.
    docker compose exec pim-server pim-server invite sam
    ```
 
-4. Put **https** in front of it (the apps refuse plain http), then enter the address
+3. Put **https** in front of it (the apps refuse plain http), then enter the address
    and the code in the app under **Settings → Sync**.
 
-The [server guide](docs/SERVER.md) has an https example, accounts, backups and updates.
+The image is for 64-bit Intel, AMD and ARM computers, such as a Raspberry Pi with a
+64-bit system. [GitHub builds it](.github/workflows/server-image.yml) from this
+repository. The [server guide](docs/SERVER.md) has an https example, accounts, backups and updates.
 
 ## Build
 
