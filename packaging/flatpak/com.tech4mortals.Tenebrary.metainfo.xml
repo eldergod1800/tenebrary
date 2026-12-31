@@ -27,6 +27,7 @@
   <url type="bugtracker">https://github.com/eldergod1800/tenebrary/issues</url>
   <url type="vcs-browser">https://github.com/eldergod1800/tenebrary</url>
   <releases>
+    <release version="0.2.37" date="2026-12-30"/>
     <release version="0.2.36" date="2026-12-30"/>
     <release version="0.2.35" date="2026-12-30"/>
     <release version="0.2.34" date="2026-12-29"/>
