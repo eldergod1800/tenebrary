@@ -87,6 +87,22 @@ impl PimApp {
         self.a().change_password(&c, &n).map_err(fail)
     }
 
+    // ── backup ──
+
+    pub fn backup_name(&self) -> String {
+        self.a().export_file_name("", "backup") + ".age"
+    }
+    /// Writes everything, encrypted with `password`, to `path`: what's in it.
+    pub fn back_up(&self, path: String, password: String) -> R<String> {
+        let pw = Zeroizing::new(password);
+        self.a().back_up(&path, &pw).map_err(fail)
+    }
+    /// The reason "needs-password" asks for the file's password.
+    pub fn restore_backup(&self, path: String, password: String) -> R<String> {
+        let pw = Zeroizing::new(password);
+        self.a().import_from("backup", &path, &pw).map_err(fail)
+    }
+
     // ── notes, memos ──
 
     pub fn list_items(&self, section: String, query: String, archived: bool) -> String {

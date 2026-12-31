@@ -138,7 +138,7 @@ fun UnlockScreen() {
                 when (mode) {
                     Mode.Unlock -> "Enter your vault password."
                     Mode.Join -> "Sign in to sync: your vault downloads to this phone, encrypted."
-                    Mode.Create -> "A new, empty vault on this phone. Nothing leaves the phone unless you set up sync."
+                    Mode.Create -> "A new, empty vault on this phone. Nothing leaves the phone unless you set up sync. Have a backup? Create the vault first, then restore it in Settings."
                 },
                 style = MaterialTheme.typography.bodyMedium,
             )

@@ -59,7 +59,7 @@ pub fn default_file_name(section: Option<Section>, format: Format) -> String {
         (Some(s), Format::Backup) => format!("{} backup", s.display_name()),
         (Some(s), _) => s.display_name().to_string(),
     };
-    format!("Tenebrary {what} {}.{}", fmt_millis(crate::model::Hlc::now_millis()), format.extension())
+    format!("Tenebrary {what} {}.{}", jiff::ZonedDateTime::now().date(), format.extension())
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -114,10 +114,24 @@ pub fn export_encrypted(vault: &Vault, section: Option<Section>, format: Format,
 /// The first bytes of every age file.
 pub const AGE_MAGIC: &[u8] = b"age-encryption.org/v1";
 
+/// How hard the password of an encrypted export is to guess: scrypt with
+/// N = 2^18 (256 MiB), the standard of the age tool. Left alone, the library
+/// times this computer, and a fast one writes files (2^20: 1 GiB) that a
+/// phone may be unable to open.
+const EXPORT_WORK: u8 = 18;
+/// The most work accepted when opening one (2^20: 1 GiB, 2^22: 4 GiB).
+const MAX_WORK: u8 = if cfg!(target_os = "android") { 20 } else { 22 };
+
 pub fn age_encrypt(data: &[u8], password: &str) -> Result<Vec<u8>> {
+    encrypt_with_work(data, password, EXPORT_WORK)
+}
+
+fn encrypt_with_work(data: &[u8], password: &str, work: u8) -> Result<Vec<u8>> {
     use std::io::Write;
     // same Unicode form on every device (see password::normalize)
-    let enc = age::Encryptor::with_user_passphrase(age::secrecy::SecretString::from(crate::password::normalize(password).to_string()));
+    let mut to = age::scrypt::Recipient::new(age::secrecy::SecretString::from(crate::password::normalize(password).to_string()));
+    to.set_work_factor(work);
+    let enc = age::Encryptor::with_recipients(std::iter::once(&to as &dyn age::Recipient)).map_err(|e| Error::Io(std::io::Error::other(e)))?;
     let mut out = Vec::with_capacity(data.len() + 256);
     let mut w = enc.wrap_output(&mut out)?;
     w.write_all(data)?;
@@ -131,10 +145,17 @@ pub fn age_decrypt(data: &[u8], password: &str) -> Result<Vec<u8>> {
     if !dec.is_scrypt() {
         return Err(Error::BadFile("This file is encrypted to a key, not a password.".into()));
     }
-    let id = age::scrypt::Identity::new(age::secrecy::SecretString::from(crate::password::normalize(password).to_string()));
-    let mut r = dec.decrypt(std::iter::once(&id as &dyn age::Identity)).map_err(|_| Error::Decrypt)?;
+    let mut id = age::scrypt::Identity::new(age::secrecy::SecretString::from(crate::password::normalize(password).to_string()));
+    id.set_max_work_factor(MAX_WORK);
+    let mut r = dec.decrypt(std::iter::once(&id as &dyn age::Identity)).map_err(|e| match e {
+        age::DecryptError::ExcessiveWork { .. } => {
+            Error::BadFile("Opening this file takes more memory than this device allows. Import it on a computer, or make a new backup there with a current version of Tenebrary.".into())
+        }
+        _ => Error::Decrypt,
+    })?;
     let mut out = Vec::new();
-    r.read_to_end(&mut out).map_err(|_| Error::Decrypt)?;
+    // The password already opened the header, so it's the right one.
+    r.read_to_end(&mut out).map_err(|_| Error::BadFile("The password is right, but the file is damaged or incomplete. Try another copy of it.".into()))?;
     Ok(out)
 }
 
@@ -749,6 +770,22 @@ mod tests {
         assert_eq!(safe_file_name("con"), "Untitled con");
         assert_eq!(safe_file_name(&"x".repeat(200)).len(), 80);
         assert_eq!(fmt_millis(1_766_188_800_000), "2025-12-20");
+    }
+
+    /// Every device can open a file from any other: the same work
+    /// everywhere, and "too much work" isn't called a wrong password.
+    #[test]
+    fn encrypted_files_open_on_other_devices() {
+        let pw = "a long backup password";
+        let file = age_encrypt(b"data", pw).unwrap();
+        let head = String::from_utf8_lossy(&file[..100]).to_string();
+        assert!(head.lines().nth(1).unwrap().ends_with(" 18"), "{head}");
+        assert_eq!(age_decrypt(&file, pw).unwrap(), b"data");
+        // cut short on the way: not the password's fault
+        assert!(matches!(age_decrypt(&file[..file.len() - 1], pw), Err(Error::BadFile(_))));
+        // the header alone decides: no need to do the work here
+        let heavy = String::from_utf8_lossy(&encrypt_with_work(b"data", pw, 2).unwrap()[..100]).replacen(" 2\n", " 30\n", 1);
+        assert!(matches!(age_decrypt(heavy.as_bytes(), pw), Err(Error::BadFile(_))));
     }
 
     #[test]

@@ -171,6 +171,7 @@ fun SettingsScreen(modifier: Modifier, onAbout: () -> Unit, onTrash: () -> Unit)
                 OutlinedButton(onClick = { co.launch { Pim.saveDrafts(); Pim.lock() } }) { Text("Lock now") }
             }
         }
+        BackupCard()
         Card(onClick = onTrash, Modifier.fillMaxWidth()) {
             Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("Trash", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)

@@ -48,7 +48,10 @@ In Obtainium, add the repo's address and set **Override source** to
 ## Notes
 
 - The vault is in the app's private storage; Android cloud backup and
-  device transfer are switched off for it.
+  device transfer are switched off for it. Settings → Backup saves everything
+  to one encrypted file (age, always with a password) in a place the user
+  picks, reads it back to check it, and restores such files, the desktop's
+  included. The file on its way is a private copy, deleted afterwards.
 - The vault locks 5 minutes after leaving the app (Settings: right away to never). Reminders for the next
   two weeks are scheduled as exact alarms while it is open, and carry their
   own text so they fire while it is locked (lost on reboot until Tenebrary is

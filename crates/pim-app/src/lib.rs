@@ -1420,6 +1420,21 @@ impl App {
         Ok(msg)
     }
 
+    /// Everything into one encrypted backup file at `path` (for phones: the
+    /// app then copies it to the place the user chose). Returns what's in it.
+    pub fn back_up(&self, path: &str, password: &str) -> Res<String> {
+        let s = export::export_encrypted(self.v()?, None, Format::Backup, Path::new(path), password).map_err(|e| format!("Backup failed: {e}"))?;
+        let mut msg = plural(s.items, "item", "items");
+        if s.attachments > 0 {
+            msg.push_str(&format!(" and {}", plural(s.attachments, "attachment", "attachments")));
+        }
+        msg.push('.');
+        if s.missing > 0 {
+            msg.push_str(&format!(" {} on this device yet and left out: sync, then back up again.", plural(s.missing, "attachment isn't", "attachments aren't")));
+        }
+        Ok(msg)
+    }
+
     /// Returns the message to show. Err("needs-password") asks for the file's password.
     pub fn import_from(&mut self, kind: &str, path: &str, password: &str) -> Res<String> {
         let k = import::Kind::parse(kind).ok_or("Unknown import type.")?;
@@ -1428,6 +1443,7 @@ impl App {
             Ok(s) => Ok(import_message(k, &s)),
             Err(pim_core::Error::NeedsPassword) => Err("needs-password".into()),
             Err(pim_core::Error::Decrypt) => Err("Wrong password for this file.".into()),
+            Err(e) if k == import::Kind::Backup => Err(format!("Nothing was restored. {e}")),
             Err(e) => Err(format!("Import failed: {e}")),
         }
     }
@@ -1446,7 +1462,10 @@ pub fn import_message(kind: import::Kind, s: &import::Summary) -> String {
         import::Kind::OpenTodo => ("to-do", "to-dos"),
         _ => ("note", "notes"),
     };
-    let mut msg = if s.habits > 0 {
+    let backup = kind == import::Kind::Backup;
+    let mut msg = if backup {
+        format!("Restored {}", plural(s.imported, one, many))
+    } else if s.habits > 0 {
         format!("Imported {} and {}", plural(s.imported - s.habits, one, many), plural(s.habits, "habit", "habits"))
     } else {
         format!("Imported {}", plural(s.imported, one, many))
@@ -1456,7 +1475,7 @@ pub fn import_message(kind: import::Kind, s: &import::Summary) -> String {
     }
     msg.push('.');
     if s.skipped > 0 {
-        msg.push_str(&format!(" {} already imported before.", plural(s.skipped, "item was", "items were")));
+        msg.push_str(&format!(" {} already {}.", plural(s.skipped, "item was", "items were"), if backup { "here" } else { "imported before" }));
     }
     if s.trashed > 0 {
         msg.push_str(&format!(" {} in the other app's trash left out.", plural(s.trashed, "item", "items")));

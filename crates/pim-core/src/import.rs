@@ -149,7 +149,7 @@ impl Source {
         std::io::Seek::rewind(&mut reader)?;
         zip::ZipArchive::new(reader)
             .map(|z| Source::Zip(z, unpack_limit(size)))
-            .map_err(|e| Error::BadFile(format!("Not a zip file ({e}).")))
+            .map_err(|_| Error::BadFile("That isn't a file Tenebrary can import, or it's damaged (no ZIP inside).".into()))
     }
 
     /// Every file, as a `/`-separated path relative to the root.
@@ -1363,10 +1363,14 @@ fn backup(vault: &mut Vault, src: &mut Source) -> Result<Summary> {
         return Err(Error::BadFile(format!("Unexpected Tenebrary backup format \"{}\".", file.format)));
     }
     let mut sum = Summary::default();
+    let mut in_trash = 0;
     for mut item in file.items {
         let original = item.id.to_string();
-        if vault.imported_item("pim-backup", &original)?.is_some() || vault.get(item.id).is_ok() {
-            sum.skipped += 1; // already here (same vault, or restored before)
+        // already here (same vault, or restored before)
+        let here = vault.imported_item("pim-backup", &original)?.unwrap_or(item.id);
+        if let Ok(old) = vault.get(here) {
+            sum.skipped += 1;
+            in_trash += usize::from(old.deleted);
             continue;
         }
         for b in &item.body.blocks {
@@ -1392,6 +1396,9 @@ fn backup(vault: &mut Vault, src: &mut Source) -> Result<Summary> {
         if vault.put_imported(&mut item, "pim-backup", &original)? {
             sum.imported += 1;
         }
+    }
+    if in_trash > 0 {
+        sum.notes.push(format!("{in_trash} of them {} in the trash: restore {} there.", if in_trash == 1 { "is" } else { "are" }, if in_trash == 1 { "it" } else { "them" }));
     }
     Ok(sum)
 }
@@ -1841,6 +1848,11 @@ mod tests {
         // Same backup again, or into the original vault: nothing duplicated.
         assert_eq!(import(&mut b, Kind::Backup, &zip).unwrap().skipped, 2);
         assert_eq!(import(&mut a, Kind::Backup, &zip).unwrap().skipped, 2);
+        // Deleted here since: says where to get it back.
+        b.delete(n.id).unwrap();
+        let s = import(&mut b, Kind::Backup, &zip).unwrap();
+        assert_eq!((s.imported, s.skipped), (0, 2));
+        assert_eq!(s.notes, ["1 of them is in the trash: restore it there."]);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

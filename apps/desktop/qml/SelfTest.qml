@@ -481,7 +481,7 @@ QtObject {
                 const encIn = t.backend.importFrom("backup", t.outDir + "/export-enc.zip.age", "a long backup password")
                 t.check(encIn.length > 0, "encrypted backup imports with its password: " + encIn)
                 const same = t.backend.importFrom("backup", t.outDir + "/export-all.zip", "")
-                t.check(same.indexOf("Imported 0 items.") === 0 && same.indexOf("3 items were already imported") > 0,
+                t.check(same.indexOf("Restored 0 items.") === 0 && same.indexOf("3 items were already here.") > 0,
                         "backup into same vault skips: " + same)
                 const md = t.backend.importFrom("markdown", t.outDir + "/export-notes.zip", "")
                 t.check(md.indexOf("Imported 1 note.") === 0, "markdown import: " + md)
