@@ -133,6 +133,38 @@ sudo chown -R 65532:65532 data && sudo chmod 700 data
 Someone who gets a backup still needs the vault password, but can try guesses, so
 keep backups private and passwords long.
 
+### Try a restore before you need one
+
+This starts a second server from your
+backup, next to the real one, which keeps running. In a folder of its own, with your
+backup in `backup/`:
+
+```sh
+mkdir -p drill/data
+sudo cp -r backup/snapshot.db backup/blobs drill/data/
+sudo mv drill/data/snapshot.db drill/data/pim-server.db
+sudo chown -R 65532:65532 drill/data && sudo chmod 700 drill/data
+docker run -d --name tenebrary-drill -p 127.0.0.1:8081:8080 \
+  -v "$PWD/drill/data:/data" ghcr.io/eldergod1800/tenebrary-server:latest
+docker exec tenebrary-drill pim-server accounts           # your accounts, with their records
+```
+
+Then sign in as a new device would: open `http://localhost:8081` in a private browser
+window and use your account name and vault password. If the server is another computer,
+run `ssh -L 8081:localhost:8081 you@your-server` on yours first and leave it open.
+
+Check that your newest notes from before the backup are there, and open one with a
+picture or file, because those are stored in `blobs`.
+
+**Don't connect your apps to this copy.** It is older than your real data, and what you
+write in it is thrown away at the end:
+
+```sh
+docker rm -f tenebrary-drill && sudo rm -r drill
+```
+
+Do it again now and then, and after changing how you make backups.
+
 ## Updating
 
 Back up first, and update the server before the apps:
