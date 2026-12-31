@@ -7,7 +7,8 @@ Chrome, Brave, Edge). Firefox isn't supported yet.
 ## Install
 
 1. Open `vivaldi://extensions` (or `chrome://extensions`), turn on
-   **Developer mode**, choose **Load unpacked** and pick this folder. A Flatpak
+   **Developer mode**, choose **Load unpacked** and pick this folder (from the
+   release, the unzipped folder; keep it, the browser loads it from there). A Flatpak
    browser needs read access to the folder first.
 2. In Tenebrary, open **Settings → Web clipper**, tick **Let my browser send
    clips to Tenebrary** and copy the pairing code.

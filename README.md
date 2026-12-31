@@ -23,6 +23,8 @@ the dark, with the lights on only for you.
 - **In the background** (desktop): reminders from the system tray, missed ones shown
   after you unlock, and a quick memo window (`tenebrary --quick-memo`).
 - **Files** attached to notes.
+- **Web clipper** for the browser: save articles, selections and links as notes.
+  [Install it](#web-clipper)
 - **Works offline.** Sync is optional: through [your own server](#your-own-sync-server-docker),
   WebDAV storage such as Nextcloud, or a shared folder.
 - **Your data stays yours:** export to Markdown (TextBundle), HTML or a complete
@@ -83,6 +85,7 @@ From the [newest release](https://github.com/eldergod1800/tenebrary/releases/lat
 | Any Linux with Flatpak | `.flatpak` | `flatpak install --user ./tenebrary-*.flatpak` |
 | Most other newer Linux systems (glibc 2.41) | `.AppImage` | make it executable and start it |
 | Android 10 and later | `.apk` | open it on the phone, or give [Obtainium](https://github.com/ImranR98/Obtainium) this repository's address to get updates too |
+| Vivaldi, Brave, Chrome, Edge | `tenebrary-clipper-*.zip` | [Web clipper](#web-clipper), an addition to the desktop app |
 
 The Linux packages are for 64-bit Intel and AMD computers and don't update
 themselves. To check a download, put it next to `SHA256SUMS` and run
@@ -90,6 +93,23 @@ themselves. To check a download, put it next to `SHA256SUMS` and run
 
 There is no way to recover a forgotten password. Keep it somewhere safe, and make
 a backup now and then (Export → Tenebrary backup).
+
+## Web clipper
+
+Saves articles, whole pages, selections and links from the browser as notes in the
+desktop app on the same computer. For Vivaldi, Brave, Chrome, Edge and other
+Chromium browsers; not for Firefox yet.
+
+1. Download `tenebrary-clipper-*.zip` from the
+   [newest release](https://github.com/eldergod1800/tenebrary/releases/latest) and
+   unzip it into a folder that can stay where it is: the browser loads it from there.
+2. Open `chrome://extensions` (`vivaldi://extensions` in Vivaldi), turn on
+   **Developer mode**, choose **Load unpacked** and pick that folder. A browser
+   installed as a Flatpak needs read access to the folder first.
+3. In Tenebrary, open **Settings → Web clipper**, tick **Let my browser send clips to
+   Tenebrary** and copy the pairing code into the extension's options.
+
+It can only add notes; it can't read any. [More about it](apps/clipper/README.md)
 
 ## Your own sync server (Docker)
 
