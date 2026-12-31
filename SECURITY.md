@@ -1,7 +1,8 @@
 # Security
 
 Tenebrary encrypts personal notes, so reports about its security matter.
-It has **not** had an independent security audit.
+It has **not** had an independent security audit. Its code is written with AI
+(Claude), and no independent expert has reviewed it. Reviews are very welcome.
 
 ## Reporting a problem
 

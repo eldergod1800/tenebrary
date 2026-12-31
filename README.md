@@ -59,6 +59,11 @@ On Android:
 
 ## Status
 
+**Made with AI.** Tenebrary's code is written with Claude, Anthropic's AI model. Its
+author decides what it does and uses it every day. Automated tests run before every
+release, but no independent expert has reviewed the code or its encryption. If you
+know Rust or cryptography, a look at it is very welcome.
+
 In daily use by its author, but young: expect rough edges, and keep backups.
 
 | Platform | State |
