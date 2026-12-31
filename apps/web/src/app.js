@@ -426,9 +426,10 @@ const views = {
         async list() {
             return (await get("list_habits", page.scope.habit, page.query)).map(x => {
                 const r = row("habit", x, h("button", { class: "check round", role: "checkbox", "aria-checked": String(x.doneToday), "aria-label": x.title, onclick: own(() => act("habit_check", x.id, "", x.goal === "check" ? "toggle" : "add", "")) }, x.doneToday ? icon("done") : x.goal === "check" ? null : icon("add")),
-                    h("div", { class: "grow" }, h("div", { class: "title" }, x.title), h("div", { class: "foot" }, h("span", {}, x.goal === "check" ? x.scheduleText : x.progressText), x.streak ? h("span", {}, `🔥 ${count(x.streak, x.streakUnit)}`) : null)),
+                    h("div", { class: "grow" }, h("div", { class: "title" }, x.title), h("div", { class: "foot" }, h("span", {}, x.goal === "check" ? x.scheduleText : x.progressText), x.offToday ? h("span", {}, x.nextText ? "next: " + x.nextText : "not today") : null, x.streak ? h("span", {}, `🔥 ${count(x.streak, x.streakUnit)}`) : null)),
                     h("div", { class: "week", "aria-hidden": "true" }, ...x.week.map(d => h("i", { class: d.state, title: d.date }))))
                 r.style.setProperty("--tint", habitColor(x))
+                r.classList.toggle("off", x.offToday)
                 return r
             })
         },

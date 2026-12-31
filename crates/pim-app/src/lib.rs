@@ -961,19 +961,21 @@ impl App {
         let Some(v) = &self.vault else { return "[]".into() };
         let query = query.to_lowercase();
         let today = today();
-        let mut rows: Vec<(bool, f64, i64, Value)> = Vec::new();
+        let mut rows: Vec<(u8, f64, i64, Value)> = Vec::new();
         for item in v.list(Section::Habit, false).unwrap_or_default() {
             let Some(h) = habit_of(&item) else { continue };
             let keep = match scope {
                 "archived" => h.archived,
-                "today" => !h.archived && h.active_on(today) && (h.due_on(today) || h.scheduled_on(today) || h.entry(today).is_some()),
+                // days off too: a habit that comes and goes looks lost
+                "today" => h.current_on(today),
                 _ => !h.archived,
             };
             if !keep || (!query.is_empty() && !item.title.to_lowercase().contains(&query)) {
                 continue;
             }
-            // still-to-do first, then manual order, then oldest first
-            rows.push((!h.due_on(today), h.order, item.created.millis as i64, habit_row(&item, h, today)));
+            // still to do, then the rest of today, then days off; in each manual order, then oldest first
+            let rank = if h.due_on(today) { 0 } else if habit_off(h, today) { 2 } else { 1 };
+            rows.push((rank, h.order, item.created.millis as i64, habit_row(&item, h, today)));
         }
         rows.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)).then(a.2.cmp(&b.2)));
         Value::Array(rows.into_iter().map(|r| r.3).collect()).to_string()
@@ -1644,6 +1646,22 @@ fn is_pinned(item: &Item) -> bool {
     matches!(&item.fields, Fields::Note { pinned: true, .. } | Fields::Memo { pinned: true, .. })
 }
 
+/// Not expected today, and nothing entered for today either.
+fn habit_off(h: &pim_core::habits::HabitFields, today: jiff::civil::Date) -> bool {
+    !h.archived && !h.scheduled_on(today) && h.entry(today).is_none()
+}
+
+/// "tomorrow", "Friday", "Jan 14": the next day of a habit that has today off.
+fn next_day_text(h: &pim_core::habits::HabitFields, today: jiff::civil::Date) -> String {
+    let Some(d) = h.next_after(today) else { return String::new() };
+    match (d - today).get_days() {
+        1 => "tomorrow".into(),
+        2..=6 => d.strftime("%A").to_string(),
+        _ if d.year() == today.year() => d.strftime("%b %-d").to_string(),
+        _ => d.strftime("%b %-d, %Y").to_string(),
+    }
+}
+
 fn habit_row(item: &Item, h: &pim_core::habits::HabitFields, today: jiff::civil::Date) -> Value {
     let st = h.stats(today);
     let week: Vec<Value> = (0..7)
@@ -1665,6 +1683,8 @@ fn habit_row(item: &Item, h: &pim_core::habits::HabitFields, today: jiff::civil:
         "doneToday": h.done_on(today),
         "skippedToday": h.skipped_on(today),
         "dueToday": h.due_on(today),
+        "offToday": habit_off(h, today),
+        "nextText": if habit_off(h, today) { next_day_text(h, today) } else { String::new() },
         "archived": h.archived,
         "streak": st.current,
         "best": st.best,

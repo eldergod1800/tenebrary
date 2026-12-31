@@ -170,7 +170,8 @@ fun HabitButton(h: JSONObject, size: Int = 44, onLongClick: () -> Unit = {}) {
     Surface(
         shape = CircleShape,
         color = if (done) color else Color.Transparent,
-        border = BorderStroke(2.5.dp, if (skipped) MaterialTheme.colorScheme.outlineVariant else color),
+        border = if (h.optBoolean("offToday")) BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+            else BorderStroke(2.5.dp, if (skipped) MaterialTheme.colorScheme.outlineVariant else color),
         modifier = Modifier.size(size.dp).combinedClickable(
             onClick = {
                 if (check) habitAct(h.str("id"), "", "toggle")
@@ -212,8 +213,10 @@ private fun HabitRow(h: JSONObject, onHold: () -> Unit, onOpen: () -> Unit) {
         HabitButton(h, onLongClick = onOpen)
         Spacer(Modifier.width(16.dp))
         Column(Modifier.weight(1f)) {
-            Text(h.str("title"), style = MaterialTheme.typography.bodyLarge)
-            val bits = listOf(h.str("progressText"), h.str("scheduleText")).filter { it.isNotEmpty() }
+            val off = h.optBoolean("offToday")
+            Text(h.str("title"), style = MaterialTheme.typography.bodyLarge, color = if (off) MaterialTheme.colorScheme.onSurfaceVariant else Color.Unspecified)
+            val next = if (!off) "" else h.str("nextText").let { if (it.isEmpty()) "not today" else "next: $it" }
+            val bits = listOf(h.str("progressText"), h.str("scheduleText"), next).filter { it.isNotEmpty() }
             Text(bits.joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 val week = h.optJSONArray("week")

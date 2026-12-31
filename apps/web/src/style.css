@@ -120,6 +120,7 @@ article.plain { cursor: default; }
 .check svg { width: 16px; height: 16px; stroke-width: 3; }
 .check[aria-checked=true] { background: var(--tint, var(--accent)); border-color: var(--tint, var(--accent)); color: var(--on-accent); }
 .check.round { border-radius: 50%; width: 30px; height: 30px; border-color: var(--tint, var(--faint)); }
+.off > .check.round { border: 1px solid var(--line); } .off > .grow > .title { color: var(--faint); }
 .p1 { --p: light-dark(#2a68c8, #6ea8fe); } .p2 { --p: light-dark(#c4741a, #e8a25a); } .p3 { --p: light-dark(#c5352a, #f2766b); }
 .done > .grow > .title, .sub.done a { text-decoration: line-through; color: var(--faint); }
 .week { display: flex; gap: 3px; }

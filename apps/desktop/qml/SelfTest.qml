@@ -933,14 +933,23 @@ QtObject {
                 dp.patch({ archived: false, schedule: { kind: "daily" }, goal: "check" })
                 hp.scope = "today"
                 hp.open("")
+                // every other day, and today is a day off: still listed, last, with its next day
+                const off = t.backend.createHabit("Strength")
+                t.check(t.backend.updateHabit(off, JSON.stringify({ start: t.isoDay(-1), schedule: { kind: "every_n_days", n: 2 } })), "strength every other day, since yesterday")
+                hp.refresh()
+                const s = hp.habits[hp.habits.length - 1]
+                t.check(s.id === off && s.offToday && !s.dueToday && s.nextText === "tomorrow", "a day off keeps the habit in Today: " + s.title + ", next " + s.nextText)
                 break
             }
-            case 48:
+            case 48: {
+                const hp = t.app.pageStack.get(0)
+                t.check(hp.habits.every(h => (t.findRow(hp, h.id) || {}).overhang === 0), "the days of every habit fit in its row, lined up")
                 t.shot("21-habits-today")
                 t.shotLight("21-habits-today-light")
                 // ── Journal ──
                 t.app.showSection("journal")
                 break
+            }
             case 49: {
                 const jp = t.app.pageStack.get(0)
                 t.check(!!jp && jp.title === "Timeline" && jp.entries.length === 0, "journal opens on an empty timeline")

@@ -294,6 +294,23 @@ impl HabitFields {
         }
     }
 
+    /// Whether it still belongs in the list on `today`: not over, not archived.
+    /// It can be a day off, or start later.
+    pub fn current_on(&self, today: Date) -> bool {
+        !self.archived && self.end_date().is_none_or(|e| today <= e)
+    }
+
+    /// The next expected day after `today`.
+    pub fn next_after(&self, today: Date) -> Option<Date> {
+        let tomorrow = today.tomorrow().ok()?;
+        let from = self.start_date().map_or(tomorrow, |s| s.max(tomorrow));
+        let gap = match &self.schedule {
+            Schedule::EveryNDays { n } => (*n).clamp(7, 3660),
+            _ => 7,
+        };
+        from.series(jiff::Span::new().days(1)).take(gap as usize).find(|d| self.scheduled_on(*d))
+    }
+
     /// First and last day of the week/month holding `d` (period habits);
     /// just `d` for the others.
     pub fn period_of(&self, d: Date) -> (Date, Date) {
@@ -610,6 +627,25 @@ mod tests {
         assert_eq!((s.current, s.best), (1, 1), "the 15th was missed");
         assert!(e.due_on(today()));
         assert!(!e.due_on(date(2026, 12, 20)));
+    }
+
+    #[test]
+    fn next_day_after_a_day_off() {
+        let h = HabitFields::new(Goal::Check, Schedule::EveryNDays { n: 2 }, date(2026, 12, 27));
+        assert!(!h.scheduled_on(date(2026, 12, 30)) && h.current_on(date(2026, 12, 30)));
+        assert_eq!(h.next_after(date(2026, 12, 30)), Some(date(2026, 12, 31)));
+        assert_eq!(h.next_after(date(2026, 12, 31)), Some(date(2027, 1, 2)));
+        let mut w = HabitFields::new(Goal::Check, Schedule::Weekdays { days: vec![1] }, date(2026, 12, 7));
+        assert_eq!(w.next_after(date(2026, 12, 28)), Some(date(2027, 1, 4)));
+        // over: gone from the list, and no next day past the end
+        w.end = Some("2026-12-30".into());
+        assert!(w.current_on(date(2026, 12, 30)) && !w.current_on(date(2026, 12, 31)));
+        assert_eq!(w.next_after(date(2026, 12, 28)), None);
+        // starts later: listed, with its first day
+        let later = HabitFields::new(Goal::Check, Schedule::EveryNDays { n: 30 }, date(2027, 3, 1));
+        assert!(later.current_on(date(2026, 12, 30)));
+        assert_eq!(later.next_after(date(2026, 12, 30)), Some(date(2027, 3, 1)));
+        assert_eq!(later.next_after(date(2027, 3, 1)), Some(date(2027, 3, 31)));
     }
 
     #[test]

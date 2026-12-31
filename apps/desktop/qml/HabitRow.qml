@@ -49,6 +49,9 @@ Controls.ItemDelegate {
         onTapped: point => { if (!dots.contains(dots.mapFromItem(row, point.position))) row.itemMenuRequested() }
     }
 
+    // how far the days stick out of the row; 0 = they fit
+    readonly property real overhang: Math.max(0, dots.x + dots.width - contentItem.width)
+
     contentItem: RowLayout {
         spacing: 12
         Rectangle {
@@ -61,17 +64,22 @@ Controls.ItemDelegate {
         }
         ColumnLayout {
             Layout.fillWidth: true
+            Layout.minimumWidth: 0
+            Layout.preferredWidth: 0
             spacing: 2
             Controls.Label {
                 Layout.fillWidth: true
                 text: row.habit.title || qsTr("Untitled")
                 elide: Text.ElideRight
-                color: row.habit.doneToday ? Ink.textMuted : Ink.text
+                color: row.habit.doneToday || row.habit.offToday ? Ink.textMuted : Ink.text
                 font.weight: Font.Medium
             }
-            RowLayout {
+            // wraps when it is too long, so the days stay lined up under each other
+            Flow {
+                Layout.fillWidth: true
                 spacing: 10
                 Meta { icon: "media-playlist-repeat"; text: row.habit.scheduleText }
+                Meta { visible: !!row.habit.offToday; icon: "view-calendar-day"; text: row.habit.nextText ? qsTr("next: %1").arg(row.habit.nextText) : qsTr("not today") }
                 Meta { visible: !!row.habit.progressText; icon: "office-chart-bar"; text: row.habit.progressText; tint: row.habit.doneToday ? Ink.success : Ink.textFaint }
                 Meta { visible: row.streakText !== ""; icon: "games-highscores"; text: row.streakText; tint: Ink.warning }
                 Meta { visible: (row.habit.reminders || []).length > 0; icon: "notifications"; text: "" }
