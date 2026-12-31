@@ -122,7 +122,9 @@ web version at the same address. It only ever stores encrypted data.
    ```
 
 3. Put **https** in front of it (the apps refuse plain http), then enter the address
-   and the code in the app under **Settings → Sync**.
+   and the code in the app under **Settings → Sync**. Your own domain name with Caddy,
+   a Cloudflare Tunnel or Tailscale all work; [here is how](docs/SERVER.md#put-https-in-front).
+   A self-signed certificate doesn't.
 
 The image is for 64-bit Intel, AMD and ARM computers, such as a Raspberry Pi with a
 64-bit system. [GitHub builds it](.github/workflows/server-image.yml) from this
