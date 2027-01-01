@@ -1,7 +1,7 @@
 # Tenebrary for Arch Linux. Builds the source this file came with:
 #   cd packaging/arch && makepkg -si
 pkgname=tenebrary
-pkgver=0.2.37
+pkgver=0.2.38
 pkgrel=1
 pkgdesc='Private, local-first notes, memos, to-dos, habits, journal and important dates'
 arch=('x86_64' 'aarch64')
