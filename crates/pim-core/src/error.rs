@@ -25,6 +25,9 @@ pub enum Error {
     /// A file chosen for import isn't what it should be (wrong app, damaged).
     #[error("{0}")]
     BadFile(String),
+    /// What's wrong with the words of a recovery key.
+    #[error("{0}")]
+    RecoveryWords(String),
     #[error("This file is encrypted. Enter its password.")]
     NeedsPassword,
     #[error("Use at least {0} characters.")]

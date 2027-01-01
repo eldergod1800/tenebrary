@@ -87,6 +87,34 @@ impl PimApp {
         self.a().change_password(&c, &n).map_err(fail)
     }
 
+    // ── recovery key ──
+
+    /// JSON {on, created (ms)}; also while locked.
+    pub fn recovery_info(&self) -> String {
+        self.a().recovery_info()
+    }
+    pub fn set_recovery_key(&self, password: String, words: String) -> R<()> {
+        let (pw, w) = (Zeroizing::new(password), Zeroizing::new(words));
+        self.a().set_recovery_key(&pw, &w).map_err(fail)
+    }
+    pub fn remove_recovery_key(&self) -> R<()> {
+        self.a().remove_recovery_key().map_err(fail)
+    }
+    /// Opens the vault with its recovery key and sets a new password. "" when
+    /// done. Otherwise nothing changed, and this says why the server didn't
+    /// take it; `stop_sync` goes on without the server.
+    pub fn recover(&self, words: String, new_password: String, stop_sync: bool) -> R<String> {
+        let (w, pw) = (Zeroizing::new(words), Zeroizing::new(new_password));
+        self.a().recover(&w, &pw, stop_sync).map(Option::unwrap_or_default).map_err(fail)
+    }
+
+    // ── shared from another app ──
+
+    /// `section`: memo or note. `files`: JSON [{blob, name}] from add_file.
+    pub fn save_shared(&self, section: String, title: String, text: String, files: String) -> R<String> {
+        self.a().save_shared(&section, &title, &text, &files).map_err(fail)
+    }
+
     // ── backup ──
 
     pub fn backup_name(&self) -> String {
@@ -438,6 +466,12 @@ impl PimApp {
         self.a().set_vault(vault);
         Ok(msg)
     }
+}
+
+/// 24 new words for a recovery key. They open nothing until set_recovery_key.
+#[uniffi::export]
+pub fn new_recovery_words() -> String {
+    pim_app::recovery::new_words().to_string()
 }
 
 // ── reminders while the vault is locked (no vault needed) ──

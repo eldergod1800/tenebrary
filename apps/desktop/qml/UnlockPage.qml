@@ -14,18 +14,38 @@ Kirigami.Page {
     property bool joining: false
     readonly property alias column: col // for the self-test
     readonly property bool fromStorage: joining && joinWay.currentIndex === 1
-    title: backend.vaultExists ? qsTr("Unlock") : joining ? qsTr("Sign in to sync") : qsTr("Create your vault")
+    // recovering: the password is forgotten, the recovery key's words open it.
+    property bool recovering: false
+    property bool hasRecovery: false
+    property bool syncRefused: false
+    title: recovering ? qsTr("Set a new password") : backend.vaultExists ? qsTr("Unlock") : joining ? qsTr("Sign in to sync") : qsTr("Create your vault")
     globalToolBarStyle: Kirigami.ApplicationHeaderStyle.None
 
     // Security keys enrolled for this vault: the key is the default way in,
     // the password stays as the fallback (like a LUKS disk with FIDO2).
     property var keySlots: []
     property bool useKey: keySlots.length > 0
+    readonly property alias recoveryFields: recoveryForm // for the self-test
     function refreshKeys() {
         keySlots = backend.vaultExists ? JSON.parse(backend.keySlots()) : []
+        hasRecovery = backend.vaultExists && JSON.parse(backend.recoveryInfo()).on
     }
-    onVisibleChanged: if (visible) { refreshKeys(); focusField() }
-    function focusField() { (useKey ? pin : pw).forceActiveFocus() }
+    onVisibleChanged: { stopRecovering(); if (visible) { refreshKeys(); focusField() } }
+    function stopRecovering() {
+        recovering = false
+        syncRefused = false
+        recWords.text = ""
+        recPw.text = ""
+        recAgain.text = ""
+    }
+    function submitRecovery(stopSync) {
+        if (backend.syncBusy) return
+        if (recPw.text !== recAgain.text) { backend.lastError = qsTr("The passwords don't match."); return }
+        backend.lastError = ""
+        syncRefused = false
+        backend.recover(recWords.text, recPw.text, stopSync)
+    }
+    function focusField() { (recovering ? recWords : useKey ? pin : pw).forceActiveFocus() }
     onUseKeyChanged: { backend.lastError = ""; focusField() }
 
     function submitKey() {
@@ -39,6 +59,11 @@ Kirigami.Page {
         target: page.backend
         function onKeyFinished(ok, message) {
             if (!ok && page.visible) page.backend.lastError = message
+        }
+        function onRecoveryFinished(ok, refused, message) {
+            if (ok) return
+            page.syncRefused = refused
+            page.backend.lastError = message
         }
         function onSyncFinished(ok, message, conflicts) {
             if (!page.visible || !page.joining) return
@@ -114,7 +139,7 @@ Kirigami.Page {
             color: Ink.textMuted
             text: page.joining
                   ? qsTr("Already using Tenebrary on another device? Sign in where it syncs to bring the vault here.")
-                  : qsTr("Everything you write is encrypted with this password. There is no way to recover it if you forget it, so store it in your password manager.")
+                  : qsTr("Everything you write is encrypted with this password. Nobody can reset it for you, so store it in your password manager. Afterwards you can make a recovery key in Settings, in case you forget it.")
         }
         // --- join from a sync server or storage ---
         Controls.ComboBox {
@@ -162,6 +187,51 @@ Kirigami.Page {
             visible: page.joining && page.backend.syncBusy
             running: visible
         }
+        // --- forgotten password ---
+        ColumnLayout {
+            id: recoveryForm
+            readonly property var fields: [recWords, recPw, recAgain]
+            Layout.fillWidth: true
+            visible: page.recovering
+            enabled: !page.backend.syncBusy
+            spacing: 12
+            Controls.Label {
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                horizontalAlignment: Text.AlignHCenter
+                color: Ink.textMuted
+                text: qsTr("Enter the 24 words of your recovery key, in order, and choose a new password.")
+            }
+            Controls.TextArea {
+                id: recWords
+                Layout.fillWidth: true
+                Layout.minimumHeight: Ink.px(84)
+                wrapMode: TextEdit.Wrap
+                textFormat: TextEdit.PlainText
+                inputMethodHints: Qt.ImhNoPredictiveText | Qt.ImhNoAutoUppercase | Qt.ImhSensitiveData
+                placeholderText: qsTr("Recovery key")
+                KeyNavigation.priority: KeyNavigation.BeforeItem
+                KeyNavigation.tab: recPw
+            }
+            Kirigami.PasswordField {
+                id: recPw
+                Layout.fillWidth: true
+                placeholderText: qsTr("New password")
+                onAccepted: recAgain.forceActiveFocus()
+                KeyNavigation.tab: recAgain
+            }
+            Kirigami.PasswordField {
+                id: recAgain
+                Layout.fillWidth: true
+                placeholderText: qsTr("Repeat new password")
+                onAccepted: page.submitRecovery(false)
+            }
+            Controls.BusyIndicator {
+                Layout.alignment: Qt.AlignHCenter
+                visible: page.backend.syncBusy
+                running: visible
+            }
+        }
         // --- security key ---
         Controls.Label {
             Layout.fillWidth: true
@@ -191,7 +261,7 @@ Kirigami.Page {
         Kirigami.PasswordField {
             id: pw
             Layout.fillWidth: true
-            visible: !page.useKey && !page.joining
+            visible: !page.useKey && !page.joining && !page.recovering
             placeholderText: qsTr("Password")
             focus: true
             onAccepted: backend.vaultExists ? page.submit() : confirm.forceActiveFocus()
@@ -210,6 +280,30 @@ Kirigami.Page {
             text: backend.lastError
             visible: text.length > 0
         }
+        Controls.Label {
+            Layout.fillWidth: true
+            visible: page.recovering && page.syncRefused
+            wrapMode: Text.Wrap
+            color: Ink.textMuted
+            text: qsTr("Nothing has changed. You can try again later, or set the password on this device only. Then it stops syncing, and you set sync up again with a new account.")
+        }
+        InkButton {
+            Layout.fillWidth: true
+            visible: page.recovering && page.syncRefused
+            text: qsTr("Stop syncing and set it here")
+            enabled: !page.backend.syncBusy
+            onClicked: page.submitRecovery(true)
+        }
+        InkButton {
+            Layout.fillWidth: true
+            Layout.topMargin: 4
+            accent: true
+            visible: page.recovering
+            text: qsTr("Set password and unlock")
+            icon.name: "unlock"
+            enabled: !page.backend.syncBusy && recWords.text.trim().length > 0 && recPw.text.length > 0 && recAgain.text.length > 0
+            onClicked: page.submitRecovery(false)
+        }
         InkButton {
             Layout.fillWidth: true
             Layout.topMargin: 4
@@ -224,7 +318,7 @@ Kirigami.Page {
             Layout.fillWidth: true
             Layout.topMargin: 4
             accent: true
-            visible: !page.useKey && !page.joining
+            visible: !page.useKey && !page.joining && !page.recovering
             text: backend.vaultExists ? qsTr("Unlock") : qsTr("Create vault")
             icon.name: backend.vaultExists ? "unlock" : "document-new"
             enabled: pw.text.length > 0
@@ -251,7 +345,19 @@ Kirigami.Page {
         Controls.ToolButton {
             Layout.alignment: Qt.AlignHCenter
             Layout.maximumWidth: col.width
-            visible: page.keySlots.length > 0 && !page.backend.keyBusy
+            visible: page.hasRecovery && !page.useKey && !page.backend.syncBusy
+            text: page.recovering ? qsTr("Use password instead") : qsTr("Forgot your password?")
+            onClicked: {
+                page.backend.lastError = ""
+                if (page.recovering) page.stopRecovering()
+                else page.recovering = true
+                page.focusField()
+            }
+        }
+        Controls.ToolButton {
+            Layout.alignment: Qt.AlignHCenter
+            Layout.maximumWidth: col.width
+            visible: page.keySlots.length > 0 && !page.backend.keyBusy && !page.recovering
             text: page.useKey ? qsTr("Use password instead") : qsTr("Use security key")
             onClicked: page.useKey = !page.useKey
         }

@@ -33,6 +33,28 @@
             </intent-filter>
         </activity>
 
+        <!-- "Share" in other apps: text, links, pictures and files. A window
+             of its own, so the app stays as it was. Turning the phone keeps
+             it, so nothing shared is put aside while the vault is locked. -->
+        <activity
+            android:name=".ShareActivity"
+            android:exported="true"
+            android:taskAffinity=""
+            android:excludeFromRecents="true"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode|density|fontScale|layoutDirection|locale"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+        </activity>
+
         <!-- Lets the app the user picks read one attached file. -->
         <provider
             android:name="androidx.core.content.FileProvider"

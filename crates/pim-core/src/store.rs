@@ -145,10 +145,31 @@ pub struct KeySlot {
     sealed: Vec<u8>,
 }
 
-fn slot_key(vault_id: Uuid, slot_id: Uuid, secret: &[u8]) -> Result<Key> {
+/// In place of a relying party: marks the slot of the recovery key. Versions
+/// that don't know it keep the slot and offer it to no security key.
+const RECOVERY: &str = "recovery";
+
+impl KeySlot {
+    pub fn is_recovery(&self) -> bool {
+        self.rp_id == RECOVERY
+    }
+}
+
+/// What unlocks a slot. Each has its own label, so one never opens the other.
+#[derive(Clone, Copy)]
+enum SlotKind {
+    SecurityKey,
+    Recovery,
+}
+
+fn slot_key(kind: SlotKind, vault_id: Uuid, slot_id: Uuid, secret: &[u8]) -> Result<Key> {
     let secret: [u8; 32] = secret.try_into().map_err(|_| Error::InvalidKey)?;
     let ikm = Zeroizing::new(secret);
-    Ok(Key::from_bytes(*ikm).subkey(&format!("pim/v1/fido2-slot/{vault_id}/{slot_id}")))
+    let label = match kind {
+        SlotKind::SecurityKey => "fido2-slot",
+        SlotKind::Recovery => "recovery-slot",
+    };
+    Ok(Key::from_bytes(*ikm).subkey(&format!("pim/v1/{label}/{vault_id}/{slot_id}")))
 }
 
 fn slot_aad(vault_id: Uuid, slot_id: Uuid) -> Vec<u8> {
@@ -340,11 +361,29 @@ impl Vault {
     /// Opens the vault with the `hmac-secret` a security key returned for
     /// `slot_id`. A wrong secret gives [`Error::Decrypt`].
     pub fn open_with_key_slot(dir: impl AsRef<Path>, slot_id: Uuid, secret: &[u8]) -> Result<Vault> {
-        let dir = dir.as_ref().to_path_buf();
+        Self::open_slot(dir.as_ref(), SlotKind::SecurityKey, |s| s.id == slot_id && !s.is_recovery(), secret)
+    }
+
+    /// When the recovery key of the vault in `dir` was made, if it has one.
+    /// Needs no password.
+    pub fn recovery_key_at(dir: impl AsRef<Path>) -> Result<Option<u64>> {
+        Ok(read_header(dir.as_ref())?.slots.iter().find(|s| s.is_recovery()).map(|s| s.created_ms))
+    }
+
+    /// Opens the vault with its recovery key's words.
+    /// [`Error::RecoveryWords`]: they can't be right; [`Error::Decrypt`]: they
+    /// are another key's; [`Error::NotFound`]: this vault has none.
+    pub fn open_with_recovery_key(dir: impl AsRef<Path>, words: &str) -> Result<Vault> {
+        let secret = crate::recovery::from_words(words)?;
+        Self::open_slot(dir.as_ref(), SlotKind::Recovery, KeySlot::is_recovery, &secret[..])
+    }
+
+    fn open_slot(dir: &Path, kind: SlotKind, which: impl Fn(&KeySlot) -> bool, secret: &[u8]) -> Result<Vault> {
+        let dir = dir.to_path_buf();
         let header_bytes = header_file(&dir)?;
         let header = parse_header(&header_bytes)?;
-        let slot = header.slots.iter().find(|s| s.id == slot_id).ok_or(Error::NotFound)?;
-        let kek = slot_key(header.vault_id, slot.id, secret)?;
+        let slot = header.slots.iter().find(|s| which(s)).ok_or(Error::NotFound)?;
+        let kek = slot_key(kind, header.vault_id, slot.id, secret)?;
         let mut bytes = crypto::open(&kek, &slot_aad(header.vault_id, slot.id), &slot.sealed)?;
         let arr: [u8; 32] = bytes.as_slice().try_into().map_err(|_| Error::Decrypt)?;
         bytes.zeroize();
@@ -728,9 +767,12 @@ impl Vault {
         salt: &[u8],
         secret: &[u8],
     ) -> Result<KeySlot> {
+        if rp_id == RECOVERY {
+            return Err(Error::InvalidKey);
+        }
         let mut header = read_header(&self.dir)?;
         let id = Uuid::now_v7();
-        let kek = slot_key(self.vault_id, id, secret)?;
+        let kek = slot_key(SlotKind::SecurityKey, self.vault_id, id, secret)?;
         let slot = KeySlot {
             id,
             label: label.trim().to_string(),
@@ -743,6 +785,37 @@ impl Vault {
         header.slots.push(slot.clone());
         self.save_header(header)?;
         Ok(slot)
+    }
+
+    /// Makes these words (from [`crate::recovery::new_words`]) the vault's
+    /// recovery key, in place of an earlier one. A new password ends it, as
+    /// it does for security keys: the new master key isn't sealed under it.
+    pub fn set_recovery_key(&mut self, words: &str) -> Result<()> {
+        let secret = crate::recovery::from_words(words)?;
+        let id = Uuid::now_v7();
+        let kek = slot_key(SlotKind::Recovery, self.vault_id, id, &secret[..])?;
+        let mut header = read_header(&self.dir)?;
+        header.slots.retain(|s| !s.is_recovery());
+        header.slots.push(KeySlot {
+            id,
+            label: "Recovery key".into(),
+            rp_id: RECOVERY.into(),
+            credential_id: Vec::new(),
+            salt: Vec::new(),
+            created_ms: Hlc::now_millis(),
+            sealed: crypto::seal(&kek, &slot_aad(self.vault_id, id), self.master.as_bytes()),
+        });
+        self.save_header(header)
+    }
+
+    pub fn remove_recovery_key(&mut self) -> Result<()> {
+        let mut header = read_header(&self.dir)?;
+        let before = header.slots.len();
+        header.slots.retain(|s| !s.is_recovery());
+        if header.slots.len() == before {
+            return Err(Error::NotFound);
+        }
+        self.save_header(header)
     }
 
     pub fn key_slots(&self) -> Result<Vec<KeySlot>> {
@@ -2315,6 +2388,49 @@ mod tests {
             assert_eq!(mode(&dir), 0o700);
             assert_eq!(mode(&dir.join(DB_FILE)), 0o600);
         }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn recovery_key() {
+        let dir = tmpdir("recovery");
+        let (first, words) = (crate::recovery::new_words(), crate::recovery::new_words());
+        {
+            let mut v = new_vault(&dir);
+            v.put(&mut Item::new(Section::Note, "still here")).unwrap();
+            assert!(matches!(Vault::open_with_recovery_key(&dir, &words), Err(Error::NotFound)));
+            assert!(matches!(v.remove_recovery_key(), Err(Error::NotFound)));
+            v.add_key_slot("YubiKey", "pim", b"cred", &[1; 32], &[7; 32]).unwrap();
+            assert!(v.add_key_slot("no", RECOVERY, b"", &[], &[7; 32]).is_err());
+            v.set_recovery_key(&first).unwrap();
+            v.set_recovery_key(&words).unwrap();
+            assert!(v.header_dirty().unwrap(), "goes to the other devices");
+        }
+        assert!(Vault::recovery_key_at(&dir).unwrap().is_some());
+        assert_eq!(Vault::key_slots_at(&dir).unwrap().len(), 2, "one recovery key, and the security key stays");
+        // Neither the words nor what they stand for is in the header.
+        let header = std::fs::read_to_string(dir.join(VAULT_FILE)).unwrap();
+        let hex: String = crate::recovery::from_words(&words).unwrap().iter().map(|b| format!("{b:02x}")).collect();
+        assert!(!header.contains(words.as_str()) && !header.contains(&hex));
+        // Only the newest one opens it, and only as a recovery key.
+        assert!(matches!(Vault::open_with_recovery_key(&dir, &first), Err(Error::Decrypt)));
+        assert!(matches!(Vault::open_with_recovery_key(&dir, "abandon"), Err(Error::RecoveryWords(_))));
+        let secret = crate::recovery::from_words(&words).unwrap();
+        for s in Vault::key_slots_at(&dir).unwrap() {
+            assert!(Vault::open_with_key_slot(&dir, s.id, &secret[..]).is_err());
+        }
+        let mut v = Vault::open_with_recovery_key(&dir, &words).unwrap();
+        assert_eq!(v.list(Section::Note, false).unwrap()[0].title, "still here");
+        // A new password: the old one and the words are both done.
+        v.change_password("a new password").unwrap();
+        drop(v);
+        assert!(Vault::open(&dir, "test-password").is_err());
+        assert!(matches!(Vault::open_with_recovery_key(&dir, &words), Err(Error::NotFound)));
+        let mut v = Vault::open(&dir, "a new password").unwrap();
+        v.set_recovery_key(&words).unwrap();
+        v.remove_recovery_key().unwrap();
+        drop(v);
+        assert!(Vault::recovery_key_at(&dir).unwrap().is_none());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

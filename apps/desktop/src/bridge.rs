@@ -137,6 +137,24 @@ pub mod qobject {
         fn unlock(self: Pin<&mut Backend>, password: &QString) -> bool;
         #[qinvokable]
         fn lock(self: Pin<&mut Backend>);
+        /// {on, created (ms)}; also while locked.
+        #[qinvokable]
+        fn recovery_info(self: &Backend) -> QString;
+        /// 24 words that open nothing until `set_recovery_key`.
+        #[qinvokable]
+        fn new_recovery_words(self: &Backend) -> QString;
+        #[qinvokable]
+        fn set_recovery_key(self: Pin<&mut Backend>, password: &QString, words: &QString) -> bool;
+        #[qinvokable]
+        fn remove_recovery_key(self: Pin<&mut Backend>) -> bool;
+        /// Opens the vault with its recovery key and a new password, in the
+        /// background; ends with `recovery_finished`.
+        #[qinvokable]
+        fn recover(self: Pin<&mut Backend>, words: &QString, new_password: &QString, stop_sync: bool);
+        /// Not ok with `sync_refused`: the words are right, but the server
+        /// didn't take the new password, so nothing changed.
+        #[qsignal]
+        fn recovery_finished(self: Pin<&mut Backend>, ok: bool, sync_refused: bool, message: QString);
         #[qinvokable]
         fn change_password(self: Pin<&mut Backend>, current: &QString, new_password: &QString) -> bool;
 
@@ -551,6 +569,50 @@ impl qobject::Backend {
         self.bump();
     }
 
+    // ── recovery key ──
+
+    pub fn recovery_info(&self) -> QString {
+        q(&self.app.recovery_info())
+    }
+
+    pub fn new_recovery_words(&self) -> QString {
+        q(&pim_app::recovery::new_words())
+    }
+
+    pub fn set_recovery_key(self: Pin<&mut Self>, password: &QString, words: &QString) -> bool {
+        let (pw, w) = (Zeroizing::new(s(password)), Zeroizing::new(s(words)));
+        self.act(move |a| a.set_recovery_key(&pw, &w))
+    }
+
+    pub fn remove_recovery_key(self: Pin<&mut Self>) -> bool {
+        self.act(|a| a.remove_recovery_key())
+    }
+
+    pub fn recover(mut self: Pin<&mut Self>, words: &QString, new_password: &QString, stop_sync: bool) {
+        use pim_app::recovery::{recover, Recovered};
+        if *self.sync_busy() || self.app.is_unlocked() {
+            return;
+        }
+        let (w, pw) = (Zeroizing::new(s(words)), Zeroizing::new(s(new_password)));
+        let dir = self.app.dir().to_path_buf();
+        self.as_mut().set_sync_busy(true);
+        let thread = self.qt_thread();
+        std::thread::spawn(move || {
+            let res = recover(&dir, &w, &pw, stop_sync);
+            let _ = thread.queue(move |mut this: Pin<&mut qobject::Backend>| {
+                this.as_mut().set_sync_busy(false);
+                match res {
+                    Ok(Recovered::Open(v)) => {
+                        this.as_mut().opened(*v);
+                        this.recovery_finished(true, false, q(""));
+                    }
+                    Ok(Recovered::SyncRefused(why)) => this.recovery_finished(false, true, q(&why)),
+                    Err(e) => this.recovery_finished(false, false, q(&e)),
+                }
+            });
+        });
+    }
+
     // ── security keys (desktop only) ──
 
     pub fn key_slots(&self) -> QString {
@@ -583,7 +645,7 @@ impl qobject::Backend {
         let pin = Zeroizing::new(pin.to_string());
         let dir = self.app.dir().to_path_buf();
         let slots = match Vault::key_slots_at(&dir) {
-            Ok(s) if !s.is_empty() => s,
+            Ok(s) if s.iter().any(|s| s.rp_id == crate::fido::RP_ID) => s,
             Ok(_) => return self.key_done(false, "No security key is set up for this vault."),
             Err(e) => return self.key_done(false, &e.to_string()),
         };

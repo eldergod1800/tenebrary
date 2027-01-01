@@ -157,7 +157,7 @@ has the reasons and the plans.
 password ──Argon2id──► KEK ──unwraps──► Vault Master Key (MK, 256-bit random)
 YubiKey #1 (FIDO2 hmac-secret, PIN + touch) ──► also wraps MK   (optional)
 YubiKey #2 (backup key) ──────────────────────► also wraps MK   (optional)
-recovery key (printed, 24 words) ─────────────► also wraps MK   (planned, issue #2)
+recovery key (on paper, 24 words) ────────────► also wraps MK   (optional)
 MK ──HKDF-SHA-256(info)──► records key, blob key, blob-name key, local-db key, header-mac key, …
 ```
 
@@ -188,10 +188,21 @@ YubiKeys work on every device.
 system libfido2). Non-discoverable ES256 credential, so nothing is stored on
 the key. At unlock a silent probe (up=false, no PIN) finds which plugged-in
 key holds a slot's credential before asking for PIN + touch. The 2-factor
-mode and a recovery key are not built yet. Debug builds can simulate a key
+mode is not built yet. Debug builds can simulate a key
 (`PIM_FAKE_FIDO=1`, PIN 123456) for the UI self-test; the self-test never
 touches real hardware, because every wrong PIN costs one of the key's
 8 retries.
+
+**Recovery key** (`pim_core::recovery`, 2027-01-01, desktop and Android): a
+`KeySlot` whose `rp_id` is `recovery`, so versions that don't know it keep it
+and offer it to no security key. It has its own HKDF label. The app shows the
+words once and asks for two of them and the password before the slot is saved.
+Unlocking with it always sets a new password in the same step, and that means a
+new MK. Like security keys, the recovery key isn't carried over: the vault doesn't
+hold the secret, and keeping it would let someone with the old MK into the new
+one. With a server, the change goes through the device's session; if that has
+ended, the user can set the password on this device alone, which stops syncing.
+The web version can't use it.
 
 **Password rules** (`pim_core::password`, identical on every platform):
 8–1024 characters (counted as characters, not bytes); Unicode NFC
@@ -404,8 +415,9 @@ Every section exports **separately** (and "export everything" bundles them all):
 Note on ".mdz": there is no settled standard under that name. TextBundle is the
 established "Markdown + images in one file" format, so it is what we use.
 
-Imports (planned): **Notesnook** (export zip), **Anchor** (export), **OpenTodo**
-(API), plus generic Markdown folders, TextBundle, Google Keep Takeout and ICS.
+Imports: **Google Keep** (Takeout), **Notesnook** (export zip), **Anchor** (export),
+**OpenTodo** (export), and generic Markdown, HTML and text files and TextBundles.
+Planned: ICS.
 
 ## 7. Apps
 
@@ -417,6 +429,10 @@ icon; KNotifications for reminders. Packages: Nix, .deb, .rpm, Arch, optional Fl
 ### Android
 Kotlin + Jetpack Compose (Material 3, dynamic color), core via **UniFFI**.
 Block-based editor; alarms for reminders and locked checks. No Google Play Services required.
+
+Sharing from other apps (`ShareActivity`): text, links, pictures and files become a
+memo or note. While the vault is locked, what was shared waits in memory; files stay
+with the app that shared them until it is saved.
 
 Planned: home-screen widgets, first quick add and today's to-dos
 ([issue #3](https://github.com/eldergod1800/tenebrary/issues/3)). A widget keeps only what it

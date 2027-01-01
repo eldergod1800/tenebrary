@@ -11,6 +11,9 @@
 //!   TextBundles (`*.textbundle/`) are read too, including pim's own Markdown
 //!   export.
 //! - **pim backup** (pim's own `.zip` backup): lossless restore.
+//! - **Google Keep** (takeout.google.com, the `.zip` or the unpacked folder):
+//!   one `.json` per note. Notes become **memos** with their color, pin,
+//!   archive state, labels (as tags), checklists, formatting and pictures.
 //! - **OpenTodo** (Settings → Data → "Download export (JSON)", or the ZIP
 //!   with files): projects become lists, tasks become **to-dos** with their
 //!   subtasks, dates, repeats, priorities, labels (as tags), reminders and
@@ -51,6 +54,7 @@ pub enum Kind {
     Markdown,
     Backup,
     OpenTodo,
+    Keep,
 }
 
 impl Kind {
@@ -61,6 +65,7 @@ impl Kind {
             "markdown" | "html" | "files" => Some(Kind::Markdown),
             "backup" | "pim" => Some(Kind::Backup),
             "opentodo" => Some(Kind::OpenTodo),
+            "keep" => Some(Kind::Keep),
             _ => None,
         }
     }
@@ -72,6 +77,7 @@ impl Kind {
             Kind::Markdown => "markdown",
             Kind::Backup => "pim-backup",
             Kind::OpenTodo => "opentodo",
+            Kind::Keep => "google-keep",
         }
     }
 }
@@ -109,6 +115,7 @@ pub fn import_with_password(vault: &mut Vault, kind: Kind, path: &Path, password
         Kind::Anchor => anchor(vault, &mut src),
         Kind::Notesnook | Kind::Markdown => files(vault, &mut src, kind),
         Kind::Backup => backup(vault, &mut src),
+        Kind::Keep => keep(vault, &mut src),
         Kind::OpenTodo => unreachable!("handled above"),
     }
 }
@@ -370,6 +377,190 @@ fn anchor(vault: &mut Vault, src: &mut Source) -> Result<Summary> {
             "{reminders} reminder{} not imported (reminders come with To-dos).",
             if reminders == 1 { " was" } else { "s were" }
         ));
+    }
+    Ok(sum)
+}
+
+// ───────────────────────────── Google Keep ─────────────────────────────
+
+/// A note as Google Takeout writes it. Everything may be missing; what makes
+/// it a Keep note is checked in [`keep`].
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+struct KeepNote {
+    title: String,
+    text_content: Option<String>,
+    text_content_html: Option<String>,
+    list_content: Option<Vec<KeepLine>>,
+    color: Option<String>,
+    is_pinned: bool,
+    is_archived: bool,
+    is_trashed: bool,
+    labels: Vec<KeepLabel>,
+    annotations: Vec<KeepLink>,
+    attachments: Vec<KeepFile>,
+    created_timestamp_usec: Option<u64>,
+    user_edited_timestamp_usec: Option<u64>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+struct KeepLine {
+    text: String,
+    is_checked: bool,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct KeepLabel {
+    name: String,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct KeepLink {
+    title: String,
+    url: String,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+struct KeepFile {
+    file_path: String,
+}
+
+fn keep_color(c: &str) -> Option<&'static str> {
+    Some(match c {
+        "RED" => "red",
+        "ORANGE" => "orange",
+        "YELLOW" => "yellow",
+        "GREEN" => "green",
+        "TEAL" => "teal",
+        "BLUE" => "blue",
+        "CERULEAN" => "darkblue",
+        "PURPLE" => "purple",
+        "PINK" => "pink",
+        "BROWN" => "brown",
+        "GRAY" => "gray",
+        _ => return None,
+    })
+}
+
+/// A note's text with its bold, italics and headings, if the export has them
+/// and they say the same as the plain text. Colors and fonts stay out.
+fn keep_formatted(html: &str, plain: &str) -> Option<Vec<Block>> {
+    let letters = |s: &str| s.chars().filter(|c| !c.is_whitespace()).collect::<String>();
+    if html.len() > crate::clip::MAX_HTML || html::depth(html) > crate::clip::MAX_DEPTH {
+        return None;
+    }
+    let mut doc = html::from_html(html, &HtmlOptions::default(), None);
+    for b in &mut doc.blocks {
+        let (Block::Paragraph { content } | Block::Heading { content, .. } | Block::Bullet { content, .. } | Block::Numbered { content, .. } | Block::Quote { content }) = b
+        else {
+            return None;
+        };
+        for s in content {
+            s.marks = Marks { bold: s.marks.bold, italic: s.marks.italic, underline: s.marks.underline && s.marks.link.is_none(), strike: s.marks.strike, link: s.marks.link.take().filter(|l| web_url(l)), ..Marks::default() };
+        }
+    }
+    (letters(&doc.plain_text()) == letters(plain)).then_some(doc.blocks)
+}
+
+fn web_url(u: &str) -> bool {
+    (u.starts_with("https://") || u.starts_with("http://")) && !u.contains(|c: char| c.is_whitespace() || c.is_control())
+}
+
+/// The export's file for an attachment. Keep writes `.jpeg` in the note and
+/// names the file `.jpg`, so the ending may differ.
+fn keep_file<'a>(files: &'a BTreeSet<String>, dir: &str, name: &str) -> Option<&'a str> {
+    if name.is_empty() {
+        return None;
+    }
+    let path = format!("{dir}{name}");
+    if let Some(f) = files.get(&path) {
+        return Some(f);
+    }
+    let stem = &path[..path.rfind('.').filter(|i| *i > dir.len())? + 1];
+    files.range(stem.to_string()..).take_while(|f| f.starts_with(stem)).find(|f| !f[stem.len()..].contains(['.', '/']) && !f.ends_with(".json") && !f.ends_with(".html")).map(String::as_str)
+}
+
+fn keep(vault: &mut Vault, src: &mut Source) -> Result<Summary> {
+    let files: BTreeSet<String> = src.list().into_iter().collect();
+    let mut notes: Vec<(String, KeepNote)> = Vec::new();
+    for path in files.iter().filter(|f| f.to_lowercase().ends_with(".json")) {
+        // Takeout can hold other products' files too.
+        let Some(v) = src.read(path).and_then(|d| serde_json::from_slice::<Value>(&d).ok()) else { continue };
+        if v.get("isTrashed").is_none() || v.get("userEditedTimestampUsec").is_none() {
+            continue;
+        }
+        if let Ok(n) = serde_json::from_value(v) {
+            notes.push((path.clone(), n));
+        }
+    }
+    if notes.is_empty() {
+        return Err(Error::BadFile("No Google Keep notes in there. At takeout.google.com choose Keep, and .zip as the file type.".to_string()));
+    }
+    // The time a note was made is the closest it has to an id: file names
+    // follow the title, which changes. Notes made in one go share it.
+    let mut made: HashMap<u64, usize> = HashMap::new();
+    for (_, n) in &notes {
+        *made.entry(n.created_timestamp_usec.unwrap_or(0)).or_default() += 1;
+    }
+    let mut sum = Summary::default();
+    for (path, n) in &notes {
+        if n.is_trashed {
+            sum.trashed += 1;
+            continue;
+        }
+        let (dir, file) = path.split_at(path.rfind('/').map_or(0, |i| i + 1));
+        let id = match n.created_timestamp_usec {
+            Some(t) if t > 0 && made[&t] == 1 => t.to_string(),
+            t => format!("{}/{file}", t.unwrap_or(0)),
+        };
+        if vault.imported_item(Kind::Keep.source(), &id)?.is_some() {
+            sum.skipped += 1;
+            continue;
+        }
+        let mut item = Item::new(Section::Memo, n.title.trim());
+        let text = n.text_content.as_deref().unwrap_or("").trim_end();
+        let blocks = &mut item.body.blocks;
+        if !text.is_empty() {
+            *blocks = n.text_content_html.as_deref().and_then(|h| keep_formatted(h, text)).unwrap_or_else(|| {
+                text.lines().map(|l| Block::Paragraph { content: vec![Span::plain(l)] }).collect()
+            });
+        }
+        for l in n.list_content.iter().flatten() {
+            blocks.push(Block::Check { indent: 0, checked: l.is_checked, content: vec![Span::plain(l.text.trim())] });
+        }
+        for l in n.annotations.iter().filter(|l| web_url(&l.url) && !text.contains(&l.url)) {
+            let name = if l.title.trim().is_empty() { l.url.as_str() } else { l.title.trim() };
+            blocks.push(Block::Paragraph { content: vec![Span { text: name.to_string(), marks: Marks { link: Some(l.url.clone()), ..Marks::default() } }] });
+        }
+        for a in &n.attachments {
+            let Some((name, bytes)) = keep_file(&files, dir, &a.file_path).and_then(|f| Some((f[dir.len()..].to_string(), src.read(f)?))) else {
+                sum.missing += 1;
+                continue;
+            };
+            let blob = vault.put_blob(&bytes)?;
+            sum.attachments += 1;
+            blocks.push(if matches!(sniff(&bytes).0, "png" | "jpg" | "gif" | "webp") {
+                Block::Image { blob, alt: name, width: None }
+            } else {
+                Block::File { blob, name }
+            });
+        }
+        if item.title.is_empty() && blocks.is_empty() {
+            continue; // an empty note, as Keep leaves behind
+        }
+        item.fields = Fields::Memo { color: n.color.as_deref().and_then(keep_color).map(str::to_string), pinned: n.is_pinned, archived: n.is_archived };
+        item.tags = n.labels.iter().map(|l| l.name.trim().to_string()).filter(|l| !l.is_empty()).collect();
+        let ms = |t: Option<u64>| t.filter(|t| *t > 0).map(|t| t / 1000);
+        set_times(&mut item, ms(n.created_timestamp_usec).or(ms(n.user_edited_timestamp_usec)), ms(n.user_edited_timestamp_usec));
+        if vault.put_imported(&mut item, Kind::Keep.source(), &id)? {
+            sum.imported += 1;
+        } else {
+            sum.skipped += 1;
+        }
     }
     Ok(sum)
 }
@@ -1603,6 +1794,79 @@ mod tests {
 
     fn text(i: &Inline) -> String {
         i.iter().map(|s| s.text.as_str()).collect()
+    }
+
+    #[test]
+    fn keep_takeout() {
+        let (dir, mut v) = vault("keep");
+        let note = |x: Value| {
+            let mut n = serde_json::json!({ "color": "DEFAULT", "isTrashed": false, "isPinned": false, "isArchived": false, "title": "",
+                "userEditedTimestampUsec": 1_700_000_500_000_000u64, "createdTimestampUsec": 1_700_000_000_000_000u64 });
+            n.as_object_mut().unwrap().extend(x.as_object().unwrap().clone());
+            n.to_string().into_bytes()
+        };
+        let trip = note(serde_json::json!({
+            "title": "Trip ", "color": "CERULEAN", "isPinned": true, "labels": [{ "name": "Travel" }, { "name": "2027" }],
+            "textContent": "Bring the tent\n\nsee https://example.com/a",
+            "textContentHtml": "<p dir=\"ltr\" style=\"line-height:1.38;\"><span style=\"font-size:7.2pt;color:#000000;font-weight:400;\">Bring the </span><span style=\"font-weight:700;color:#ff0000\">tent</span></p><br /><p dir=\"ltr\"><span>see https://example.com/a</span></p>",
+            "annotations": [{ "source": "WEBLINK", "title": "A", "url": "https://example.com/a" }, { "title": "Map", "url": "https://example.com/map" }, { "title": "bad", "url": "pim://memo/1" }],
+            "attachments": [{ "filePath": "photo.1.jpeg", "mimetype": "image/jpeg" }, { "filePath": "voice.3gp", "mimetype": "audio/3gp" }, { "filePath": "gone.png" }, { "filePath": "../../secret.txt" }]
+        }));
+        let list = note(serde_json::json!({ "title": "Groceries", "isArchived": true, "createdTimestampUsec": 1_600_000_000_000_000u64,
+            "listContent": [{ "text": "Milk", "isChecked": true }, { "text": "Eggs", "isChecked": false }] }));
+        let odd = note(serde_json::json!({ "textContent": "<b>not markup</b>", "textContentHtml": "<p>something else</p>", "createdTimestampUsec": 5_000_000u64 }));
+        let twin = |t: &str| note(serde_json::json!({ "title": t, "createdTimestampUsec": 9_000_000u64 }));
+        let old = br#"{"isTrashed":false,"title":"Old export","textContent":"x","userEditedTimestampUsec":1500000000000000}"#;
+        let files: Vec<(&str, Vec<u8>)> = vec![
+            ("Takeout/Keep/Trip.json", trip),
+            ("Takeout/Keep/Trip.html", b"<html></html>".to_vec()),
+            ("Takeout/Keep/photo.1.jpg", PNG.to_vec()),
+            ("Takeout/Keep/voice.3gp", b"sound".to_vec()),
+            ("Takeout/Keep/Groceries.json", list),
+            ("Takeout/Keep/odd.json", odd),
+            ("Takeout/Keep/one.json", twin("one")),
+            ("Takeout/Keep/two.json", twin("two")),
+            ("Takeout/Keep/old.json", old.to_vec()),
+            ("Takeout/Keep/trash.json", note(serde_json::json!({ "title": "gone", "isTrashed": true, "createdTimestampUsec": 7u64 }))),
+            ("Takeout/Keep/empty.json", note(serde_json::json!({ "createdTimestampUsec": 8u64 }))),
+            ("Takeout/Keep/Labels.txt", b"Travel".to_vec()),
+            ("Takeout/Other/settings.json", b"{\"a\":1}".to_vec()),
+            ("Takeout/Keep/broken.json", b"{".to_vec()),
+        ];
+        let zip = dir.join("takeout.zip");
+        make_zip(&zip, &files.iter().map(|(n, d)| (*n, d.as_slice())).collect::<Vec<_>>());
+        let s = import(&mut v, Kind::Keep, &zip).unwrap();
+        assert_eq!((s.imported, s.trashed, s.attachments, s.missing, s.skipped), (6, 1, 2, 2, 0));
+        let all = v.list(Section::Memo, true).unwrap();
+        let get = |t: &str| all.iter().find(|i| i.title == t).unwrap();
+        let t = get("Trip");
+        assert!(matches!(&t.fields, Fields::Memo { color: Some(c), pinned: true, archived: false } if c == "darkblue"));
+        assert_eq!(t.tags, ["Travel", "2027"]);
+        assert_eq!((t.created.millis, t.updated.millis), (1_700_000_000_000, 1_700_000_500_000));
+        let bold: Vec<&Span> = t.body.blocks.iter().filter_map(|b| match b { Block::Paragraph { content } => Some(content), _ => None }).flatten().filter(|s| s.marks.bold).collect();
+        assert!(bold.len() == 1 && bold[0].text == "tent" && bold[0].marks.color.is_none());
+        assert_eq!(t.body.link_targets(), ["https://example.com/map"]);
+        assert!(t.body.blocks.iter().any(|b| matches!(b, Block::Image { alt, .. } if alt == "photo.1.jpg")));
+        assert!(t.body.blocks.iter().any(|b| matches!(b, Block::File { name, .. } if name == "voice.3gp")));
+        let g = get("Groceries");
+        assert!(matches!(g.fields, Fields::Memo { archived: true, .. }));
+        assert!(matches!(&g.body.blocks[..], [Block::Check { checked: true, content, .. }, Block::Check { checked: false, .. }] if text(content) == "Milk"));
+        assert!(get("").body.plain_text().contains("<b>not markup</b>"));
+        assert_eq!(get("Old export").created.millis, 1_500_000_000_000);
+        // Again, and from the unpacked folder.
+        let s = import(&mut v, Kind::Keep, &zip).unwrap();
+        assert_eq!((s.imported, s.skipped), (0, 6));
+        for (n, d) in &files {
+            let p = dir.join("out").join(n);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, d).unwrap();
+        }
+        let s = import(&mut v, Kind::Keep, &dir.join("out")).unwrap();
+        assert_eq!((s.imported, s.skipped), (0, 6));
+        let other = dir.join("other.zip");
+        make_zip(&other, &[("a.json", b"{}")]);
+        assert!(import(&mut v, Kind::Keep, &other).unwrap_err().to_string().contains("takeout.google.com"));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     // Field names and value shapes as written by Anchor's export-manifest.util.js.

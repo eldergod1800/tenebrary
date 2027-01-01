@@ -338,3 +338,55 @@ fn an_older_servers_pictures_count_as_just_used() {
         assert_eq!(s.get_blob(1, "0123456789abcdef").unwrap().unwrap(), b"old");
     }
 }
+
+/// The password is forgotten: the recovery key and the session a device
+/// still has are enough to change it on the server as well.
+#[test]
+fn a_forgotten_password_through_the_server() {
+    use pim_app::{recovery, sync as app_sync, App};
+    let (url, store, _) = start_server();
+    let base = tmp("recover");
+    let new_pw = "a password to remember";
+    let mut a = App::new(base.join("a"), base.join("cache"));
+    a.set_vault(Vault::create_with_kdf(base.join("a"), PW, KdfParams::insecure_for_tests()).unwrap());
+    a.create_item("note", "kept").unwrap();
+    let round = |a: &App| app_sync::run(&mut a.background_handle().unwrap());
+    app_sync::setup(&mut a.background_handle().unwrap(), &base.join("a"), &url, "me", PW, &store.invite("me").unwrap()).unwrap();
+    let (vb, _) = app_sync::join(&base.join("b"), &url, "me", PW).unwrap();
+    let mut b = App::new(base.join("b"), base.join("cache"));
+    b.set_vault(vb);
+
+    // Made on A, it reaches B, and works there.
+    let words = recovery::new_words();
+    a.set_recovery_key(PW, &words).unwrap();
+    round(&a).unwrap();
+    round(&b).unwrap();
+    b.lock();
+    assert_eq!(b.recover(&words, new_pw, false).unwrap(), None);
+    b.create_item("note", "after").unwrap();
+    round(&b).unwrap();
+    assert!(app_sync::join(&base.join("c"), &url, "me", PW).is_err(), "the old password is done on the server");
+    let (c, _) = app_sync::join(&base.join("c"), &url, "me", new_pw).unwrap();
+    assert_eq!(c.list(Section::Note, false).unwrap().len(), 2);
+
+    // A is told, and goes on with the new password.
+    assert!(round(&a).unwrap_err().contains("Sign in with your vault password"));
+    let (out, s) = app_sync::sign_in(&mut a.background_handle().unwrap(), new_pw);
+    out.unwrap();
+    a.apply_switch(&s.unwrap()).unwrap();
+    round(&a).unwrap();
+    assert_eq!(a.notes_total(), 2);
+    assert!(a.recovery_info().contains("\"on\":false"), "the words went with the old password");
+
+    // Signed out by the server: nothing changes there or here, unless this
+    // device stops syncing.
+    a.set_recovery_key(new_pw, &words).unwrap();
+    a.lock();
+    store.revoke_sessions("me").unwrap();
+    assert!(a.recover(&words, "yet another one", false).unwrap().is_some());
+    assert!(!a.is_unlocked() && a.check_password(new_pw));
+    assert_eq!(a.recover(&words, "yet another one", true).unwrap(), None);
+    assert!(!a.sync_configured() && a.notes_total() == 2);
+    app_sync::join(&base.join("d"), &url, "me", new_pw).unwrap();
+    let _ = std::fs::remove_dir_all(base);
+}

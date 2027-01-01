@@ -31,7 +31,7 @@ Only the newest version gets fixes.
 - **The web version** gets its code from the server each time it's opened.
   Whoever controls that server could deliver a page that steals the password. The
   desktop and phone apps don't have this weakness. `PIM_WEB=off` leaves it out.
-- A forgotten password. Nobody can reset it.
+- A forgotten password, unless you made a recovery key. Nobody can reset it.
 
 How it works, with the known limits and a script to check it:
 [docs/ENCRYPTION.md](docs/ENCRYPTION.md).

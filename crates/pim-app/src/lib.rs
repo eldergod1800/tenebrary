@@ -22,7 +22,9 @@ mod blocks;
 pub mod clipper;
 mod dates;
 pub mod files;
+pub mod recovery;
 pub mod reminders;
+mod shared;
 pub mod sync;
 mod move_to;
 mod to_journal;
@@ -1457,7 +1459,7 @@ pub fn plural(n: usize, one: &str, many: &str) -> String {
 
 pub fn import_message(kind: import::Kind, s: &import::Summary) -> String {
     let (one, many) = match kind {
-        import::Kind::Anchor => ("memo", "memos"),
+        import::Kind::Anchor | import::Kind::Keep => ("memo", "memos"),
         import::Kind::Backup => ("item", "items"),
         import::Kind::OpenTodo => ("to-do", "to-dos"),
         _ => ("note", "notes"),

@@ -439,6 +439,14 @@ Kirigami.ApplicationWindow {
         most: root.listPane ? root.listPane.paneWidth.most : 0
     }
 
+    Connections {
+        target: backend
+        function onRecoveryFinished(ok, refused, message) {
+            if (ok) root.showPassiveNotification(qsTr("Your new password is set. The recovery key you used no longer works, so make a new one."), 15000,
+                                                 qsTr("Open Settings"), () => { root.showSection("settings"); Qt.callLater(() => root.pageStack.currentItem.showRecovery?.()) })
+        }
+    }
+
     // Section shortcuts
     Shortcut { sequence: "Ctrl+1"; enabled: backend.unlocked; onActivated: root.showSection("note") }
     Shortcut { sequence: "Ctrl+2"; enabled: backend.unlocked; onActivated: root.showSection("memo") }

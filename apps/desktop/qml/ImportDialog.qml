@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Import from Anchor, Notesnook, OpenTodo, Markdown/HTML files, or a pim backup.
+// Import from Anchor, Google Keep, Notesnook, OpenTodo, Markdown/HTML files, or a pim backup.
 import QtQuick
 import QtQuick.Layouts
 import QtQuick.Controls as Controls
@@ -21,6 +21,8 @@ Kirigami.Dialog {
     readonly property var kinds: [
         { key: "anchor", label: qsTr("Anchor"), folder: false,
           hint: qsTr("In Anchor: Settings → Import and export → Export → “Anchor backup (.zip)”. Notes become memos with their colors, pins, archive, tags and pictures.") },
+        { key: "keep", label: qsTr("Google Keep"), folder: true,
+          hint: qsTr("At takeout.google.com: “Deselect all”, tick Keep, and choose .zip as the file type. Download it and choose the .zip here. Notes and lists become memos with their colors, pins, archive, labels and pictures. Reminders aren't in Google's export.") },
         { key: "notesnook", label: qsTr("Notesnook"), folder: false,
           hint: qsTr("In Notesnook: Settings → Backup & export → “Export all notes”, format “Markdown + Frontmatter” (or HTML). Choose the .zip. Unlock locked notes first, or they're left out.") },
         { key: "opentodo", label: qsTr("OpenTodo"), folder: false,
@@ -158,7 +160,7 @@ Kirigami.Dialog {
     Dialogs.FolderDialog {
         id: folderDialog
         title: qsTr("Import a folder of notes")
-        currentFolder: StandardPaths.writableLocation(StandardPaths.DocumentsLocation)
+        currentFolder: StandardPaths.writableLocation(dlg.kind === "keep" ? StandardPaths.DownloadLocation : StandardPaths.DocumentsLocation)
         onAccepted: dlg.run(selectedFolder)
     }
 }

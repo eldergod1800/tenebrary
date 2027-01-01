@@ -46,15 +46,17 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import app.pim.mobile.Pim
 import app.pim.mobile.io
+import app.pim.mobile.obj
 import app.pim.mobile.reason
 import kotlinx.coroutines.launch
 
-private enum class Mode { Unlock, Join, Create }
+private enum class Mode { Unlock, Join, Create, Recover }
 
 @Composable
 fun UnlockScreen() {
     val exists = remember { Pim.core.vaultExists() }
     var mode by remember { mutableStateOf(if (exists) Mode.Unlock else Mode.Join) }
+    val hasRecovery = remember { exists && Pim.core.recoveryInfo().obj().optBoolean("on") }
     var server by remember { mutableStateOf("https://") }
     var account by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
@@ -122,6 +124,7 @@ fun UnlockScreen() {
                 Pim.notices.value = if (storage) Pim.core.joinFromStorage(server.trim(), account.trim(), storagePassword, password)
                 else Pim.core.joinFromServer(server.trim(), account.trim(), password)
             }
+            Mode.Recover -> {}
             Mode.Create -> if (password != confirm) error = "The passwords don't match." else run { Pim.core.createVault(password) }
         }
     }
@@ -138,10 +141,15 @@ fun UnlockScreen() {
                 when (mode) {
                     Mode.Unlock -> "Enter your vault password."
                     Mode.Join -> "Sign in to sync: your vault downloads to this phone, encrypted."
-                    Mode.Create -> "A new, empty vault on this phone. Nothing leaves the phone unless you set up sync. Have a backup? Create the vault first, then restore it in Settings."
+                    Mode.Create -> "A new, empty vault on this phone. Nothing leaves the phone unless you set up sync. Nobody can reset the password for you: once you're in, make a recovery key in Settings in case you forget it. Have a backup? Create the vault first, then restore it in Settings."
+                    Mode.Recover -> "Enter the 24 words of your recovery key, in order, and choose a new password."
                 },
                 style = MaterialTheme.typography.bodyMedium,
             )
+            if (mode == Mode.Recover) {
+                RecoverForm(activity) { mode = Mode.Unlock }
+                return@Column
+            }
             if (mode == Mode.Join) {
                 Choice("Sync through", syncWays[if (storage) 1 else 0], syncWays) { storage = it == 1 }
                 OutlinedTextField(
@@ -176,7 +184,7 @@ fun UnlockScreen() {
             if (error.isNotEmpty()) Text(error, color = MaterialTheme.colorScheme.error)
             Button(onClick = submit, enabled = !busy && password.isNotEmpty(), modifier = Modifier.fillMaxWidth()) {
                 if (busy) CircularProgressIndicator(Modifier.height(20.dp), strokeWidth = 2.dp)
-                else Text(when (mode) { Mode.Unlock -> "Unlock"; Mode.Join -> "Sign in"; Mode.Create -> "Create vault" })
+                else Text(when (mode) { Mode.Unlock -> "Unlock"; Mode.Join -> "Sign in"; Mode.Create -> "Create vault"; Mode.Recover -> "" })
             }
             if (mode == Mode.Unlock && fingerprint) {
                 OutlinedButton(onClick = { withFingerprint() }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
@@ -184,6 +192,9 @@ fun UnlockScreen() {
                     Spacer(Modifier.width(8.dp))
                     Text("Unlock with fingerprint")
                 }
+            }
+            if (mode == Mode.Unlock && hasRecovery) {
+                TextButton(onClick = { error = ""; password = ""; mode = Mode.Recover }, enabled = !busy) { Text("Forgot your password?") }
             }
             if (!exists) {
                 TextButton(onClick = { error = ""; mode = if (mode == Mode.Join) Mode.Create else Mode.Join }) {

@@ -33,6 +33,7 @@ Tenebrary's own, and that is the part that most needs a second look.
 ```
 password ── NFC ── Argon2id(vault salt) ──► key-encryption key ──► opens the master key
 security key ── hmac-secret ── HKDF ──────► slot key ────────────► opens the master key
+recovery key ── 24 words ── HKDF ─────────► slot key ────────────► opens the master key
 
 master key (256 random bits)
  └─ HKDF-SHA-256(salt "pim/v1/hkdf", info = purpose)
@@ -69,7 +70,7 @@ can't be passed off as another:
 | Message | Key | Associated data |
 |---|---|---|
 | Master key under the password | Argon2id output | `pim/v1/wrapped-master-key` |
-| Master key under a security key | slot key | `pim/v1/key-slot/<vault>/<slot>` |
+| Master key under a security key or the recovery key | slot key | `pim/v1/key-slot/<vault>/<slot>` |
 | Synced record | `sync/v1/records` | `pim/v1/sync-record/<vault>` |
 | Attachment | `blob` | `pim/v1/blob/<BLAKE3 of the content>` |
 | Earlier master keys | `previous-keys/v1` | `pim/v1/previous-keys/<vault>/<epoch>` |
@@ -85,11 +86,19 @@ it is decrypted.
   password stretching of its own. Attachments are separate sealed files.
 - **`vault.json`**, the header, is readable. It holds the vault id, the Argon2id
   settings, the wrapped master key and, for each security key, its name, credential
-  id and salt. A keyed hash protects it against changes by anyone without the master
+  id and salt. If there is a recovery key, it also holds the wrapped master key for that
+  and when it was made. A keyed hash protects it against changes by anyone without the master
   key.
 - **Security keys** (desktop): `hmac-secret` gives 32 bytes, and HKDF with
   `pim/v1/fido2-slot/<vault>/<slot>` makes the slot key from them. A security key is used
   *instead of* the password, not in addition to it. The password always works too.
+- **Recovery key** (optional): 32 random bytes, written as 24 words the way BIP 39 does
+  it: the standard English list, with 8 bits of checksum to catch a wrong word. The words
+  are those bytes; nothing is stretched, because 256 random bits can't be guessed. HKDF
+  with `pim/v1/recovery-slot/<vault>/<slot>` makes the slot key from them. The app shows
+  the words once and doesn't store them. Using them sets a new password, which makes a new
+  master key, so they work once. The code is in
+  [`recovery.rs`](../crates/pim-core/src/recovery.rs).
 - **Fingerprint** (Android): the vault password is stored encrypted with an AES-256-GCM
   key from the Android Keystore. Each use needs a strong biometric check, and a newly
   added fingerprint destroys the key.
@@ -109,14 +118,21 @@ After 20 wrong tries an account name gets one more every 30 seconds.
 
 **Changing the password** makes a new master key, and everything is encrypted and
 uploaded again. The earlier master keys are kept in the new header, sealed under the new
-one, so that other devices can tell it is the same vault.
+one, so that other devices can tell it is the same vault. Security keys and the recovery
+key stop working and have to be set up again.
+
+**A forgotten password.** The server knows only the sign-in key made from the password, so
+the recovery key can't sign in there. A device that is still signed in uses its session to
+replace the password on the server as well. Without such a device the words open the vault
+on the device itself, but not the account.
 
 **What the one running the server can see:**
 
 - the account name, and when and from which address devices connect
 - how many records, attachments and devices there are, and the exact size of each
   record and attachment: a sealed message is 41 bytes longer than its content
-- the header, with the **names you gave your security keys**
+- the header, with the **names you gave your security keys** and whether and when a
+  recovery key was made
 - roughly when the vault and each device were set up, because their ids (UUIDv7)
   contain the time
 
@@ -141,8 +157,8 @@ is meant for adding devices and sharing later. **Nothing uses it yet.**
 
 1. **The password is what stands between a copy of the data and its content.** Eight
    characters are allowed; a long random passphrase is much better.
-2. **Nothing recovers a forgotten password.** A recovery key is
-   [planned](https://github.com/eldergod1800/tenebrary/issues/2).
+2. **Without a recovery key, nothing recovers a forgotten password.** With one, whoever
+   finds the words and has a copy of the vault can read all of it, without the password.
 3. **No forward secrecy.** Whoever gets the master key can read everything sealed under it.
    The newest header also opens copies from before a password change.
 4. **The web version is code from the server.** Whoever controls the server can deliver a
@@ -154,8 +170,8 @@ is meant for adding devices and sharing later. **Nothing uses it yet.**
    the server the names are keyed hashes, which prevents that.
 7. **A new device can't tell an old copy from the newest one** if the server serves it
    one.
-8. **Removing a security key doesn't replace the master key.** If one was lost or stolen,
-   change the password too.
+8. **Removing a security key or the recovery key doesn't replace the master key.** If one
+   was lost or stolen, change the password too.
 9. **Memory.** Rust code wipes keys after use. Passwords also pass through text fields in
    Qt, Android and the browser, where that can't be guaranteed.
 10. **Exports can be unencrypted**, if you choose that. The rest of the protection ends there.

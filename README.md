@@ -23,12 +23,13 @@ the dark, with the lights on only for you.
 - **In the background** (desktop): reminders from the system tray, missed ones shown
   after you unlock, and a quick memo window (`tenebrary --quick-memo`).
 - **Files** attached to notes.
+- **Share from any Android app:** save a link, text, pictures or files as a memo or note.
 - **Web clipper** for the browser: save articles, selections and links as notes.
   [Install it](#web-clipper)
 - **Works offline.** Sync is optional: through [your own server](#your-own-sync-server-docker),
   WebDAV storage such as Nextcloud, or a shared folder.
 - **Your data stays yours:** export to Markdown (TextBundle), HTML or a complete
-  backup; import from Notesnook, Anchor, OpenTodo and Markdown, HTML or text files.
+  backup; import from Google Keep, Notesnook, Anchor, OpenTodo and Markdown, HTML or text files.
 
 ## Screenshots
 
@@ -97,8 +98,9 @@ The Linux packages are for 64-bit Intel and AMD computers and don't update
 themselves. To check a download, put it next to `SHA256SUMS` and run
 `sha256sum -c --ignore-missing SHA256SUMS`.
 
-There is no way to recover a forgotten password. Keep it somewhere safe, and make
-a backup now and then: on the desktop, Export → Tenebrary backup; on the phone,
+Nobody can reset a forgotten password for you. Keep it somewhere safe, and make a
+recovery key in Settings: 24 words on paper that open your vault and let you set a
+new password, on a computer or phone that already has the vault. Also make a backup now and then: on the desktop, Export → Tenebrary backup; on the phone,
 Settings → Backup. Either app can restore the other's backup.
 
 ## Web clipper

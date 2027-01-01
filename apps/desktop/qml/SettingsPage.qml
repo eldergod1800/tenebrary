@@ -15,6 +15,10 @@ Kirigami.ScrollablePage {
 
     property var keySlots: []
     function refreshKeys() { keySlots = JSON.parse(backend.keySlots()) }
+    property var recovery: ({ on: false })
+    function refreshRecovery() { recovery = JSON.parse(backend.recoveryInfo()) }
+    readonly property alias recoveryDialog: recoveryDialog
+    function showRecovery() { flickable.contentY = Math.max(0, recoverySection.mapToItem(flickable.contentItem, 0, 0).y - 40) }
     property var sync: ({ configured: false })
     function refreshSync() { sync = JSON.parse(backend.syncInfo()) }
     readonly property bool syncToStorage: syncWay.currentIndex === 1
@@ -24,8 +28,8 @@ Kirigami.ScrollablePage {
     property string clipCode: "" // shown once, right after it's made
     function refreshClipper() { clipper = JSON.parse(backend.clipperInfo()) }
     function newClipCode() { clipCode = backend.clipperNewCode(); refreshClipper() }
-    Component.onCompleted: { refreshKeys(); refreshSync(); refreshClipper() }
-    onVisibleChanged: if (visible) { refreshKeys(); refreshSync(); refreshClipper() } else clipCode = ""
+    Component.onCompleted: { refreshKeys(); refreshRecovery(); refreshSync(); refreshClipper() }
+    onVisibleChanged: if (visible) { refreshKeys(); refreshRecovery(); refreshSync(); refreshClipper() } else clipCode = ""
 
     function ago(ms) {
         if (!ms) return qsTr("never")
@@ -44,17 +48,22 @@ Kirigami.ScrollablePage {
             syncMsg.text = ok ? "" : message
             if (ok) { syncPw.text = ""; syncInvite.text = ""; reauthPw.text = "" }
         }
-        function onRevisionChanged() { page.refreshSync() }
+        function onRevisionChanged() { page.refreshSync(); page.refreshRecovery() }
         function onSyncBusyChanged() { if (!page.backend.syncBusy) page.refreshSync() }
     }
     property bool hadKeys: false
+    property bool hadRecovery: false
     Connections {
         target: page.backend
         function onPasswordFinished(ok, message) {
             msg.type = ok ? Kirigami.MessageType.Positive : Kirigami.MessageType.Error
-            msg.text = !ok ? message : page.hadKeys ? qsTr("Password changed. Now add your security key again above.") : qsTr("Password changed.")
+            msg.text = !ok ? message
+                     : page.hadKeys && page.hadRecovery ? qsTr("Password changed. Now add your security key again above, and make a new recovery key: the words you wrote down no longer work.")
+                     : page.hadRecovery ? qsTr("Password changed. Now make a new recovery key above: the words you wrote down no longer work.")
+                     : page.hadKeys ? qsTr("Password changed. Now add your security key again above.") : qsTr("Password changed.")
             if (ok) { cur.text = ""; next.text = ""; again.text = "" }
             page.refreshKeys()
+            page.refreshRecovery()
         }
     }
     Connections {
@@ -464,6 +473,36 @@ Kirigami.ScrollablePage {
             visible: text.length > 0
         }
 
+        Kirigami.Separator { id: recoverySection; Kirigami.FormData.isSection: true; Kirigami.FormData.label: qsTr("Recovery key") }
+        Controls.Label {
+            Layout.fillWidth: true
+            Layout.maximumWidth: Kirigami.Units.gridUnit * 30
+            wrapMode: Text.Wrap
+            text: qsTr("24 words on paper that open your vault if you forget your password. Without them, a forgotten password means everything is lost. They work on a computer or phone that already has your vault.")
+        }
+        Controls.Label {
+            Kirigami.FormData.label: qsTr("Recovery key:")
+            text: page.recovery.on ? qsTr("Made on %1").arg(new Date(page.recovery.created).toLocaleDateString(Qt.locale(), Locale.LongFormat)) : qsTr("None")
+        }
+        RowLayout {
+            Controls.Button {
+                icon.name: "password-generate"
+                text: page.recovery.on ? qsTr("Make a new one…") : qsTr("Make a recovery key…")
+                onClicked: { recoveryMsg.text = ""; recoveryDialog.replacing = page.recovery.on; recoveryDialog.open() }
+            }
+            Controls.Button {
+                visible: page.recovery.on
+                icon.name: "edit-delete-remove"
+                text: qsTr("Remove…")
+                onClicked: removeRecoveryDialog.open()
+            }
+        }
+        Kirigami.InlineMessage {
+            id: recoveryMsg
+            Layout.fillWidth: true
+            visible: text.length > 0
+        }
+
         Kirigami.Separator { Kirigami.FormData.isSection: true; Kirigami.FormData.label: qsTr("Export and import") }
         Controls.Button {
             Kirigami.FormData.label: qsTr("Whole vault:")
@@ -484,8 +523,8 @@ Kirigami.ScrollablePage {
             Layout.maximumWidth: Kirigami.Units.gridUnit * 28
             wrapMode: Text.WordWrap
             text: page.sync.configured
-                ? qsTr("Also changes the key your data is encrypted with, so an old password or a removed security key opens nothing new. Your other devices ask for the new password, and security keys have to be added again.")
-                : qsTr("Also changes the key your data is encrypted with, so an old password or a removed security key opens nothing new. Security keys have to be added again.")
+                ? qsTr("Also changes the key your data is encrypted with, so an old password or a removed security key opens nothing new. Your other devices ask for the new password, and security keys and the recovery key have to be set up again.")
+                : qsTr("Also changes the key your data is encrypted with, so an old password or a removed security key opens nothing new. Security keys and the recovery key have to be set up again.")
         }
         Kirigami.PasswordField { id: cur; Kirigami.FormData.label: qsTr("Current:") }
         Kirigami.PasswordField { id: next; Kirigami.FormData.label: qsTr("New:") }
@@ -500,6 +539,7 @@ Kirigami.ScrollablePage {
                     return
                 }
                 page.hadKeys = page.keySlots.length > 0
+                page.hadRecovery = page.recovery.on
                 msg.text = ""
                 if (!page.backend.changePassword(cur.text, next.text)) {
                     msg.type = Kirigami.MessageType.Error
@@ -511,6 +551,34 @@ Kirigami.ScrollablePage {
             id: msg
             Layout.fillWidth: true
             visible: text.length > 0
+        }
+    }
+
+    RecoveryDialog {
+        id: recoveryDialog
+        backend: page.backend
+        onMade: {
+            page.refreshRecovery()
+            recoveryMsg.type = Kirigami.MessageType.Positive
+            recoveryMsg.text = qsTr("Your recovery key works now. Keep the paper somewhere safe.")
+        }
+    }
+
+    Kirigami.PromptDialog {
+        id: removeRecoveryDialog
+        title: qsTr("Remove the recovery key?")
+        subtitle: qsTr("The words you wrote down will no longer open this vault. If someone else may have them, also change your password, so they can't open a copy of the vault either.")
+        standardButtons: Kirigami.Dialog.Cancel
+        customFooterActions: Kirigami.Action {
+            text: qsTr("Remove")
+            icon.name: "edit-delete-remove"
+            onTriggered: {
+                const ok = page.backend.removeRecoveryKey()
+                recoveryMsg.type = ok ? Kirigami.MessageType.Information : Kirigami.MessageType.Error
+                recoveryMsg.text = ok ? qsTr("Recovery key removed.") : page.backend.lastError
+                removeRecoveryDialog.close()
+                page.refreshRecovery()
+            }
         }
     }
 

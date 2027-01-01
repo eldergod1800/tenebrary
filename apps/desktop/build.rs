@@ -19,6 +19,7 @@ fn main() {
         "qml/SelfTest.qml",
         "qml/ExportDialog.qml",
         "qml/ImportDialog.qml",
+        "qml/RecoveryDialog.qml",
         "qml/TasksPage.qml",
         "qml/TaskRow.qml",
         "qml/DatePickerPopup.qml",

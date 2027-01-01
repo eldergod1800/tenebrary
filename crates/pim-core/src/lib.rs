@@ -17,6 +17,7 @@ pub mod links;
 pub mod markdown;
 pub mod model;
 pub mod password;
+pub mod recovery;
 pub mod rotate;
 pub mod store;
 pub mod sync;

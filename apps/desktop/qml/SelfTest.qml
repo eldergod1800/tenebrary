@@ -16,6 +16,13 @@ QtObject {
     property DevTools devtools: DevTools {}
     property int step: 0
     property int failures: 0
+    property int recPhase: 0
+    property string recWords: ""
+    property var recDone: null
+    property Connections recEnd: Connections {
+        target: t.backend
+        function onRecoveryFinished(ok, refused, message) { t.recDone = { ok: ok, refused: refused, message: message } }
+    }
     property string noteId: ""
     property string longNote: ""
 
@@ -451,6 +458,83 @@ QtObject {
                 break
             }
             case 17: {
+                // recovery key: made in Settings, used on the unlock screen
+                if (t.recPhase === 0) {
+                    t.app.showSection("settings")
+                    t.check(!JSON.parse(t.backend.recoveryInfo()).on, "no recovery key at first")
+                    t.page().recoveryDialog.open()
+                    t.recPhase++; t.step--; break
+                }
+                if (t.recPhase === 1) {
+                    const d = t.page().recoveryDialog
+                    t.recWords = d.words
+                    t.check(d.list.length === 24 && !JSON.parse(t.backend.recoveryInfo()).on, "24 words shown, not in use yet")
+                    t.shot("08-recovery-words")
+                    d.next()
+                    d.fields[0].text = d.list[d.ask[0]]
+                    d.fields[1].text = "nonsense"
+                    d.fields[2].text = "new password 2"
+                    d.next()
+                    t.check(d.visible && d.error.indexOf("Word " + (d.ask[1] + 1)) === 0, "a wrong word is noticed: " + d.error)
+                    d.fields[1].text = " " + d.list[d.ask[1]].toUpperCase()
+                    d.fields[2].text = "not it"
+                    d.next()
+                    t.check(d.visible && d.error === "Wrong password.", "needs the password: " + d.error)
+                    d.fields[2].text = "new password 2"
+                    t.recPhase++; t.step--; break
+                }
+                if (t.recPhase === 2) {
+                    const d = t.page().recoveryDialog
+                    t.shot("08-recovery-check")
+                    d.next()
+                    t.check(JSON.parse(t.backend.recoveryInfo()).on && t.page().recovery.on && d.words === "", "recovery key on, words gone")
+                    t.page().showRecovery()
+                    t.recPhase++; t.step--; break
+                }
+                if (t.recPhase === 3) {
+                    if (++t.waits < 3) { t.step--; break } // the dialog fades out
+                    t.waits = 0
+                    t.shot("08-recovery-settings")
+                    t.check(JSON.parse(t.backend.keySlots()).length === 0, "it isn't listed as a security key")
+                    t.backend.lock()
+                    t.recPhase++; t.step--; break
+                }
+                if (t.recPhase === 4) {
+                    const p = t.page()
+                    t.check(p.hasRecovery && !p.useKey && !p.recovering, "unlock screen knows of the recovery key")
+                    p.recovering = true
+                    const f = p.recoveryFields.fields
+                    f[0].text = t.recWords.split(" ").reverse().join(" ")
+                    f[1].text = "new password 3"
+                    f[2].text = "new password"
+                    p.submitRecovery(false)
+                    t.check(p.backend.lastError === "The passwords don't match.", "new password typed twice")
+                    f[2].text = "new password 3"
+                    t.recDone = null
+                    p.submitRecovery(false)
+                    t.recPhase++; t.step--; break
+                }
+                if (t.recPhase === 5) {
+                    if (t.recDone === null && ++t.waits < 40) { t.step--; break }
+                    t.waits = 0
+                    t.check(t.recDone && !t.recDone.ok && !t.backend.unlocked && t.cardFits(), "misplaced words refused: " + t.backend.lastError)
+                    t.shot("08-recovery-unlock")
+                    const p = t.page()
+                    p.recoveryFields.fields[0].text = t.recWords
+                    t.recDone = null
+                    p.submitRecovery(false)
+                    t.recPhase++; t.step--; break
+                }
+                if (t.recPhase === 6) {
+                    if (t.recDone === null && ++t.waits < 40) { t.step--; break }
+                    t.waits = 0
+                    t.check(t.recDone && t.recDone.ok && t.backend.unlocked, "recovery key unlocks: " + JSON.stringify(t.recDone))
+                    t.check(!JSON.parse(t.backend.recoveryInfo()).on, "and is used up")
+                    t.backend.lock()
+                    t.check(!t.backend.unlock("new password 2") && t.backend.unlock("new password 3"), "the new password counts")
+                    t.check(t.backend.changePassword("new password 3", "new password 2"), "back to the old one")
+                    t.recPhase++
+                }
                 const md = t.backend.exportTo("note", "markdown", t.outDir + "/export-notes", "")
                 t.check(md.indexOf("Exported 1 note") === 0 && md.indexOf("export-notes.zip") > 0, "markdown export: " + md)
                 const html = t.backend.exportTo("memo", "html", t.outDir + "/export-memos.html", "")
@@ -496,6 +580,8 @@ QtObject {
                 break
             }
             case 21:
+                if (++t.waits < 3) { t.step--; break } // the dialog fades in
+                t.waits = 0
                 t.shot("10-import-dialog")
                 break
             // --- security key (simulated: PIM_FAKE_FIDO=1, PIN 123456) ---
