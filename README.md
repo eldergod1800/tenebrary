@@ -56,6 +56,7 @@ On Android:
   supports.
 - It has **not** had an independent security audit. Limits and how to report a
   problem: [SECURITY.md](SECURITY.md).
+- For people who know cryptography: [every key and format, spelled out](docs/ENCRYPTION.md).
 
 ## Status
 
@@ -197,6 +198,7 @@ For the phone app see [apps/android](apps/android/README.md), for the server
 - [The name](docs/NAME.md): what it means and how to say it.
 - [Running a sync server](docs/SERVER.md)
 - [Security](SECURITY.md) and [contributing](CONTRIBUTING.md)
+- [Encryption](docs/ENCRYPTION.md): every key and format, the known limits, and how to check it.
 - [Design](docs/DESIGN.md): architecture, data model, cryptography, sync, export, roadmap.
 
 ## License

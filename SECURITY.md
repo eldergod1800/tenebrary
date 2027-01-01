@@ -20,8 +20,8 @@ Only the newest version gets fixes.
 
 - **The sync server, the storage provider, or someone with a copy of their
   data** can't read notes, titles, tags or file names, and can't change them
-  unnoticed. They do see the account name, when devices sync, and the number and
-  sizes of items. They can withhold data or serve an old copy.
+  unnoticed. They do see the account name, when devices sync, the number and
+  sizes of items, and the names given to security keys. They can withhold data or serve an old copy.
 - **Someone with your locked device** gets an encrypted vault. How long it holds
   depends on your password.
 
@@ -33,4 +33,5 @@ Only the newest version gets fixes.
   desktop and phone apps don't have this weakness. `PIM_WEB=off` leaves it out.
 - A forgotten password. Nobody can reset it.
 
-How it works: [docs/DESIGN.md](docs/DESIGN.md), section 4.
+How it works, with the known limits and a script to check it:
+[docs/ENCRYPTION.md](docs/ENCRYPTION.md).

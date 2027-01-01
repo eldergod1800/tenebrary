@@ -18,7 +18,7 @@ function openDemo(section) {
     }
     light.disabled = true
     light.textContent = "Turning on the light…"
-    state.textContent = "Getting the app, about 2 MB, and making an encrypted vault"
+    state.textContent = "Getting the app, about 2 MB"
     frame = document.createElement("iframe")
     frame.title = "Tenebrary demo"
     frame.src = "demo/" + (section ? "#" + section : "")

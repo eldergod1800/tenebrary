@@ -65,7 +65,7 @@
             targets = [ "wasm32-unknown-unknown" ];
           };
         in pkgs.mkShell {
-          packages = with pkgs; [ rust wasm-bindgen-cli_0_2_130 binaryen pkg-config openssl perl ];
+          packages = with pkgs; [ rust wasm-bindgen-cli_0_2_130 binaryen cmark-gfm pkg-config openssl perl ];
           # SQLite is C: the wrapped compiler adds flags for this machine.
           CC_wasm32_unknown_unknown = "${pkgs.llvmPackages.clang-unwrapped}/bin/clang";
           AR_wasm32_unknown_unknown = "${pkgs.llvmPackages.bintools-unwrapped}/bin/llvm-ar";

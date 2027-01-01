@@ -148,14 +148,17 @@ same image used twice is stored once.
 
 ## 4. Security and cryptography
 
+What the code does today, in detail: [ENCRYPTION.md](ENCRYPTION.md). This section also
+has the reasons and the plans.
+
 ### 4.1 Keys
 
 ```
 password ──Argon2id──► KEK ──unwraps──► Vault Master Key (MK, 256-bit random)
 YubiKey #1 (FIDO2 hmac-secret, PIN + touch) ──► also wraps MK   (optional)
 YubiKey #2 (backup key) ──────────────────────► also wraps MK   (optional)
-recovery key (printed, 24 words) ─────────────► also wraps MK
-MK ──HKDF-SHA-256(info)──► item key, blob key, index key, local-db key, auth key
+recovery key (printed, 24 words) ─────────────► also wraps MK   (planned)
+MK ──HKDF-SHA-256(info)──► records key, blob key, blob-name key, local-db key, header-mac key, …
 ```
 
 **Key slots.** The vault header holds the MK wrapped once per unlock method,
@@ -219,8 +222,8 @@ field ever truncates silently (Qt's default is 32,767).
   - adding a new device (an existing device wraps MK to the new device's hybrid key),
   - sharing items with other users (future).
 - Signatures (future multi-user sharing): hybrid Ed25519 + ML-DSA-65 (FIPS 204).
-- Transport: TLS 1.3 with the X25519MLKEM768 hybrid group (rustls default),
-  on top of, not instead of, the E2EE.
+- Transport: TLS 1.3, offering the X25519MLKEM768 hybrid group first (rustls with
+  AWS-LC); used if the server supports it. It comes on top of, not instead of, the E2EE.
 
 ### 4.3 At rest on device
 

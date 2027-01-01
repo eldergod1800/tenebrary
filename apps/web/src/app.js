@@ -643,7 +643,7 @@ async function settings() {
 // ── begin ──
 
 async function startDemo() {
-    gate(h("h1", {}, "Tenebrary"), h("p", { class: "lead", role: "status" }, "Making an encrypted vault in this tab…"))
+    gate(h("h1", {}, "Tenebrary"), h("p", { class: "lead", role: "status" }, "Getting the sample library ready…"))
     start()
     try {
         await call("set_display", keep.get("clock24") === "1", 0)
