@@ -51,6 +51,16 @@ with sync_playwright() as p:
         for n, least in (("memo", 7), ("task", 4), ("habit", 4), ("journal", 5), ("date", 4)):
             go(n); k = g.locator("article").count()
             check(f"{n}: sample items", k >= least, k); g.screenshot(path=f"{OUT}/demo-{n}.png")
+        for scheme in ("light", "dark"):
+            g.emulate_media(color_scheme=scheme); go("memo")
+            g.get_by_label("Quick memo").fill("test " + scheme); g.get_by_role("button", name="Save", exact=True).click(); g.wait_for_timeout(400)
+            m = g.locator("article", has_text="test " + scheme); m.click(); g.wait_for_timeout(300)
+            look = lambda: m.evaluate("e => getComputedStyle(e).backgroundColor")
+            plain = look(); seen = {plain}
+            for color in ("red", "green", "blue"):
+                g.get_by_label("Color").last.select_option(color); g.wait_for_timeout(400); seen.add(look())
+            check(f"{scheme}: an open memo takes each color", len(seen) == 4, seen); g.screenshot(path=f"{OUT}/memo-color-{scheme}.png")
+            g.get_by_title("Close", exact=True).click(); g.wait_for_timeout(300); check(f"{scheme}: and keeps it when closed", look() in seen - {plain}, look())
         go("task"); add = g.get_by_placeholder("Add a to-do"); add.fill("Buy oats tomorrow 9am !high"); add.press("Enter"); g.wait_for_timeout(400)
         g.get_by_label("List", exact=True).select_option("view:all"); g.wait_for_timeout(300)
         check("a typed to-do is understood", g.locator("article", has_text="Buy oats").filter(has_text="Tomorrow").count() == 1, g.locator("article", has_text="Buy oats").all_inner_texts())
