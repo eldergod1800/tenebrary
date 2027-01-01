@@ -157,7 +157,7 @@ has the reasons and the plans.
 password ──Argon2id──► KEK ──unwraps──► Vault Master Key (MK, 256-bit random)
 YubiKey #1 (FIDO2 hmac-secret, PIN + touch) ──► also wraps MK   (optional)
 YubiKey #2 (backup key) ──────────────────────► also wraps MK   (optional)
-recovery key (printed, 24 words) ─────────────► also wraps MK   (planned)
+recovery key (printed, 24 words) ─────────────► also wraps MK   (planned, issue #2)
 MK ──HKDF-SHA-256(info)──► records key, blob key, blob-name key, local-db key, header-mac key, …
 ```
 
@@ -416,8 +416,11 @@ icon; KNotifications for reminders. Packages: Nix, .deb, .rpm, Arch, optional Fl
 
 ### Android
 Kotlin + Jetpack Compose (Material 3, dynamic color), core via **UniFFI**.
-Block-based editor; home-screen widgets (memos, today's tasks, habits);
-Alarms for reminders and locked checks; share-to-pim. No Google Play Services required.
+Block-based editor; alarms for reminders and locked checks. No Google Play Services required.
+
+Planned: home-screen widgets, first quick add and today's to-dos
+([issue #3](https://github.com/eldergod1800/tenebrary/issues/3)). A widget keeps only what it
+shows, under its own key; the vault stays locked.
 
 ### Web
 `apps/web`, served by pim-server at its own address (`PIM_WEB`: the folder, or
