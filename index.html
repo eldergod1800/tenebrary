@@ -3,57 +3,136 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Tenebrary: how to say it, and what it is</title>
-<meta name="description" content="Private, local-first notes, memos, to-dos, habits, journal and important dates. End-to-end encrypted, for Linux and Android.">
+<title>Tenebrary: private notes, to-dos, habits and journal</title>
+<meta name="description" content="Notes, memos, to-dos, habits, journal and important dates in one private app for Linux and Android. Encrypted on your own device. Free and open source.">
+<meta property="og:title" content="Tenebrary">
+<meta property="og:description" content="A library in the dark, with the lights on only for you. Private notes, to-dos, habits and journal for Linux and Android.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://eldergod1800.github.io/tenebrary/">
+<meta property="og:image" content="https://eldergod1800.github.io/tenebrary/img/share.png">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#1c1938">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
-<style>
-:root{color-scheme:dark}
-*{box-sizing:border-box}
-body{margin:0;background:#17181c;color:#d5d6de;font:1.0625rem/1.6 Inter,system-ui,sans-serif}
-main{max-width:42rem;margin:0 auto;padding:clamp(2.5rem,8vw,5rem) 1.25rem 3rem}
-.icon{width:88px;height:88px;display:block}
-h1{font-size:clamp(2.4rem,9vw,3.6rem);line-height:1.1;margin:1rem 0 .25rem;color:#fff;letter-spacing:-.02em}
-h2{font-size:1.3rem;color:#fff;margin:2.75rem 0 .5rem}
-.say{font-size:1.2rem;color:#b7adff;margin:0 0 1.5rem}
-a{color:#b7adff;text-underline-offset:.2em}
-button,.main{display:inline-flex;align-items:center;gap:.65rem;min-height:3rem;padding:.6rem 1.4rem;border-radius:.75rem;font-family:inherit;font-size:1.0625rem;font-weight:600;line-height:1.2;cursor:pointer;text-decoration:none}
-button{background:#9b87f5;color:#14141b;border:0}
-button:hover{background:#b0a0fa}
-.main{border:1px solid #4a4570;color:#e6e2ff}
-.main:hover{background:#24213a}
-:focus-visible{outline:3px solid #fff3d6;outline-offset:3px}
-button svg{width:1.1rem;height:1.1rem;fill:currentColor}
-.row{display:flex;flex-wrap:wrap;gap:.75rem;align-items:center}
-.small{font-size:.9rem;color:#a3a5b3}
-img.shot{width:100%;height:auto;border-radius:.75rem;border:1px solid #2c2d36;display:block;margin-top:1rem}
-footer{margin-top:3rem;padding-top:1.25rem;border-top:1px solid #2c2d36}
-</style>
+<link rel="preload" href="fonts/literata.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+<script src="site.js" defer></script>
 </head>
 <body>
-<main>
-<img class="icon" src="icon.svg" alt="A crescent moon over an open book">
-<h1>Tenebrary</h1>
-<p class="say">TEN-uh-brair-ee. It rhymes with <em>library</em>.</p>
-<audio id="a" src="pronunciation.mp3" preload="metadata" controls></audio>
-<div class="row"><button id="b" type="button" hidden><svg viewBox="0 0 16 16" aria-hidden="true"><path id="p" d="M3 1.5v13l11-6.5z"/></svg><span id="t">Hear it</span></button>
-<span class="small">11 seconds: the word, its syllables, then a sentence.</span></div>
+<a class="skip" href="#sections">Skip to the content</a>
+<header class="top">
+  <a class="name" href="#top"><img src="icon.svg" alt="" width="36" height="36">Tenebrary</a>
+  <nav aria-label="Main">
+    <a href="#demo">Demo</a>
+    <a href="#privacy">Privacy</a>
+    <a href="encryption.html">Encryption</a>
+    <a href="#download">Download</a>
+    <a href="https://github.com/eldergod1800/tenebrary">GitHub</a>
+  </nav>
+</header>
 
-<h2>A library in the dark</h2>
-<p>The name joins <em>tenebrae</em>, Latin for “darkness”, and <em>library</em>. Everything you write is on its shelves, and the lights are on only for you.</p>
+<main id="top">
+<section class="hero">
+  <h1>A library in the dark, with the lights on only for you</h1>
+  <div class="intro">
+    <p>Tenebrary keeps your notes, memos, to-dos, habits, journal and important dates together in one private app. It encrypts them on your own device, before anything is synced.</p>
+    <p class="actions"><a class="button light" href="#download">Download for Linux or Android</a></p>
+    <p class="quiet">Free and open source. No account needed.</p>
+  </div>
+</section>
 
-<h2>What it is</h2>
-<p>A private app for your notes, memos, to-dos, habits, journal and important dates, on Linux and Android. It works offline, and it encrypts everything on your own device before anything is synced.</p>
-<p class="row"><a class="main" href="https://github.com/eldergod1800/tenebrary#download">Download</a> <a class="main" href="https://github.com/eldergod1800/tenebrary">See the project on GitHub</a></p>
-<img class="shot" src="notes.png" width="1280" height="800" alt="The notes section: a camping trip with a picture, a checklist and a table">
+<section class="demo" id="demo" aria-label="Demo">
+  <div class="stage" id="stage">
+    <img class="poster" src="img/demo.webp" width="1280" height="760" alt="The demo: a list of notes, with one about a weekend at a lake open beside it">
+    <div class="dark" aria-hidden="true"></div>
+    <div class="ask">
+      <button class="button moon" id="light" type="button">Turn on the light and try it</button>
+      <p id="state" role="status">The real app with made-up notes, running only in this tab</p>
+    </div>
+    <noscript><p class="ask">The demo needs JavaScript.</p></noscript>
+  </div>
+  <p class="under">Write, tick things off, break things. Nothing you type is sent anywhere, and it's gone when you close the page. <a href="demo/">Open the demo in its own page</a></p>
+</section>
 
-<footer class="small">The recording was made with <a href="https://github.com/OHF-Voice/piper1-gpl">Piper</a> and its “Amy” voice, whose training recordings come from <a href="https://github.com/MycroftAI/mimic3-voices">Mycroft's mimic3-voices</a>. It is shared under <a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a>.</footer>
+<section class="sections" id="sections">
+  <h2>Six sections, one library</h2>
+  <p class="lead">Each section works the way its contents need, and anything can link to anything else: a note to its to-do, a journal entry to the trip it's about.</p>
+  <div class="shelf">
+    <div class="book open" style="--spine:#5a49cf">
+      <h3><button type="button" aria-expanded="true" aria-controls="b1">Notes</button></h3>
+      <div class="page" id="b1"><p>Folders, tabs, tables, pictures, checklists and attached files. Save articles from your browser with the web clipper.</p><a data-section="note" href="demo/#note">Try notes in the demo</a><img src="img/notes.webp" width="1280" height="800" alt="A note about a camping trip, with a picture, a checklist and a table"></div>
+    </div>
+    <div class="book" style="--spine:#8a6400">
+      <h3><button type="button" aria-expanded="false" aria-controls="b2">Memos</button></h3>
+      <div class="page" id="b2"><p>A board of colored cards for the things you'd put on a sticky note. Pin the ones that matter this week.</p><a data-section="memo" href="demo/#memo">Try memos in the demo</a><img loading="lazy" src="img/memos.webp" width="1280" height="800" alt="Memos as a board of colored cards"></div>
+    </div>
+    <div class="book" style="--spine:#1f6659">
+      <h3><button type="button" aria-expanded="false" aria-controls="b3">To-dos</button></h3>
+      <div class="page" id="b3"><p>Type “Pay rent tomorrow 5pm !high every month” and it's filed. Lists, subtasks, repeats, reminders and a month calendar.</p><a data-section="task" href="demo/#task">Try to-dos in the demo</a><img loading="lazy" src="img/tasks.webp" width="1280" height="800" alt="To-dos with subtasks, priorities and a calendar"></div>
+    </div>
+    <div class="book" style="--spine:#a3432f">
+      <h3><button type="button" aria-expanded="false" aria-controls="b4">Habits</button></h3>
+      <div class="page" id="b4"><p>Count glasses of water, minutes of reading or simply yes and no, on the days you choose. Streaks and history included.</p><a data-section="habit" href="demo/#habit">Try habits in the demo</a><img loading="lazy" src="img/habits.webp" width="1280" height="800" alt="Habits with streaks and a history"></div>
+    </div>
+    <div class="book" style="--spine:#23558f">
+      <h3><button type="button" aria-expanded="false" aria-controls="b5">Journal</button></h3>
+      <div class="page" id="b5"><p>A timeline of your days, with mood, place and weather, and a look back at what you wrote on this day in other years.</p><a data-section="journal" href="demo/#journal">Try the journal in the demo</a><img loading="lazy" src="img/journal.webp" width="1280" height="800" alt="Journal entries with moods, places and weather"></div>
+    </div>
+    <div class="book" style="--spine:#8b3a7c">
+      <h3><button type="button" aria-expanded="false" aria-controls="b6">Dates</button></h3>
+      <div class="page" id="b6"><p>Birthdays, anniversaries and anything worth counting down to, with the age or the years and a reminder ahead of time.</p><a data-section="date" href="demo/#date">Try dates in the demo</a><img loading="lazy" src="img/dates.webp" width="1280" height="800" alt="Birthdays and anniversaries with the days left"></div>
+    </div>
+  </div>
+</section>
+
+<section class="privacy" id="privacy">
+  <h2>You see a journal. A server sees this.</h2>
+  <div class="two">
+    <figure class="lit"><blockquote><p>Up before the sun. Mist on the water and not a sound except the loons.</p><p>Coffee tastes better out here. We took the ridge trail and could see three valleys from the top.</p></blockquote><figcaption>On your device, unlocked</figcaption></figure>
+    <figure class="unlit"><pre aria-label="Encrypted bytes">01 32 b7 60 df 4e c3 25 93 60 24 89 21 a1 15 c8 2f 57 04 f1 03 fa 67 64 85 08 2d ef 50 36 ff 68 17 2d 9c 58 af 84 49 17 ef ae 4a c9 9f 28 85 67 e7 28 4b 30 30 24 49 ea ef d3 a5 ee 83 d8 d4 07 f2 4b 97 26 2e 57 1e 61 ff e0 8d f8 c0 11 6b 6e cc 7c d8 ec e7 7b 7d fc e5 16 66 02 4d c5 05 4d da ad 8f b9 86 5e e4 96 81 c7 03 78 e6 08 06 90 4a 3b f1 08 eb 47 6f 9a 59 44 1c 10 d9 a3 …</pre><figcaption>The same entry on a sync server</figcaption></figure>
+  </div>
+  <p class="lead">Those are the first bytes of that entry, encrypted by the app. In the demo, open anything and choose “What a server sees” to do it with your own words.</p>
+  <div class="facts">
+    <div><h3>It works without a server</h3><p>Everything lives on your device and works offline. Sync is optional: use your own server, WebDAV storage such as Nextcloud, or a shared folder.</p></div>
+    <div><h3>Your password stays with you</h3><p>It never leaves your device, and nobody can reset it. You can also unlock with a security key on the desktop or your fingerprint on Android.</p></div>
+    <div><h3>You can leave any time</h3><p>Export to Markdown, HTML or a full backup. Import from Notesnook, Anchor, OpenTodo, Markdown, HTML and text files.</p></div>
+  </div>
+  <p class="spelled"><a class="button light" href="encryption.html">See every key and algorithm</a></p>
+  <div class="honest"><h3>Before you trust it with everything</h3><p>Tenebrary is young. Its code is written with Claude, an AI model, and no independent expert has audited the code or its encryption. Its author uses it every day, and automated tests run before each release. Keep backups, and if you know Rust or cryptography, <a href="encryption.html">start with how the encryption works</a>.</p></div>
+</section>
+
+<section class="download" id="download">
+  <div class="get">
+    <h2>Download Tenebrary</h2>
+    <p class="lead">Every file is on the newest release page. Pick the one for your system.</p>
+    <p><a class="button violet" href="https://github.com/eldergod1800/tenebrary/releases/latest">Go to the newest release</a></p>
+    <table>
+      <thead><tr><th scope="col">Your system</th><th scope="col">The file to pick</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">Android 10 or later</th><td>.apk</td></tr>
+        <tr><th scope="row">Debian 13, Ubuntu 26.04 or newer</th><td>.deb</td></tr>
+        <tr><th scope="row">Fedora 44 or newer, openSUSE Tumbleweed</th><td>.rpm</td></tr>
+        <tr><th scope="row">Arch Linux</th><td>.pkg.tar.zst</td></tr>
+        <tr><th scope="row">Any Linux with Flatpak</th><td>.flatpak</td></tr>
+        <tr><th scope="row">Most other newer Linux systems</th><td>.AppImage</td></tr>
+      </tbody>
+    </table>
+    <p>The Linux packages are for 64-bit Intel and AMD computers. An iPhone app is planned. There is no Windows or Mac app; the web version that comes with <a href="https://github.com/eldergod1800/tenebrary/blob/main/docs/SERVER.md">your own sync server</a> works in a browser there. <a href="https://github.com/eldergod1800/tenebrary#download">Installation steps</a></p>
+  </div>
+  <div class="phones"><img loading="lazy" src="img/phone-todos.webp" width="540" height="1200" alt="To-dos on an Android phone"><img loading="lazy" src="img/phone-journal.webp" width="540" height="1200" alt="The journal on an Android phone"></div>
+</section>
 </main>
-<script>
-const a=document.getElementById("a"),b=document.getElementById("b"),t=document.getElementById("t"),p=document.getElementById("p")
-a.controls=false;b.hidden=false
-const show=()=>{const on=!a.paused&&!a.ended;t.textContent=on?"Stop":"Hear it";p.setAttribute("d",on?"M3 3h10v10H3z":"M3 1.5v13l11-6.5z")}
-b.onclick=()=>{if(a.paused){a.currentTime=0;a.play().catch(()=>{a.controls=true})}else a.pause()}
-for(const e of["play","pause","ended"])a.addEventListener(e,show)
-</script>
+
+<footer>
+  <div class="say" id="say">
+    <h2>Say TEN-uh-brair-ee</h2>
+    <p>It rhymes with “library”. The first half is <i lang="la">tenebrae</i>, Latin for darkness.</p>
+    <a class="button light" id="hear" role="button" href="pronunciation.mp3">Hear it</a>
+  </div>
+  <div class="small">
+    <p><a href="https://github.com/eldergod1800/tenebrary">Source code</a> <a href="https://github.com/eldergod1800/tenebrary/issues">Report a problem</a> <a href="https://github.com/eldergod1800/tenebrary/blob/main/SECURITY.md">Security</a> <a href="encryption.html">Encryption</a> <a href="https://github.com/eldergod1800/tenebrary/blob/main/docs/SERVER.md">Run a sync server</a></p>
+    <p>Tenebrary is free software under the GPL, version 3 or later. This page sets no cookies and has no trackers; GitHub hosts it and can see your visit.</p>
+    <p>The recording was made with <a href="https://github.com/OHF-Voice/piper1-gpl">Piper</a> and its “Amy” voice, from <a href="https://github.com/MycroftAI/mimic3-voices">Mycroft's mimic3-voices</a>, and is shared under <a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a>. Set in <a href="fonts/Literata-OFL.txt">Literata</a> and <a href="fonts/Atkinson-OFL.txt">Atkinson Hyperlegible Next</a>.</p>
+  </div>
+</footer>
 </body>
 </html>

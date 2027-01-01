@@ -1,0 +1,240 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How Tenebrary's encryption works</title>
+<meta name="description" content="Every key, algorithm and format Tenebrary uses, what a server can see, and the known limits.">
+<meta name="theme-color" content="#1c1938">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <a class="name" href="./"><img src="icon.svg" alt="" width="36" height="36">Tenebrary</a>
+  <nav aria-label="Main">
+    <a href="./#demo">Demo</a>
+    <a href="./#download">Download</a>
+    <a href="https://github.com/eldergod1800/tenebrary/blob/main/docs/ENCRYPTION.md">This page on GitHub</a>
+  </nav>
+</header>
+<main class="paper"><article class="doc">
+<h1>Encryption</h1>
+<p>This page describes what Tenebrary's code does today, for people who want to check
+it. It has <strong>not</strong> had an independent audit, and the code is written with AI
+(Claude). If you find a mistake, please report it
+<a href="https://github.com/eldergod1800/tenebrary/blob/main/SECURITY.md#reporting-a-problem">privately</a>.</p>
+<p>Nearly all of it is in two files:
+<a href="https://github.com/eldergod1800/tenebrary/blob/main/crates/pim-core/src/crypto.rs"><code>crypto.rs</code></a> has the building blocks and
+<a href="https://github.com/eldergod1800/tenebrary/blob/main/crates/pim-core/src/store.rs"><code>store.rs</code></a> uses them.
+<a href="https://github.com/eldergod1800/tenebrary/blob/main/docs/check-encryption.py"><code>check-encryption.py</code></a> decrypts a sync server's data following
+only this page, without any of Tenebrary's code.</p>
+<h2>In short</h2>
+<div class="wide" tabindex="0"><table>
+<thead>
+<tr>
+<th>Job</th>
+<th>What is used</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Password to key</td>
+<td>Argon2id 1.3, 64 MiB, 3 passes, 1 lane, 16-byte random salt</td>
+</tr>
+<tr>
+<td>Notes, files, settings</td>
+<td>XChaCha20-Poly1305, 256-bit keys, a random 192-bit nonce for every message</td>
+</tr>
+<tr>
+<td>Separate keys per purpose</td>
+<td>HKDF-SHA-256</td>
+</tr>
+<tr>
+<td>Hashes and keyed hashes</td>
+<td>BLAKE3</td>
+</tr>
+<tr>
+<td>Database on the device</td>
+<td>SQLCipher 4 (AES-256-CBC with HMAC-SHA-512 per page)</td>
+</tr>
+<tr>
+<td>Security keys</td>
+<td>FIDO2 <code>hmac-secret</code>, with PIN and touch</td>
+</tr>
+<tr>
+<td>Connection to a server</td>
+<td>TLS 1.3 or 1.2, offering X25519MLKEM768 first</td>
+</tr>
+<tr>
+<td>Backup files</td>
+<td><a href="https://age-encryption.org">age</a> with a password (scrypt, N = 2^18)</td>
+</tr>
+</tbody>
+</table></div>
+<p>The cryptography comes from existing libraries: the RustCrypto crates, <code>blake3</code>, <code>age</code>,
+SQLCipher with OpenSSL, and rustls with AWS-LC. How they are put together is
+Tenebrary's own, and that is the part that most needs a second look.</p>
+<h2>Keys</h2>
+<pre><code>password ── NFC ── Argon2id(vault salt) ──► key-encryption key ──► opens the master key
+security key ── hmac-secret ── HKDF ──────► slot key ────────────► opens the master key
+
+master key (256 random bits)
+ └─ HKDF-SHA-256(salt &quot;pim/v1/hkdf&quot;, info = purpose)
+     ├─ &quot;local-db&quot;              the database on the device
+     ├─ &quot;blob&quot;                  attachments
+     ├─ &quot;sync/v1/records&quot;       everything that is synced as a record
+     ├─ &quot;sync/v1/blob-name&quot;     names of attachments on the server
+     ├─ &quot;header-mac/v1&quot;         keyed hash of the vault header
+     ├─ &quot;previous-keys/v1&quot;      earlier master keys, after a password change
+     └─ &quot;reminders/v1/times&quot;, &quot;reminders/v1/text&quot;
+
+password ── NFC ── Argon2id(account salt) ── HKDF(&quot;pim/v1/server-auth&quot;) ──► sign-in key
+</code></pre>
+<ul>
+<li>The <strong>master key</strong> comes from the operating system's random number generator. The
+password only wraps it.</li>
+<li><strong>Passwords</strong> have 8 to 1,024 characters and are brought to Unicode NFC first, so
+the same password gives the same key on every keyboard.</li>
+<li>There is <strong>one records key per vault</strong>, not one per item.</li>
+<li>&quot;pim&quot; is the project's first name. It stays in the labels because changing them would
+change the keys.</li>
+</ul>
+<h2>Sealed messages</h2>
+<p>Everything Tenebrary encrypts itself has the same form:</p>
+<pre><code>version (1 byte, 0x01) ‖ nonce (24) ‖ ciphertext ‖ Poly1305 tag (16)
+</code></pre>
+<p>The associated data says what a message is and which vault it belongs to, so one
+can't be passed off as another:</p>
+<div class="wide" tabindex="0"><table>
+<thead>
+<tr>
+<th>Message</th>
+<th>Key</th>
+<th>Associated data</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Master key under the password</td>
+<td>Argon2id output</td>
+<td><code>pim/v1/wrapped-master-key</code></td>
+</tr>
+<tr>
+<td>Master key under a security key</td>
+<td>slot key</td>
+<td><code>pim/v1/key-slot/&lt;vault&gt;/&lt;slot&gt;</code></td>
+</tr>
+<tr>
+<td>Synced record</td>
+<td><code>sync/v1/records</code></td>
+<td><code>pim/v1/sync-record/&lt;vault&gt;</code></td>
+</tr>
+<tr>
+<td>Attachment</td>
+<td><code>blob</code></td>
+<td><code>pim/v1/blob/&lt;BLAKE3 of the content&gt;</code></td>
+</tr>
+<tr>
+<td>Earlier master keys</td>
+<td><code>previous-keys/v1</code></td>
+<td><code>pim/v1/previous-keys/&lt;vault&gt;/&lt;epoch&gt;</code></td>
+</tr>
+<tr>
+<td>Reminder plan</td>
+<td><code>reminders/v1/times</code>, <code>…/text</code></td>
+<td><code>pim/v1/reminders/&lt;layer&gt;/&lt;vault&gt;</code></td>
+</tr>
+</tbody>
+</table></div>
+<p>A record holds JSON with the item and the id of the device that wrote it. A record
+found in another device's log is refused. An attachment's hash is checked again after
+it is decrypted.</p>
+<h2>On the device</h2>
+<ul>
+<li><strong>Database:</strong> SQLCipher gets the 256-bit <code>local-db</code> key directly, so it does no
+password stretching of its own. Attachments are separate sealed files.</li>
+<li><strong><code>vault.json</code></strong>, the header, is readable. It holds the vault id, the Argon2id
+settings, the wrapped master key and, for each security key, its name, credential
+id and salt. A keyed hash protects it against changes by anyone without the master
+key.</li>
+<li><strong>Security keys</strong> (desktop): <code>hmac-secret</code> gives 32 bytes, and HKDF with
+<code>pim/v1/fido2-slot/&lt;vault&gt;/&lt;slot&gt;</code> makes the slot key from them. A security key is used
+<em>instead of</em> the password, not in addition to it. The password always works too.</li>
+<li><strong>Fingerprint</strong> (Android): the vault password is stored encrypted with an AES-256-GCM
+key from the Android Keystore. Each use needs a strong biometric check, and a newly
+added fingerprint destroys the key.</li>
+<li><strong>Reminders while locked</strong> (Android, off by default): the phone keeps the keys for the
+reminder plan in the Keystore. They can read the next 14 days of reminders and
+nothing else.</li>
+</ul>
+<h2>Sync</h2>
+<p>A server, WebDAV storage or shared folder gets the header, sealed records, sealed
+attachments and, on a server, the sealed reminder plan.</p>
+<p><strong>Signing in.</strong> The app asks for the account's Argon2id settings and refuses any
+weaker than its own defaults. It then sends the sign-in key. The server stores its
+BLAKE3 hash and gives out a random session token, which it also stores only as a hash.
+After 20 wrong tries an account name gets one more every 30 seconds.</p>
+<p><strong>Changing the password</strong> makes a new master key, and everything is encrypted and
+uploaded again. The earlier master keys are kept in the new header, sealed under the new
+one, so that other devices can tell it is the same vault.</p>
+<p><strong>What the one running the server can see:</strong></p>
+<ul>
+<li>the account name, and when and from which address devices connect</li>
+<li>how many records, attachments and devices there are, and the exact size of each
+record and attachment: a sealed message is 41 bytes longer than its content</li>
+<li>the header, with the <strong>names you gave your security keys</strong></li>
+<li>roughly when the vault and each device were set up, because their ids (UUIDv7)
+contain the time</li>
+</ul>
+<p>It can't see titles, text, tags, folders, file names or which section an item is in.</p>
+<p><strong>What they can do:</strong> hold back records, serve an old copy, or delete everything. They
+can also try to guess the password offline, since they have the wrapped master key.
+Each guess costs one Argon2id run. They can't read, change or invent a record without
+the password.</p>
+<h2>Quantum computers</h2>
+<p>The vault and everything synced use only symmetric encryption and hashes with 256-bit
+keys. No public-key encryption protects stored data, so there is nothing there for
+Shor's algorithm to break. The app offers the hybrid X25519MLKEM768 key exchange first;
+whether it is used depends on the server.</p>
+<p><code>crypto.rs</code> also contains a hybrid X25519 + ML-KEM-768 scheme, combined like X-Wing. It
+is meant for adding devices and sharing later. <strong>Nothing uses it yet.</strong></p>
+<h2>Known limits</h2>
+<ol>
+<li><strong>The password is what stands between a copy of the data and its content.</strong> Eight
+characters are allowed; a long random passphrase is much better.</li>
+<li><strong>Nothing recovers a forgotten password.</strong> A recovery key is
+<a href="https://github.com/eldergod1800/tenebrary/issues/2">planned</a>.</li>
+<li><strong>No forward secrecy.</strong> Whoever gets the master key can read everything sealed under it.
+The newest header also opens copies from before a password change.</li>
+<li><strong>The web version is code from the server.</strong> Whoever controls the server can deliver a
+page that steals the password. Its database is held in the tab's memory
+without SQLCipher; Tenebrary doesn't save it to disk.</li>
+<li><strong>Sizes aren't padded</strong>, except for the reminder plan.</li>
+<li><strong>Attachment files on the device are named after the BLAKE3 hash of their content.</strong>
+Someone with the locked device can tell whether it holds a file they already have. On
+the server the names are keyed hashes, which prevents that.</li>
+<li><strong>A new device can't tell an old copy from the newest one</strong> if the server serves it
+one.</li>
+<li><strong>Removing a security key doesn't replace the master key.</strong> If one was lost or stolen,
+change the password too.</li>
+<li><strong>Memory.</strong> Rust code wipes keys after use. Passwords also pass through text fields in
+Qt, Android and the browser, where that can't be guaranteed.</li>
+<li><strong>Exports can be unencrypted</strong>, if you choose that. The rest of the protection ends there.</li>
+</ol>
+<h2>Check it yourself</h2>
+<p>With a copy of a sync server's data folder, ideally from a test account:</p>
+<pre><code class="language-sh">pip install argon2-cffi pynacl cryptography blake3
+python3 docs/check-encryption.py &lt;copy of the data folder&gt; &lt;account&gt;
+</code></pre>
+<p>It derives the keys from the password, checks the header's keyed hash, and decrypts every
+record and attachment. The tests for the building blocks run with
+<code>cargo test -p pim-core crypto</code>.</p>
+<p>Good places to start looking: <code>seal</code>, <code>open</code> and <code>WrappedKey</code> in <code>crypto.rs</code>; <code>check_header_mac</code>
+and <code>connect_db</code> in <code>store.rs</code>; the password change in
+<a href="https://github.com/eldergod1800/tenebrary/blob/main/crates/pim-core/src/rotate.rs"><code>rotate.rs</code></a>; signing in, in
+<a href="https://github.com/eldergod1800/tenebrary/blob/main/crates/pim-sync/src/http.rs"><code>http.rs</code></a> and the server's
+<a href="https://github.com/eldergod1800/tenebrary/blob/main/crates/pim-server/src/db.rs"><code>db.rs</code></a>.</p>
+</article></main>
+</body>
+</html>
