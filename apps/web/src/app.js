@@ -11,6 +11,9 @@ const keep = {   // survives between visits; nothing here says what's in the vau
     set: (k, v) => { try { localStorage.setItem("tenebrary-" + k, v) } catch { /* private window */ } },
 }
 
+/// On the website: a made-up vault in this tab, without a server.
+const demo = "demo" in document.documentElement.dataset
+
 // ── the worker ──
 
 let worker, asked = 0
@@ -140,6 +143,11 @@ export function changed() {
 
 export async function syncNow(shown = false) {
     clearTimeout(timer)
+    if (demo) {
+        await page.editor?.save().catch(e => toast(e.message, 8000))
+        unsent = 0
+        return say("Only in this tab")
+    }
     if (syncing) { timer = setTimeout(syncNow, 1000); return }
     syncing = true
     const before = unsent
@@ -181,7 +189,7 @@ async function signInAgain(message) {
     } catch (e) { toast(e.message, 8000) }
 }
 
-addEventListener("beforeunload", e => { if (unsent || page.editor?.dirty()) e.preventDefault() })
+addEventListener("beforeunload", e => { if (!demo && (unsent || page.editor?.dirty())) e.preventDefault() })
 // Shown again from the browser's memory after going "back": start clean.
 addEventListener("pageshow", e => { if (e.persisted) location.reload() })
 document.addEventListener("visibilitychange", () => { if (page.section) syncNow() })
@@ -192,7 +200,7 @@ setInterval(() => { if (page.section && !document.hidden) syncNow() }, 60000)
 let used = Date.now(), cover = null
 for (const e of ["pointerdown", "keydown", "wheel", "touchstart"]) addEventListener(e, () => { if (!cover) used = Date.now() }, { passive: true })
 const lockAfter = () => Number(keep.get("lock") || 15)
-setInterval(() => { if (page.section && lockAfter() && Date.now() - used > lockAfter() * 60000) lock(true) }, 10000)
+setInterval(() => { if (!demo && page.section && lockAfter() && Date.now() - used > lockAfter() * 60000) lock(true) }, 10000)
 
 /// Nobody was here for a while, but there are changes only this tab has:
 /// covers everything until the password is typed.
@@ -221,6 +229,7 @@ let locking = false
 async function lock(idle = false) {
     if (locking) return
     locking = true
+    if (demo) { worker.terminate(); location.reload(); return }
     await syncNow()
     if (unsent || page.editor?.dirty()) {
         // Locking now would lose them. Tried again until they are sent.
@@ -250,16 +259,16 @@ function open() {
         ...SECTIONS.map(([id, name]) => h("button", { dataset: { id }, onclick: () => go(id) }, icon(id), h("span", {}, name))),
         h("div", { class: "grow" }), status,
         h("button", { onclick: settings }, icon("settings"), h("span", {}, "Settings")),
-        h("button", { class: "lock", onclick: () => lock() }, icon("lock"), h("span", {}, "Lock")))
+        h("button", { class: "lock", onclick: () => lock() }, icon(demo ? "habit" : "lock"), h("span", {}, demo ? "Start over" : "Lock")))
     band = h("header", {})
     tools = h("div", { class: "tools" })
     list = h("div", { class: "list" })
     detail = h("section", { class: "detail", "aria-label": "Details" })
     root.replaceChildren(nav, h("main", {}, band, tools, list), detail)
-    say("Saved")
+    say(demo ? "Only in this tab" : "Saved")
     unsent = 0
-    keepDevice()
-    go("note")
+    if (!demo) keepDevice()
+    return go("note")
 }
 const keepDevice = async () => keep.set("device", await call("device"))
 
@@ -270,7 +279,7 @@ async function go(section) {
     for (const b of nav.querySelectorAll("[data-id]")) b.setAttribute("aria-current", b.dataset.id === section ? "page" : "false")
     band.replaceChildren(h("h1", {}, SECTIONS.find(s => s[0] === section)[1]),
         h("button", { class: "icon phone", title: "Settings", onclick: settings }, icon("settings")),
-        h("button", { class: "icon phone", title: "Lock", onclick: () => lock() }, icon("lock")))
+        h("button", { class: "icon phone", title: demo ? "Start over" : "Lock", onclick: () => lock() }, icon(demo ? "habit" : "lock")))
     tools.replaceChildren()
     list.replaceChildren()
     list.className = "list " + section
@@ -482,11 +491,23 @@ const clock = t => {
 
 // ── one item ──
 
-const bar = (id, ...buttons) => h("div", { class: "bar-top" }, h("button", { class: "icon", title: "Close", onclick: () => closeDetail().catch(() => {}) }, icon("back")), h("div", { class: "grow" }), ...buttons,
+const bar = (id, ...buttons) => h("div", { class: "bar-top" }, h("button", { class: "icon", title: "Close", onclick: () => closeDetail().catch(() => {}) }, icon("back")), h("div", { class: "grow" }),
+    demo ? h("button", { onclick: () => serverView(id) }, icon("eye"), "What a server sees") : null, ...buttons,
     h("button", { class: "icon", title: "Move to trash", onclick: async () => {
         await closeDetail()
         if (await act("delete_item", id) !== undefined) toast("Moved to the trash.", 6000, "Undo", () => act("restore_item", id))
     } }, icon("trash")))
+/// The demo's: the open item as a sync would send it.
+async function serverView(id) {
+    try {
+        await page.editor?.save()
+        const bytes = await call("sealed", id)
+        menu("What a server sees", () => [
+            h("p", {}, `This is the item you have open, encrypted the way a sync sends it: ${bytes.length.toLocaleString()} bytes. Without your password, nobody can turn it back into text.`),
+            h("pre", { class: "sealed", tabindex: 0 }, Array.from(bytes, b => b.toString(16).padStart(2, "0")).join(" ")),
+            h("p", { class: "faint" }, "Nothing was sent: this demo has no server.")])
+    } catch (e) { toast(e.message) }
+}
 const flag = (on, name, picture, set) => h("button", { class: "icon", title: name, "aria-pressed": String(on), onclick: async e => { const b = e.currentTarget, now = b.getAttribute("aria-pressed") !== "true"; b.setAttribute("aria-pressed", String(now)); await set(now) } }, icon(picture))
 const patcher = (name, id) => p => act(name, id, JSON.stringify(p))
 const text = (value, save, props = {}) => h("input", { value, ...props, onchange: e => save(e.target.value) })
@@ -603,10 +624,15 @@ const details = {
 
 async function settings() {
     const [about, info] = await Promise.all([get("about"), get("sync_info")])
+    const clockField = () => field("Clock", select([["0", "12 hours"], ["1", "24 hours"]], keep.get("clock24") || "0", async v => { keep.set("clock24", v); await call("set_display", v === "1", 0); refresh() }, "Clock"))
+    if (demo) return menu("Settings", () => [
+        h("p", {}, "This is a demo with made-up notes. It runs only in this tab, and everything in it is gone when you close or reload the page."),
+        clockField(),
+        h("p", { class: "faint" }, `Tenebrary ${about.version}. ${about.audit} ${about.license}`)])
     menu("Settings", close => [
         h("p", {}, "Account: ", h("b", {}, info.account ?? "")),
         field("Lock after", select([["5", "5 minutes without use"], ["15", "15 minutes without use"], ["60", "1 hour without use"], ["0", "Only when I lock or close the tab"]], String(lockAfter()), v => keep.set("lock", v), "Lock after")),
-        field("Clock", select([["0", "12 hours"], ["1", "24 hours"]], keep.get("clock24") || "0", async v => { keep.set("clock24", v); await call("set_display", v === "1", 0); refresh() }, "Clock")),
+        clockField(),
         h("p", { class: "faint" }, "It waits with locking while changes haven't reached the server, so nothing gets lost."),
         h("details", {}, h("summary", {}, "How your notes are protected here"), facts()),
         h("p", { class: "faint" }, `Tenebrary ${about.version}. ${about.audit} ${about.license}`),
@@ -616,8 +642,26 @@ async function settings() {
 
 // ── begin ──
 
+async function startDemo() {
+    gate(h("h1", {}, "Tenebrary"), h("p", { class: "lead", role: "status" }, "Making an encrypted vault in this tab…"))
+    start()
+    try {
+        await call("set_display", keep.get("clock24") === "1", 0)
+        await call("demo", Array.from(crypto.getRandomValues(new Uint8Array(24)), b => b.toString(16)).join(""))
+        await open()
+        const visit = async () => { const s = location.hash.slice(1); if (views[s]) await go(s) }
+        await visit()
+        addEventListener("hashchange", visit)
+        if (innerWidth > 1000 && page.section === "note") list.querySelector("article")?.click()
+        document.documentElement.dataset.ready = ""
+    } catch (e) { gate(h("h1", {}, "Tenebrary"), h("p", { class: "error", role: "alert" }, e.message)) }
+    parent.postMessage("tenebrary-demo", location.origin)   // something to show, good or bad
+}
+
 if (!isSecureContext || !navigator.locks || typeof WebAssembly !== "object") {
     gate(h("h1", {}, "Tenebrary"), h("p", { class: "error" }, isSecureContext ? "This browser is too old for Tenebrary." : "Open this page over https. Without it, someone on the network could swap this page for one that steals your password."))
+} else if (demo) {
+    startDemo()
 } else {
     start()
     keep.get("welcomed") ? signIn() : welcome()

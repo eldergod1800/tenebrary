@@ -6,7 +6,7 @@ anything leaves your device.
 
 *TEN-uh-brair-ee*: Latin *tenebrae*, "darkness", plus *library*. A library in
 the dark, with the lights on only for you.
-[Hear it](https://eldergod1800.github.io/tenebrary/) · [About the name](docs/NAME.md)
+**[Website, with a demo you can try](https://eldergod1800.github.io/tenebrary/)** · [Hear the name](https://eldergod1800.github.io/tenebrary/#say) · [About the name](docs/NAME.md)
 
 ![Notes: a camping trip with a picture, a checklist and a table](docs/images/desktop-notes.png)
 
@@ -185,7 +185,8 @@ nix develop .#desktop     # + Qt 6 / KDE Frameworks for the desktop app
 cargo run -p pim-desktop
 ```
 
-The web version: `nix develop .#web -c apps/web/build.sh`, then run pim-server with
+The website: `nix develop .#web -c site/build.sh`, tried with `site/test.py`. The web version:
+`nix develop .#web -c apps/web/build.sh`, then run pim-server with
 `PIM_WEB=target/web/site`. `apps/web/test/try.sh` tries it in a real browser.
 
 For the phone app see [apps/android](apps/android/README.md), for the server

@@ -3,6 +3,9 @@
 //! ever in the worker's memory: locking ends the worker.
 #![cfg(target_family = "wasm")]
 
+#[cfg(feature = "demo")]
+mod demo;
+
 use std::cell::RefCell;
 
 use pim_app::{sync, App};
@@ -76,6 +79,7 @@ pub fn sign_out() {
 #[wasm_bindgen]
 pub fn file(blob: &str) -> Result<Vec<u8>, JsValue> {
     APP.with_borrow_mut(|a| {
+        #[cfg(not(feature = "demo"))]   // there, everything is already here
         sync::fetch_blob(a.vault_mut().ok_or("Locked.")?, blob)?;
         a.read_file(blob)
     })

@@ -5,7 +5,7 @@
 **Tenebrary** is said **TEN-uh-brair-ee** (/ˈtɛnəˌbrɛri/). It rhymes with
 *library*, with the weight on the first syllable.
 
-🔊 [Hear it](https://eldergod1800.github.io/tenebrary/): the whole word, then syllable
+🔊 [Hear it](https://eldergod1800.github.io/tenebrary/#say): the whole word, then syllable
 by syllable, then in a sentence (MP3, 11 seconds).
 
 ## What it means

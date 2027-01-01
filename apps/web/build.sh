@@ -8,7 +8,7 @@ cd "$(dirname "$0")/../.."
 out=${1:-target/web/site}
 # Its own target folder: other builds don't have to wait for this one.
 export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-target/web}
-cargo build --release --locked -p pim-web --target wasm32-unknown-unknown
+cargo build --release --locked -p pim-web --target wasm32-unknown-unknown ${PIM_WEB_FEATURES:+--features "$PIM_WEB_FEATURES"}
 rm -rf "$out.new"
 mkdir -p "$out.new"
 wasm-bindgen --target web --no-typescript --out-dir "$out.new" "$CARGO_TARGET_DIR/wasm32-unknown-unknown/release/pim_web.wasm"

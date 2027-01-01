@@ -2534,8 +2534,10 @@ dependencies = [
 name = "pim-web"
 version = "0.2.37"
 dependencies = [
+ "jiff",
  "js-sys",
  "pim-app",
+ "pim-core",
  "serde_json",
  "wasm-bindgen",
  "zeroize",

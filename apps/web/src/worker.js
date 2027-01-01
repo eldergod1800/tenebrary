@@ -2,7 +2,7 @@
 // Holds the vault. One request at a time, in the order they were asked.
 import init, * as pim from "./pim_web.js"
 
-const direct = ["sign_in", "sign_in_again", "device", "sync_now", "sign_out", "file", "add_file"]
+const direct = ["sign_in", "sign_in_again", "device", "sync_now", "sign_out", "file", "add_file", "demo", "sealed"]
 const ready = init()
 
 onmessage = async ({ data: { id, name, args } }) => {
