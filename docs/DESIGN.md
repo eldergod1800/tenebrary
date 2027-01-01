@@ -477,7 +477,7 @@ NixOS module.
 
 ## Name
 
-The app is **Tenebrary** (chosen 2026-12-22; home: 4mortals.com). "pim" was the
+The app is **Tenebrary** (chosen 2026-12-22; home: tenebrary.tech4mortals.com). "pim" was the
 working name and stays in everything that existing vaults, backups and devices
 depend on. **Never rename these:** the `pim/v1/...` key and AAD labels, the
 FIDO2 relying party `pim`, `pim.db`, the data folder `~/.local/share/pim`,

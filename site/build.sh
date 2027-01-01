@@ -23,4 +23,5 @@ repo=https://github.com/eldergod1800/tenebrary/blob/main
 cp -r site/{index.html,style.css,site.js,fonts,img,pronunciation.mp3} "$out/"
 cp packaging/tenebrary.svg "$out/icon.svg"
 touch "$out/.nojekyll"
+echo tenebrary.tech4mortals.com > "$out/CNAME"   # the address, for GitHub Pages
 if grep -rlaF "$HOME" "$out"; then echo "error: these files name your home folder" >&2; exit 1; fi

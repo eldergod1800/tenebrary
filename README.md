@@ -6,7 +6,7 @@ anything leaves your device.
 
 *TEN-uh-brair-ee*: Latin *tenebrae*, "darkness", plus *library*. A library in
 the dark, with the lights on only for you.
-**[Website, with a demo you can try](https://eldergod1800.github.io/tenebrary/)** · [Hear the name](https://eldergod1800.github.io/tenebrary/#say) · [About the name](docs/NAME.md)
+**[Website, with a demo you can try](https://tenebrary.tech4mortals.com/)** · [Hear the name](https://tenebrary.tech4mortals.com/#say) · [About the name](docs/NAME.md)
 
 ![Notes: a camping trip with a picture, a checklist and a table](docs/images/desktop-notes.png)
 
@@ -75,7 +75,7 @@ In daily use by its author, but young: expect rough edges, and keep backups.
 | Sync server | Works; Docker. [Set it up](#your-own-sync-server-docker) |
 | iOS | Planned |
 
-Tenebrary's home will be 4mortals.com. It began as "pim", and that name lives on
+Tenebrary's home is [tenebrary.tech4mortals.com](https://tenebrary.tech4mortals.com/). It began as "pim", and that name lives on
 inside: crate names, `pim://` links, the data folder and the key labels.
 
 ## Download
